@@ -1,0 +1,314 @@
+#include "gfx/Pipeline.h"
+#include "core/Log.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+namespace kese {
+namespace {
+constexpr GLuint kCameraBinding = 0;
+constexpr GLuint kMaterialBinding = 1;
+} // namespace
+
+bool Pipeline::init(const std::string& shaderDir) {
+    const std::string dir = shaderDir + "/";
+    if (!mToon.loadFromFiles(dir + "mesh.vert", dir + "toon.frag")) return false;
+    if (!mFlat.loadFromFiles(dir + "mesh.vert", dir + "flat.frag")) return false;
+    if (!mTransparent.loadFromFiles(dir + "mesh.vert", dir + "transparent.frag")) return false;
+    if (!mShadowPass.loadFromFiles(dir + "shadow.vert", dir + "shadow.frag")) return false;
+    if (!mOutline.loadFromFiles(dir + "fullscreen.vert", dir + "outline.frag")) return false;
+    if (!mFxaa.loadFromFiles(dir + "fullscreen.vert", dir + "fxaa.frag")) return false;
+    if (!mGrade.loadFromFiles(dir + "fullscreen.vert", dir + "grade.frag")) return false;
+
+    glGenBuffers(1, &mCameraUbo);
+    glBindBuffer(GL_UNIFORM_BUFFER, mCameraUbo);
+    glBufferData(GL_UNIFORM_BUFFER, sizeof(CameraBlock), nullptr, GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER, kCameraBinding, mCameraUbo);
+
+    glGenBuffers(1, &mMaterialUbo);
+    glBindBuffer(GL_UNIFORM_BUFFER, mMaterialUbo);
+    glBufferData(GL_UNIFORM_BUFFER, sizeof(MaterialBlock), nullptr, GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER, kMaterialBinding, mMaterialUbo);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+
+    glGenVertexArrays(1, &mEmptyVao);
+
+    if (!mShadow.init(2048)) return false;
+
+    mToon.use();
+    mToon.setInt("uShadowMap", 0);
+    mFlat.use();
+    mFlat.setInt("uShadowMap", 0);
+
+    mOutline.use();
+    mOutline.setInt("uColorTex", 0);
+    mOutline.setInt("uDepthTex", 1);
+    mOutline.setInt("uNormalTex", 2);
+    mOutline.setVec3("uOutlineColor", glm::vec3(0.03f, 0.035f, 0.045f));
+
+    mFxaa.use();
+    mFxaa.setInt("uSource", 0);
+
+    mGrade.use();
+    mGrade.setInt("uSource", 0);
+    glUseProgram(0);
+    return true;
+}
+
+void Pipeline::shutdown() {
+    mToon.destroy();
+    mFlat.destroy();
+    mTransparent.destroy();
+    mShadowPass.destroy();
+    mOutline.destroy();
+    mFxaa.destroy();
+    mGrade.destroy();
+    mShadow.destroy();
+    mTargets.destroy();
+    if (mCameraUbo) glDeleteBuffers(1, &mCameraUbo);
+    if (mMaterialUbo) glDeleteBuffers(1, &mMaterialUbo);
+    if (mEmptyVao) glDeleteVertexArrays(1, &mEmptyVao);
+    mCameraUbo = mMaterialUbo = mEmptyVao = 0;
+}
+
+void Pipeline::uploadCameraBlock(const CameraBlock& block) {
+    glBindBuffer(GL_UNIFORM_BUFFER, mCameraUbo);
+    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(CameraBlock), &block);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+}
+
+void Pipeline::uploadMaterial(const RenderObject& obj) {
+    MaterialBlock mb;
+    mb.model = obj.model;
+    mb.normalMat = glm::inverseTranspose(obj.model);
+    mb.baseColor = obj.color;
+    mb.matParams = glm::vec4(obj.emissive, obj.alpha, 0.0f, obj.specular);
+    glBindBuffer(GL_UNIFORM_BUFFER, mMaterialUbo);
+    glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(MaterialBlock), &mb);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+}
+
+void Pipeline::drawObjects(const std::vector<RenderObject>& objects) {
+    for (const RenderObject& obj : objects) {
+        if (!obj.mesh) continue;
+        uploadMaterial(obj);
+        obj.mesh->draw();
+        ++mDrawCalls;
+        mTriangles += obj.mesh->indexCount() / 3;
+    }
+}
+
+void Pipeline::drawShadowCasters(const std::vector<RenderObject>& objects) {
+    for (const RenderObject& obj : objects) {
+        if (!obj.mesh || !obj.castShadow) continue;
+        uploadMaterial(obj);
+        obj.mesh->draw();
+        ++mDrawCalls;
+        mTriangles += obj.mesh->indexCount() / 3;
+    }
+}
+
+void Pipeline::drawFullscreen() const {
+    glBindVertexArray(mEmptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+}
+
+glm::mat4 Pipeline::computeLightMatrix(const SceneView& scene) const {
+    const glm::vec3 dir = glm::normalize(scene.lightDir);
+    const float extent = glm::clamp(scene.worldExtent, 10.0f, 80.0f);
+    const glm::vec3 center(0.0f, 2.0f, 0.0f);
+    const glm::vec3 eye = center - dir * (extent + 18.0f);
+    const glm::mat4 view = glm::lookAt(eye, center, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 proj = glm::ortho(-extent, extent, -extent, extent, 1.0f, extent * 2.0f + 45.0f);
+    return proj * view;
+}
+
+void Pipeline::render(const SceneView& scene, int width, int height, const GameParams& params) {
+    const auto t0 = std::chrono::steady_clock::now();
+    mDrawCalls = 0;
+    mTriangles = 0;
+    mTime += 1.0f / 60.0f;
+
+    if (!mTargets.ensureSize(width, height)) return;
+
+    Camera cam = scene.camera;
+    cam.aspect = static_cast<float>(width) / static_cast<float>(height);
+
+    glm::mat4 lightMatrix(1.0f);
+    if (params.shadows) {
+        lightMatrix = computeLightMatrix(scene);
+        mShadow.setLightMatrix(lightMatrix);
+    }
+
+    CameraBlock cb;
+    cb.view = cam.view();
+    cb.proj = cam.proj();
+    cb.viewProj = cb.proj * cb.view;
+    cb.lightViewProj = lightMatrix;
+    cb.cameraPos = glm::vec4(cam.position, 1.0f);
+    cb.lightDir = glm::vec4(glm::normalize(scene.lightDir), scene.lightIntensity);
+    cb.lightColor = glm::vec4(scene.lightColor, 1.0f);
+    cb.camParams = glm::vec4(mTime, 1.0f, params.outlineWidthPx, params.shadows ? 1.0f : 0.0f);
+    uploadCameraBlock(cb);
+
+    // —— 0. 阴影（硬边）——
+    if (params.shadows) {
+        mShadow.bindForWrite();
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_FRONT);
+        glDisable(GL_BLEND);
+        mShadowPass.use();
+        drawShadowCasters(scene.opaque);
+        glCullFace(GL_BACK);
+    }
+
+    // —— 1. Opaque：写全部 MRT ——
+    glBindFramebuffer(GL_FRAMEBUFFER, mTargets.mrtFbo);
+    glViewport(0, 0, width, height);
+    const GLenum mrtBuffers[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    glDrawBuffers(3, mrtBuffers);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+
+    const float clearColor[4] = {scene.clearColor.r, scene.clearColor.g, scene.clearColor.b, 1.0f};
+    const float clearNormal[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const float clearDepth[4] = {1.0e6f, 0.0f, 0.0f, 0.0f};
+    glClearBufferfv(GL_COLOR, 0, clearColor);
+    glClearBufferfv(GL_COLOR, 1, clearNormal);
+    glClearBufferfv(GL_COLOR, 2, clearDepth);
+    glClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0);
+
+    Shader& surface = params.toonShading ? mToon : mFlat;
+    surface.use();
+    surface.setVec3("uAmbientSky", params.ambientSky);
+    surface.setVec3("uAmbientGround", params.ambientGround);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, mShadow.texture());
+    drawObjects(scene.opaque);
+
+    // —— 2. Transparent：远到近、关深度写、只写颜色（不写 MRT 法线/深度）——
+    glDrawBuffers(1, mrtBuffers);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+    mTransparent.use();
+    drawObjects(scene.transparent);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+
+    // —— 3. 全屏描边（只采样 Opaque 的深度与法线）——
+    // flat 调试模式不做描边，便于和 toon（色阶 + 描边）形成对照
+    if (params.toonShading) {
+        glBindFramebuffer(GL_FRAMEBUFFER, mTargets.outlineFbo);
+        glViewport(0, 0, width, height);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        mOutline.use();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, mTargets.colorTex);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, mTargets.depthTex);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, mTargets.normalTex);
+        glActiveTexture(GL_TEXTURE0);
+        mOutline.setVec2("uTexelSize", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
+        mOutline.setFloat("uWidth", params.outlineWidthPx);
+        mOutline.setFloat("uDepthEps", params.outlineDepthEps);
+        mOutline.setFloat("uDepthRef", params.outlineDepthRef);
+        mOutline.setFloat("uNormalEps", params.outlineNormalEps);
+        mOutline.setFloat("uDepthCoarse", params.outlineDepthCoarse);
+        mOutline.setMat4("uInvProj", glm::inverse(cb.proj));
+        mOutline.setFloat("uResScale", 1080.0f / static_cast<float>(height));   // 高分辨率容差更小
+        mOutline.setInt("uDebugMode", params.outlineDebug);
+        drawFullscreen();
+    }
+
+    // —— 4. FXAA（MSAA 关闭，保持 1x）——
+    glBindFramebuffer(GL_FRAMEBUFFER, mTargets.fxaaFbo);
+    glViewport(0, 0, width, height);
+    mFxaa.use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, params.toonShading ? mTargets.outlineTex : mTargets.colorTex);
+    mFxaa.setVec2("uTexelSize", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
+    drawFullscreen();
+
+    // —— 5. 色阶 + 暗角（flat 调试模式跳过，保持纯色对照）——
+    if (params.toonShading) {
+        glBindFramebuffer(GL_FRAMEBUFFER, mTargets.gradeFbo);
+        glViewport(0, 0, width, height);
+        mGrade.use();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, mTargets.fxaaTex);
+        mGrade.setFloat("uSaturation", params.saturation);
+        mGrade.setFloat("uContrast", params.contrast);
+        mGrade.setFloat("uVignette", params.vignette);
+        drawFullscreen();
+        mFinalFbo = mTargets.gradeFbo;
+    } else {
+        mFinalFbo = mTargets.fxaaFbo;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glEnable(GL_CULL_FACE);
+
+    const auto t1 = std::chrono::steady_clock::now();
+    mCpuMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+}
+
+void Pipeline::present(int fbWidth, int fbHeight) const {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, mFinalFbo ? mFinalFbo : mTargets.gradeFbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, mTargets.width(), mTargets.height(),
+                      0, 0, fbWidth, fbHeight,
+                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+bool Pipeline::savePng(const std::string& path) const {
+    const int w = mTargets.width();
+    const int h = mTargets.height();
+    if (w <= 0 || h <= 0) return false;
+
+    std::vector<unsigned char> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, mFinalFbo ? mFinalFbo : mTargets.gradeFbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+    std::vector<unsigned char> flipped(pixels.size());
+    const size_t stride = static_cast<size_t>(w) * 4u;
+    for (int y = 0; y < h; ++y) {
+        std::memcpy(&flipped[static_cast<size_t>(y) * stride],
+                    &pixels[static_cast<size_t>(h - 1 - y) * stride], stride);
+    }
+
+    const int ok = stbi_write_png(path.c_str(), w, h, 4, flipped.data(), static_cast<int>(stride));
+    if (!ok) {
+        logError("截图写入失败：%s", path.c_str());
+        return false;
+    }
+    logInfo("截图已保存：%s (%dx%d)", path.c_str(), w, h);
+    return true;
+}
+
+} // namespace kese

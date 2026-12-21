@@ -1,0 +1,102 @@
+#include "gfx/RenderTargets.h"
+#include "core/Log.h"
+
+namespace kese {
+
+GLuint RenderTargets::createTexture(GLenum internalFormat, GLenum format, GLenum type) {
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(internalFormat), mWidth, mHeight, 0, format, type, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
+}
+
+bool RenderTargets::checkFbo(const char* tag) const {
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        logError("帧缓冲不完整 (%s) status=0x%04X", tag, status);
+        return false;
+    }
+    return true;
+}
+
+void RenderTargets::destroy() {
+    const GLuint textures[] = {colorTex, normalTex, depthTex, outlineTex, fxaaTex, gradeTex};
+    for (GLuint t : textures) {
+        if (t) glDeleteTextures(1, &t);
+    }
+    colorTex = normalTex = depthTex = outlineTex = fxaaTex = gradeTex = 0;
+
+    const GLuint fbos[] = {mrtFbo, outlineFbo, fxaaFbo, gradeFbo};
+    for (GLuint f : fbos) {
+        if (f) glDeleteFramebuffers(1, &f);
+    }
+    mrtFbo = outlineFbo = fxaaFbo = gradeFbo = 0;
+
+    if (mDepthRb) {
+        glDeleteRenderbuffers(1, &mDepthRb);
+        mDepthRb = 0;
+    }
+    mWidth = mHeight = 0;
+}
+
+bool RenderTargets::ensureSize(int width, int height) {
+    if (width <= 0 || height <= 0) return false;
+    if (width == mWidth && height == mHeight && mrtFbo != 0) return true;
+
+    destroy();
+    mWidth = width;
+    mHeight = height;
+
+    // —— 主 MRT：颜色 / 视空间法线 / 线性深度 ——
+    colorTex = createTexture(GL_RGBA16F, GL_RGBA, GL_FLOAT);
+    normalTex = createTexture(GL_RGBA16F, GL_RGBA, GL_FLOAT);
+    depthTex = createTexture(GL_R32F, GL_RED, GL_FLOAT);
+
+    glGenRenderbuffers(1, &mDepthRb);
+    glBindRenderbuffer(GL_RENDERBUFFER, mDepthRb);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, mWidth, mHeight);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+    glGenFramebuffers(1, &mrtFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, mrtFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, normalTex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, depthTex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, mDepthRb);
+    const GLenum attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    glDrawBuffers(3, attachments);
+    if (!checkFbo("MRT")) return false;
+
+    // —— 描边输出 ——
+    outlineTex = createTexture(GL_RGBA16F, GL_RGBA, GL_FLOAT);
+    glGenFramebuffers(1, &outlineFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, outlineFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outlineTex, 0);
+    if (!checkFbo("outline")) return false;
+
+    // —— FXAA 输出 ——
+    fxaaTex = createTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    glGenFramebuffers(1, &fxaaFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fxaaFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fxaaTex, 0);
+    if (!checkFbo("fxaa")) return false;
+
+    // —— 色阶/暗角输出（最终上屏图）——
+    gradeTex = createTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    glGenFramebuffers(1, &gradeFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, gradeFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gradeTex, 0);
+    if (!checkFbo("grade")) return false;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    logInfo("渲染目标重建：%dx%d（MRT: 颜色/法线/线性深度，MSAA=1x）", mWidth, mHeight);
+    return true;
+}
+
+} // namespace kese

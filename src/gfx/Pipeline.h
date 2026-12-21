@@ -1,0 +1,79 @@
+#pragma once
+#include <string>
+#include <vector>
+#include "core/Params.h"
+#include "gfx/RenderTargets.h"
+#include "gfx/Scene.h"
+#include "gfx/Shader.h"
+#include "gfx/ShadowMap.h"
+
+namespace kese {
+
+// 固定渲染队列：
+// 阴影 → Opaque(写全部 MRT) → Transparent(远到近/关深度写/不写 MRT)
+// → 全屏描边 → FXAA → 色阶/暗角 → 上屏（ImGui 在最后，不进后处理）
+// flat 调试模式：跳过描边、色阶、暗角，只保留 FXAA，保持纯色对照
+class Pipeline {
+public:
+    bool init(const std::string& shaderDir);
+    void shutdown();
+
+    void render(const SceneView& scene, int width, int height, const GameParams& params);
+    void present(int fbWidth, int fbHeight) const;
+    bool savePng(const std::string& path) const;
+
+    const RenderTargets& targets() const { return mTargets; }
+    int drawCalls() const { return mDrawCalls; }
+    int triangles() const { return mTriangles; }
+    float cpuSubmitMs() const { return mCpuMs; }
+    const ShadowMap& shadowMap() const { return mShadow; }
+
+private:
+    struct CameraBlock {
+        glm::mat4 view{1.0f};
+        glm::mat4 proj{1.0f};
+        glm::mat4 viewProj{1.0f};
+        glm::mat4 lightViewProj{1.0f};
+        glm::vec4 cameraPos{0.0f};
+        glm::vec4 lightDir{0.0f};
+        glm::vec4 lightColor{1.0f};
+        glm::vec4 camParams{0.0f};
+    };
+
+    struct MaterialBlock {
+        glm::mat4 model{1.0f};
+        glm::mat4 normalMat{1.0f};
+        glm::vec4 baseColor{1.0f};
+        glm::vec4 matParams{0.0f};
+    };
+
+    void uploadCameraBlock(const CameraBlock& block);
+    void uploadMaterial(const RenderObject& obj);
+    void drawObjects(const std::vector<RenderObject>& objects);
+    void drawShadowCasters(const std::vector<RenderObject>& objects);
+    void drawFullscreen() const;
+    glm::mat4 computeLightMatrix(const SceneView& scene) const;
+
+    RenderTargets mTargets;
+    ShadowMap mShadow;
+    Shader mToon;
+    Shader mFlat;
+    Shader mTransparent;
+    Shader mShadowPass;
+    Shader mOutline;
+    Shader mFxaa;
+    Shader mGrade;
+
+    GLuint mCameraUbo = 0;
+    GLuint mMaterialUbo = 0;
+    GLuint mEmptyVao = 0;
+
+    GLuint mFinalFbo = 0;   // 最终上屏/截图的源 FBO（toon: grade，flat: fxaa）
+
+    int mDrawCalls = 0;
+    int mTriangles = 0;
+    float mCpuMs = 0.0f;
+    float mTime = 0.0f;
+};
+
+} // namespace kese

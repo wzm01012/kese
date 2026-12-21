@@ -1,0 +1,79 @@
+#pragma once
+#include <memory>
+#include <string>
+#include "core/Input.h"
+#include "core/Params.h"
+#include "game/Game.h"
+#include "game/Room.h"
+#include "gfx/GLCommon.h"
+#include "gfx/Pipeline.h"
+#include "ui/Ui.h"
+
+namespace kese {
+
+class App {
+public:
+    bool init(int width, int height, const char* title, bool hidden);
+    void shutdown();
+
+    int runDemo();
+    int runStability(float seconds);
+
+    GameParams& params() { return mParams; }
+    Room& room() { return mRoom; }
+    Game& game() { return *mGame; }
+    Pipeline& pipeline() { return mPipeline; }
+    Ui& ui() { return mUi; }
+    GLFWwindow* window() { return mWindow; }
+    const std::string& assetRoot() const { return mAssetRoot; }
+    Input& input() { return mInput; }
+
+    Camera compareCamera(int distanceM) const;
+    void setCompareMode(bool on, int distance);
+    bool compareMode() const { return mCompareMode; }
+    int compareDistance() const { return mCompareDistance; }
+    void setPanelOpen(bool open) { mPanelOpen = open; }
+    bool panelOpen() const { return mPanelOpen; }
+
+    void renderFrame(int width, int height);
+    bool saveScreenshot(const std::string& path);
+    bool exportCompareSequence(const std::string& outDir, int width, int height);
+    bool dumpDebugTextures(const std::string& outDir);
+    void rebuildRoomIfNeeded();
+
+    int framebufferWidth() const;
+    int framebufferHeight() const;
+
+private:
+    void updateFps(float dt);
+    void handleGlobalKeys(const Input& input);
+
+    GLFWwindow* mWindow = nullptr;
+    int mWidth = 1280;
+    int mHeight = 720;
+    std::string mAssetRoot;
+
+    GameParams mParams;
+    Room mRoom;
+    std::unique_ptr<Game> mGame;
+    Pipeline mPipeline;
+    Ui mUi;
+    Input mInput;
+
+    bool mCompareMode = false;
+    int mCompareDistance = 5;
+    bool mPanelOpen = false;
+    bool mQuitRequested = false;
+
+    float mRoomWidthCached = 0.0f;
+    float mRoomDepthCached = 0.0f;
+    glm::vec3 mCeilingCached{-1.0f};
+
+    float mFps = 0.0f;
+    float mFrameMs = 0.0f;
+    float mFpsAccum = 0.0f;
+    int mFpsFrames = 0;
+    double mLastTime = 0.0;
+};
+
+} // namespace kese

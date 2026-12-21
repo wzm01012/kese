@@ -1,0 +1,12 @@
+build/
+build-win/
+dist/*
+!dist/windows/
+dist/windows/*
+!dist/windows/kese_v0-win64.zip
+screenshots/
+out/
+*.o
+*.png
+!docs/img/*.png
+imgui.ini
