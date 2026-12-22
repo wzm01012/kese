@@ -4,6 +4,7 @@ dist/*
 !dist/windows/
 dist/windows/*
 !dist/windows/kese_v0-win64.zip
+!dist/windows/kese_v0-V*.zip
 screenshots/
 out/
 *.o
