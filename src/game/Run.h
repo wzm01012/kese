@@ -44,8 +44,9 @@ struct SpawnEntry {
 };
 
 // 一个节点（房间）：GDD v0.9 §1.3 预算式连续涌入
-// budget = 本节点总刷怪预算；batch = 每批数量；gap = 批间隔(s)；cap = 同屏上限；
+// budget = 本节点总刷怪预算；batch = 每批数量；gap = 批间隔(s)；
 // atk = 同时进攻数（Windup/攻击中的敌人上限）。精英房精英开场即在场（不计入预算）。
+// 同屏上限不在这里：按区域统一配置在 GameParams::zoneScreenCap / zoneSpecialCap。
 struct RoomNode {
     int zone = 0;
     bool elite = false;
@@ -54,7 +55,6 @@ struct RoomNode {
     int budget = 60;
     int batch = 5;
     float gap = 1.5f;
-    int cap = 14;
     int atk = 4;
     std::vector<SpawnEntry> mix;   // 编成权重（按比例铺满 budget）
 };

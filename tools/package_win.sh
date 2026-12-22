@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 打 Windows 发行包（V1.4.6）：包名自动带版本，与 src/core/Version.h 一致
+# 打 Windows 发行包：包名自动带版本，与 src/core/Version.h 一致
 # 用法：tools/package_win.sh <kese_v0.exe 路径> [输出目录，默认 dist/windows]
 set -euo pipefail
 cd "$(dirname "$0")/.."

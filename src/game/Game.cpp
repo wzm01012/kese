@@ -1455,6 +1455,26 @@ int Game::enemiesAlive() const {
     return n;
 }
 
+// V1.4.7：同屏上限按普通 / 精英·首领分开统计
+int Game::normalEnemiesAlive() const {
+    int n = 0;
+    for (const Enemy& e : mEnemies) {
+        if (!e.alive) continue;
+        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss) continue;
+        ++n;
+    }
+    return n;
+}
+
+int Game::specialEnemiesAlive() const {
+    int n = 0;
+    for (const Enemy& e : mEnemies) {
+        if (!e.alive) continue;
+        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss) ++n;
+    }
+    return n;
+}
+
 int Game::attackersNow() const {
     int n = 0;
     for (const Enemy& e : mEnemies) {
@@ -1580,9 +1600,15 @@ void Game::startRoom(int index) {
     mRoomElapsed = 0.0f;
     mSpawnTimer = 0.0f;
     mBatchRemaining = 0;
-    mSpawnCap = node.cap;
+    // V1.4.7：同屏上限改为按区域（层）统一配置；只有精英房/首领房才为特殊怪预留名额，
+    // 普通房的普通怪可以占满整个区域上限。
+    const int zoneIndex = std::clamp(node.zone, 0, 2);
+    mSpawnCap = std::max(1, mParams.zoneScreenCap[zoneIndex]);
+    const bool hasSpecial = node.elite || node.boss;
+    mSpecialCap = hasSpecial ? std::max(1, mParams.zoneSpecialCap[zoneIndex]) : 0;
     mAttackersCap = node.atk;
-    if (mParams.softwareRenderer) mSpawnCap = std::min(mSpawnCap, mParams.maxEnemiesSoft);
+    if (mParams.softwareRenderer) mSpawnCap = std::min(mSpawnCap, std::max(1, mParams.maxEnemiesSoft));
+    if (mSpecialCap > mSpawnCap) mSpecialCap = mSpawnCap;
     mWaveTotal = node.budget + (node.elite ? 1 : 0);
     mSpawnBudget = node.budget;
     mNodeCores = nodeCoreDrops(mRoomIndex);
@@ -1624,16 +1650,14 @@ void Game::spawnBatch(bool wholeBatch) {
 
     // 当前批还没刷完：接着刷（V1.4.3：一批怪分摊到多帧，避免一帧内建一堆敌人/拖慢 AI）
     if (mBatchRemaining <= 0) {
-        const int room = mSpawnCap - enemiesAlive();
-        if (room <= 0) return;
         const int planned = static_cast<int>(mSpawnPlan.size()) - mSpawnPlanIndex;
-        int n = std::min({node.batch, mSpawnBudget, room, std::max(planned, 0)});
+        int n = std::min({node.batch, mSpawnBudget, std::max(planned, 0)});
         if (n <= 0) {
             // 计划耗尽但预算没走完（理论上不会发生）：按编成第一个类型补齐
             if (planned <= 0 && !node.mix.empty()) {
                 mSpawnPlan.push_back(node.mix.front().type);
                 mSpawnPlanIndex = static_cast<int>(mSpawnPlan.size()) - 1;
-                n = std::min({node.batch, mSpawnBudget, room});
+                n = std::min(node.batch, mSpawnBudget);
             }
             if (n <= 0) return;
         }
@@ -1642,24 +1666,39 @@ void Game::spawnBatch(bool wholeBatch) {
 
     // wholeBatch：进节点首帧整批刷；否则每帧最多 spawnPerFrame 只
     const int perFrame = wholeBatch ? mBatchRemaining : std::max(1, mParams.spawnPerFrame);
-    const int n = std::min(mBatchRemaining, perFrame);
-
-    for (int k = 0; k < n; ++k) {
+    int normalAlive = normalEnemiesAlive();
+    int specialAlive = specialEnemiesAlive();
+    int spawned = 0;
+    for (; spawned < perFrame && spawned < mBatchRemaining; ++spawned) {
         EnemyType type = EnemyType::Grunt;
         if (mSpawnPlanIndex < static_cast<int>(mSpawnPlan.size())) {
             type = mSpawnPlan[static_cast<size_t>(mSpawnPlanIndex)];
-            ++mSpawnPlanIndex;
         }
+        // V1.4.7 同屏上限：普通怪只能占到「总上限 - 精英/首领预留名额」，
+        // 特殊怪走预留名额；名额用完就停刷本批，等有怪死亡腾出位置再补。
+        if (type == EnemyType::Elite || type == EnemyType::Boss) {
+            if (specialAlive >= mSpecialCap || normalAlive + specialAlive >= mSpawnCap) break;
+            ++specialAlive;
+        } else {
+            if (normalAlive >= normalSpawnCap() || normalAlive + specialAlive >= mSpawnCap) break;
+            ++normalAlive;
+        }
+        if (mSpawnPlanIndex < static_cast<int>(mSpawnPlan.size())) ++mSpawnPlanIndex;
         // 2 个固定出怪点 + 横向抖动，同批分散 ≥0.9m，避免叠模
         const glm::vec3 base = mRoom.enemySpawn(mSpawnSide % 2);
         ++mSpawnSide;
-        const float lateral = (k % 2 == 0) ? -1.0f : 1.0f;
-        const glm::vec3 pos = base + glm::vec3(lateral * (0.9f + 0.95f * static_cast<float>(k % 4)), 0.0f,
-                                               -1.8f + 1.2f * static_cast<float>(k % 3));
+        const float lateral = (spawned % 2 == 0) ? -1.0f : 1.0f;
+        const glm::vec3 pos = base + glm::vec3(lateral * (0.9f + 0.95f * static_cast<float>(spawned % 4)), 0.0f,
+                                               -1.8f + 1.2f * static_cast<float>(spawned % 3));
         spawnEnemyAt(type, pos, false);
     }
-    mBatchRemaining -= n;
-    mSpawnBudget -= n;
+    if (spawned <= 0) {
+        // 已到同屏上限：本批挂起不消耗预算，短冷却后重试（有怪死亡即可继续补）
+        mSpawnTimer = 0.25f;
+        return;
+    }
+    mBatchRemaining -= spawned;
+    mSpawnBudget -= spawned;
     // 批没刷完：把冷却清零，下一帧继续；刷完才进入正常批间隔
     mSpawnTimer = (mBatchRemaining > 0) ? 0.0f : node.gap;
     // 波次边界：同屏数变化只在这里评估降级（带滞回），不在渲染循环里逐帧跳
@@ -2219,16 +2258,12 @@ void Game::updateRoom(float dt) {
     if (!mRoomsEnabled) return;
     if (mVictory || !mPlayer.alive) return;
 
-    // GDD v0.9 §1.5：预算没刷完就持续补批（同屏满时短冷却后再试），没有 minTime 兜底
+    // GDD v0.9 §1.5：预算没刷完就持续补批；同屏上限由 spawnBatch 按普通/特殊名额判定
     if (mSpawnBudget > 0) {
-        if (enemiesAlive() < mSpawnCap) {
-            mSpawnTimer -= dt;
-            if (mSpawnTimer <= 0.0f) {
-                ScopedStage stage("spawn");
-                spawnBatch();
-            }
-        } else {
-            mSpawnTimer = 0.25f;
+        mSpawnTimer -= dt;
+        if (mSpawnTimer <= 0.0f) {
+            ScopedStage stage("spawn");
+            spawnBatch();
         }
         return;
     }

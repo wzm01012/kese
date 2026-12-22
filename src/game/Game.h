@@ -320,7 +320,13 @@ public:
     // 本节点刷怪预算（含精英/首领）；spawnRemaining = 还没刷出来的
     int enemiesTotal() const { return mWaveTotal; }
     int spawnRemaining() const { return mSpawnBudget; }
+    // 同屏上限（V1.4.7）：spawnCap = 总上限（普通 + 精英/首领）；
+    // specialSpawnCap = 给精英/首领预留的名额，普通怪最多占 spawnCap - specialSpawnCap
     int spawnCap() const { return mSpawnCap; }
+    int specialSpawnCap() const { return mSpecialCap; }
+    int normalSpawnCap() const { return std::max(0, mSpawnCap - mSpecialCap); }
+    int normalEnemiesAlive() const;
+    int specialEnemiesAlive() const;
     int attackersCap() const { return mAttackersCap; }
     int attackersNow() const;
     // GDD v1.0 §2：本节点设计核心数 / 已击杀 / 已掉出核心
@@ -572,7 +578,8 @@ private:
     int mZone = 0;
     int mWaveTotal = 0;          // 本节点总预算（含精英/首领）
     int mSpawnBudget = 0;        // 还没刷出来的预算
-    int mSpawnCap = 14;
+    int mSpawnCap = 14;          // 同屏总上限（按区域，见 GameParams::zoneScreenCap）
+    int mSpecialCap = 1;         // 精英/首领预留名额（见 GameParams::zoneSpecialCap）
     int mAttackersCap = 4;
     int mBatchRemaining = 0;     // 当前批还没刷出来的数量（V1.4.3：批量分摊到多帧）
     float mSpawnTimer = 0.0f;    // 距离下一批的冷却

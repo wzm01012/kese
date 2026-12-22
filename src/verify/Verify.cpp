@@ -9,6 +9,7 @@
 #include "game/Weapon.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -813,7 +814,7 @@ void testCardPool() {
 void testEliteRoom() {
     Fixture f;
     f.game->debugEnableRooms(true);
-    f.game->debugStartRoom(5);   // 样品仓库（精英房，budget 100 / batch 4 / cap 12）
+    f.game->debugStartRoom(5);   // 样品仓库（精英房，budget 100 / batch 4 / 一层总上限 14，精英占 1 个预留名额）
     const bool eliteAtStart = std::any_of(f.game->enemies().begin(), f.game->enemies().end(),
                                           [](const Enemy& e) { return e.alive && e.type == EnemyType::Elite; });
     const int total = f.game->enemiesTotal();
@@ -822,12 +823,13 @@ void testEliteRoom() {
     f.game->debugKillAll();
     const int stashWeapons = f.game->stashCount();
 
-    const bool ok = eliteAtStart && total == 101 && alive == 5 && f.game->spawnCap() == 12 && f.game->attackersCap() == 4 &&
+    const bool ok = eliteAtStart && total == 101 && alive == 5 && f.game->spawnCap() == 14 && f.game->attackersCap() == 4 &&
                     stashWeapons == 1;
     check("精英房：开场在场 / 必掉武器", ok,
-          "精英开场在场=%s，总预算 %d（100 杂兵 + 1 精英），首帧同屏 %d（batch 4 + 精英），cap %d / atk %d，"
+          "精英开场在场=%s，总预算 %d（100 杂兵 + 1 精英），首帧同屏 %d（batch 4 + 精英），总上限 %d / 普通上限 %d / atk %d，"
           "击杀后暂存区武器 %d 把",
-          eliteAtStart ? "是" : "否", total, alive, f.game->spawnCap(), f.game->attackersCap(), stashWeapons);
+          eliteAtStart ? "是" : "否", total, alive, f.game->spawnCap(), f.game->normalSpawnCap(), f.game->attackersCap(),
+          stashWeapons);
 }
 
 // 22. 预算式连续涌入（GDD v0.9 §1.3/§1.5）：同屏 ≤cap、每批 ≤batch、预算耗尽且清场才结算、无增援
@@ -874,15 +876,15 @@ void testSpawnBudget() {
     }
     const bool advanced = f.game->roomIndex() == 1;
 
-    // 密度表：节点 14（熔毁区）263 / batch 7 / cap 26 / atk 6
+    // 密度表：节点 14（熔毁区）263 / batch 7 / 三层同屏上限 22 / atk 6
     f.game->debugStartRoom(13);
-    const bool density = f.game->enemiesTotal() == 263 && f.game->spawnCap() == 26 && f.game->attackersCap() == 6;
+    const bool density = f.game->enemiesTotal() == 263 && f.game->spawnCap() == 22 && f.game->attackersCap() == 6;
 
     const bool ok = firstBatch == 5 && total == 62 && maxAlive <= 14 && maxAttackers <= 4 && !reinforceSeen &&
                     kills == 62 && advanced && density;
     check("预算式涌入 / 同屏上限", ok,
           "首帧 %d 只（batch 5），总预算 %d，4 秒内同屏峰值 %d（≤14），同时进攻峰值 %d（≤4），增援=%s，"
-          "清场后击杀 %d（应为 62），推进到节点 %d，节点14 预算 263/cap 26/atk 6=%s",
+          "清场后击杀 %d（应为 62），推进到节点 %d，节点14 预算 263/cap 22/atk 6=%s",
           firstBatch, total, maxAlive, maxAttackers, reinforceSeen ? "有" : "无", kills, f.game->roomIndex() + 1,
           density ? "是" : "否");
 }
@@ -1696,14 +1698,14 @@ void testSoftRenderDegrade() {
     room.rebuild(sp);
     Game soft(room, sp);
     soft.debugEnableRooms(true);
-    soft.debugStartRoom(13);   // 熔毁区：cap 26 / atk 6
+    soft.debugStartRoom(13);   // 熔毁区：三层总上限 22 / atk 6
     const bool capSoft = soft.spawnCap() == 14;
     const bool dmgSoft = soft.damageNumberCap() == 24;
 
     Fixture f;
     f.game->debugEnableRooms(true);
     f.game->debugStartRoom(13);
-    const bool capHw = f.game->spawnCap() == 26 && f.game->attackersCap() == 6;
+    const bool capHw = f.game->spawnCap() == 22 && f.game->attackersCap() == 6;
     const bool dmgHw = f.game->damageNumberCap() == 48;
 
     const bool ok = capSoft && dmgSoft && capHw && dmgHw;
@@ -1834,15 +1836,16 @@ void testBossPhases() {
         if (e.alive && e.type == EnemyType::Boss) boss = &e;
     }
     const bool hpOk = boss != nullptr && std::abs(boss->maxHp - 30000.0f) < 0.1f;
-    const bool capOk = f.game->spawnCap() == 1 && f.game->enemiesTotal() == 1;
+    // 首领走精英/首领预留名额，不受普通怪同屏上限影响
+    const bool capOk = f.game->enemiesTotal() == 1 && f.game->specialSpawnCap() == 1 && f.game->enemiesAlive() == 1;
     auto stage = [](float ratio) {
         return std::clamp(static_cast<int>(std::ceil(ratio * 3.0f)), 1, 3);
     };
     const bool stages = stage(1.0f) == 3 && stage(0.66f) == 2 && stage(0.33f) == 1;
     const bool ok = hpOk && capOk && stages;
-    check("首领 30000 血 / 三阶段", ok, "首领血量 %.0f，同屏 %d、预算 %d；满血阶段 %d、2/3 阶段 %d、1/3 阶段 %d",
-          boss ? static_cast<double>(boss->maxHp) : 0.0, f.game->spawnCap(), f.game->enemiesTotal(), stage(1.0f),
-          stage(0.66f), stage(0.33f));
+    check("首领 30000 血 / 三阶段", ok, "首领血量 %.0f，同屏 %d、预算 %d、预留名额 %d；满血阶段 %d、2/3 阶段 %d、1/3 阶段 %d",
+          boss ? static_cast<double>(boss->maxHp) : 0.0, f.game->enemiesAlive(), f.game->enemiesTotal(),
+          f.game->specialSpawnCap(), stage(1.0f), stage(0.66f), stage(0.33f));
 }
 
 // 43. 电磁麻痹 / 振动刀回能（三阶机制真的生效）
@@ -1886,33 +1889,39 @@ void testStatusEffects() {
           static_cast<double>(lowEnergy), static_cast<double>(afterSwing));
 }
 
-// 44. 19 节点密度表与 GDD v0.9 §1.3 一致
+// 44. 19 节点密度表与 GDD v0.9 §1.3 一致（同屏上限改为按区域配置，见 GameParams）
 void testNodeTable() {
     const auto& nodes = roomNodes();
     struct Expect {
         int budget;
         int batch;
-        int cap;
         int atk;
     };
-    const Expect expect[19] = {{62, 5, 14, 4},  {105, 5, 14, 4}, {124, 5, 14, 4}, {120, 5, 14, 4}, {110, 4, 12, 4},
-                               {100, 4, 12, 4}, {181, 6, 20, 5}, {191, 6, 20, 5}, {181, 6, 20, 5}, {188, 6, 20, 5},
-                               {172, 5, 18, 5}, {142, 5, 16, 5}, {246, 7, 26, 6}, {263, 7, 26, 6}, {236, 6, 24, 6},
-                               {253, 7, 26, 6}, {244, 6, 24, 6}, {176, 6, 20, 6}, {1, 1, 1, 1}};
+    const Expect expect[19] = {{62, 5, 4},  {105, 5, 4}, {124, 5, 4}, {120, 5, 4}, {110, 4, 4},
+                               {100, 4, 4},  {181, 6, 5}, {191, 6, 5}, {181, 6, 5}, {188, 6, 5},
+                               {172, 5, 5},  {142, 5, 5}, {246, 7, 6}, {263, 7, 6}, {236, 6, 6},
+                               {253, 7, 6},  {244, 6, 6}, {176, 6, 6}, {1, 1, 1}};
     bool tableOk = nodes.size() == 19;
     int totalBudget = 0;
     float minGap = 99.0f;
     float maxGap = 0.0f;
     for (int i = 0; i < 19 && i < static_cast<int>(nodes.size()); ++i) {
         tableOk = tableOk && nodes[i].budget == expect[i].budget && nodes[i].batch == expect[i].batch &&
-                  nodes[i].cap == expect[i].cap && nodes[i].atk == expect[i].atk && !nodes[i].mix.empty();
+                  nodes[i].atk == expect[i].atk && !nodes[i].mix.empty();
         totalBudget += nodes[i].budget;
         minGap = std::min(minGap, nodes[i].gap);
         maxGap = std::max(maxGap, nodes[i].gap);
     }
-    const bool ok = tableOk && totalBudget == 3095 && std::abs(minGap - 1.0f) < 0.01f && std::abs(maxGap - 1.8f) < 0.01f;
-    check("19 节点密度表", ok, "19 节点预算合计 %d（≈2900 击杀），批间隔 %.1f–%.1fs，batch 1–7，cap 1–26，atk 1–6",
-          totalBudget, static_cast<double>(minGap), static_cast<double>(maxGap));
+    // 区域同屏上限（V1.4.7）：一层 14 / 二层 18 / 三层 22，精英与首领各预留 1
+    const GameParams gp;
+    const bool zoneCaps = gp.zoneScreenCap[0] == 14 && gp.zoneScreenCap[1] == 18 && gp.zoneScreenCap[2] == 22 &&
+                          gp.zoneSpecialCap[0] == 1 && gp.zoneSpecialCap[1] == 1 && gp.zoneSpecialCap[2] == 1;
+    const bool ok = tableOk && totalBudget == 3095 && std::abs(minGap - 1.0f) < 0.01f &&
+                    std::abs(maxGap - 1.8f) < 0.01f && zoneCaps;
+    check("19 节点密度表", ok,
+          "19 节点预算合计 %d（≈2900 击杀），批间隔 %.1f–%.1fs，batch 1–7，atk 1–6；分层同屏上限 %d/%d/%d（预留 %d/%d/%d）",
+          totalBudget, static_cast<double>(minGap), static_cast<double>(maxGap), gp.zoneScreenCap[0],
+          gp.zoneScreenCap[1], gp.zoneScreenCap[2], gp.zoneSpecialCap[0], gp.zoneSpecialCap[1], gp.zoneSpecialCap[2]);
 }
 
 // 45. 价格表（GDD v0.9 §5）：15/24/40/28/12、7%/节点、刷新 5/8/12、三选一 3/4/7
@@ -2031,6 +2040,138 @@ void testSpawnSpread() {
     check("批量生成分摊多帧", ok,
           "进节点首帧 %d 只（batch 5，预算剩 %d）；随后 5s 每帧最大新增 %d 只（上限 %d），累计刷出 %d 只",
           firstBatch, budgetAfterFirst, maxStep, f.params.spawnPerFrame, spawned);
+}
+
+// 49a. 区域同屏上限（V1.4.7）：每层独立上限、达上限暂停生成、死亡后继续补怪、
+//      精英/首领走预留名额（普通怪上限 = 总上限 - 预留）
+void testZoneScreenCap() {
+    const GameParams gp;
+    const bool defaults = gp.zoneScreenCap[0] == 14 && gp.zoneScreenCap[1] == 18 && gp.zoneScreenCap[2] == 22 &&
+                          gp.zoneSpecialCap[0] == 1 && gp.zoneSpecialCap[1] == 1 && gp.zoneSpecialCap[2] == 1;
+
+    bool capOk = true;
+    bool pauseOk = true;
+    bool refillOk = true;
+    int peaks[3] = {0, 0, 0};
+    int caps[3] = {0, 0, 0};
+    const int nodes[3] = {0, 6, 12};   // 一层 / 二层 / 三层的普通房
+
+    for (int z = 0; z < 3; ++z) {
+        Fixture f;
+        f.game->debugEnableRooms(true);
+        f.game->debugClearSlots();   // 不自动开火，保证同屏只由刷怪决定
+        f.game->debugStartRoom(nodes[z]);
+
+        int peak = 0;
+        int peakNormal = 0;
+        for (int i = 0; i < 60 * 15; ++i) {   // 15s 足够刷到上限
+            f.game->debugSetHp(f.game->player().maxHp);   // 只看刷怪，不让玩家死亡打断
+            f.game->update(kDt, GameInput{});
+            peak = std::max(peak, f.game->enemiesAlive());
+            peakNormal = std::max(peakNormal, f.game->normalEnemiesAlive());
+        }
+        const int budgetAtCap = f.game->spawnRemaining();
+        const bool capped = peak <= f.game->spawnCap() && peakNormal <= f.game->normalSpawnCap() &&
+                            f.game->enemiesAlive() == f.game->spawnCap();
+
+        // 到上限后再跑 3s（没有任何死亡）：预算不允许继续减少 = 真的暂停生成
+        for (int i = 0; i < 60 * 3; ++i) {
+            f.game->debugSetHp(f.game->player().maxHp);
+            f.game->update(kDt, GameInput{});
+        }
+        const bool paused = f.game->spawnRemaining() == budgetAtCap && f.game->enemiesAlive() <= f.game->spawnCap();
+
+        // 清场后 2s：腾出名额应立即继续补怪
+        f.game->debugKillAll();
+        for (int i = 0; i < 60 * 2; ++i) {
+            f.game->debugSetHp(f.game->player().maxHp);
+            f.game->update(kDt, GameInput{});
+        }
+        const bool refill = f.game->spawnRemaining() < budgetAtCap;
+
+        capOk = capOk && capped;
+        pauseOk = pauseOk && paused;
+        refillOk = refillOk && refill;
+        peaks[z] = peak;
+        caps[z] = f.game->spawnCap();
+    }
+
+    // 精英房：精英占预留名额，普通怪只能占 总上限 - 1，精英不会被上限挡掉
+    Fixture fe;
+    fe.game->debugEnableRooms(true);
+    fe.game->debugClearSlots();
+    fe.game->debugStartRoom(5);
+    bool eliteSeen = false;
+    int peakEliteRoom = 0;
+    int peakNormalInEliteRoom = 0;
+    for (int i = 0; i < 60 * 15; ++i) {
+        fe.game->debugSetHp(fe.game->player().maxHp);
+        fe.game->update(kDt, GameInput{});
+        peakEliteRoom = std::max(peakEliteRoom, fe.game->enemiesAlive());
+        peakNormalInEliteRoom = std::max(peakNormalInEliteRoom, fe.game->normalEnemiesAlive());
+        if (fe.game->specialEnemiesAlive() > 0) eliteSeen = true;
+    }
+    const bool specialOk = eliteSeen && fe.game->specialSpawnCap() == 1 && fe.game->normalSpawnCap() == 13 &&
+                           peakNormalInEliteRoom <= 13 && peakEliteRoom <= 14;
+
+    const bool ok = defaults && capOk && pauseOk && refillOk && specialOk;
+    check("区域同屏上限 / 暂停补怪", ok,
+          "分层上限 %d/%d/%d（预留 %d/%d/%d），峰值 %d/%d/%d；达上限暂停=是%s，死亡补怪=是%s；"
+          "精英房 精英在场=%s 普通峰值 %d≤%d 总峰值 %d≤14",
+          gp.zoneScreenCap[0], gp.zoneScreenCap[1], gp.zoneScreenCap[2], gp.zoneSpecialCap[0],
+          gp.zoneSpecialCap[1], gp.zoneSpecialCap[2], peaks[0], peaks[1], peaks[2], pauseOk ? "" : "（失败）",
+          refillOk ? "" : "（失败）", eliteSeen ? "是" : "否", peakNormalInEliteRoom, fe.game->normalSpawnCap(),
+          peakEliteRoom);
+}
+
+// 49b. 持续刷怪 90s（V1.4.7）：同屏稳定不超上限，update() 单帧耗时不会随游玩时长恶化
+void testSpawnSoak() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugClearSlots();     // 不自动开火，用周期性清场制造「死亡 → 补怪」
+    f.game->debugStartRoom(12);    // 三层核心通道：预算 246 / 三层总上限 22
+
+    constexpr int kFrames = 60 * 90;
+    int peak = 0;
+    size_t peakEntries = 0;
+    double earlyMs = 0.0;
+    double lateMs = 0.0;
+    int earlyN = 0;
+    int lateN = 0;
+
+    for (int i = 0; i < kFrames; ++i) {
+        if (i % 360 == 0) f.game->debugKillAll();   // 每 6s 清一次场：先堆到上限，再清空续刷
+        f.game->debugSetHp(f.game->player().maxHp);
+        const auto t0 = std::chrono::steady_clock::now();
+        f.game->update(kDt, GameInput{});
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+        if (f.game->cardOpen()) f.game->chooseCard(0);
+        if (f.game->shopOpen()) f.game->continueAfterShop();
+        if (f.game->roomIndex() != 12) f.game->debugStartRoom(12);   // 预算刷完就重开同一房
+
+        peak = std::max(peak, f.game->enemiesAlive());
+        peakEntries = std::max(peakEntries, f.game->enemies().size());
+        if (i < 600) {
+            earlyMs += ms;
+            ++earlyN;
+        }
+        if (i >= kFrames - 600) {
+            lateMs += ms;
+            ++lateN;
+        }
+    }
+    const double earlyAvg = earlyMs / std::max(earlyN, 1);
+    const double lateAvg = lateMs / std::max(lateN, 1);
+    const bool capStable = peak > 0 && peak <= f.game->spawnCap();
+    const bool entriesBounded = peakEntries <= static_cast<size_t>(f.game->spawnCap() + 12);   // 尸体最多保留 10
+    // 末 10s 单帧成本不得明显高于前 10s（同屏不变 → 不应随时间恶化）
+    const bool costStable = lateAvg <= std::max(earlyAvg * 2.0, 0.25) && lateAvg <= 1.0;
+    const bool ok = capStable && entriesBounded && costStable;
+    check("持续刷怪 90s / 帧时间不恶化", ok,
+          "三层同屏峰值 %d（上限 %d），敌人表峰值 %zu（≤%d），单帧 update 前 10s %.3fms → 末 10s %.3fms",
+          peak, f.game->spawnCap(), peakEntries, f.game->spawnCap() + 12, earlyAvg, lateAvg);
 }
 
 // 49. 帧成本驱动的伤害数字上限（V1.4.3）：成本高降到 24，恢复后回到 48
@@ -2297,6 +2438,8 @@ int runVerify() {
     testPriceTable();
     testDegradeHysteresis();
     testSpawnSpread();
+    testZoneScreenCap();
+    testSpawnSoak();
     testFrameCostDamageCap();
     testHitchProfiler();
     testStashTierKeepsTier();

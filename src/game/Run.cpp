@@ -35,39 +35,39 @@ const ZoneDef& zoneDef(int zone) {
 }
 
 // 19 个节点：3 层 ×（5 普通 + 1 精英）+ 1 首领
-// GDD v0.9 §1.3 每节点 budget / batch / gap / cap / atk + 编成权重
+// GDD v0.9 §1.3 每节点 budget / batch / gap / atk + 编成权重；同屏上限按层配置在 GameParams
 const std::vector<RoomNode>& roomNodes() {
     static const std::vector<RoomNode> kNodes = {
         // —— 第一层 ——
-        {0, false, false, "装卸区", 62, 5, 1.5f, 14, 4, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
-        {0, false, false, "冷却管道", 105, 5, 1.5f, 14, 4, {{EnemyType::Grunt, 10}}},
-        {0, false, false, "控制室", 124, 5, 1.4f, 14, 4,
+        {0, false, false, "装卸区", 62, 5, 1.5f, 4, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
+        {0, false, false, "冷却管道", 105, 5, 1.5f, 4, {{EnemyType::Grunt, 10}}},
+        {0, false, false, "控制室", 124, 5, 1.4f, 4,
          {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}}},
-        {0, false, false, "维护通道", 120, 5, 1.4f, 14, 4, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
-        {0, false, false, "观测平台", 110, 4, 1.5f, 12, 4, {{EnemyType::Shield, 3}, {EnemyType::Grunt, 7}}},
-        {0, true, false, "样品仓库", 100, 4, 1.8f, 12, 4, {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 4}}},
+        {0, false, false, "维护通道", 120, 5, 1.4f, 4, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
+        {0, false, false, "观测平台", 110, 4, 1.5f, 4, {{EnemyType::Shield, 3}, {EnemyType::Grunt, 7}}},
+        {0, true, false, "样品仓库", 100, 4, 1.8f, 4, {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 4}}},
 
         // —— 第二层 ——
-        {1, false, false, "熔渣走廊", 181, 6, 1.3f, 20, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
-        {1, false, false, "过载平台", 191, 6, 1.3f, 20, 5, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
-        {1, false, false, "观测塔", 181, 6, 1.3f, 20, 5, {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 5}}},
-        {1, false, false, "冷却塔", 188, 6, 1.2f, 20, 5,
+        {1, false, false, "熔渣走廊", 181, 6, 1.3f, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
+        {1, false, false, "过载平台", 191, 6, 1.3f, 5, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
+        {1, false, false, "观测塔", 181, 6, 1.3f, 5, {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 5}}},
+        {1, false, false, "冷却塔", 188, 6, 1.2f, 5,
          {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 2}, {EnemyType::Bomber, 2}}},
-        {1, false, false, "反应堆环", 172, 5, 1.3f, 18, 5,
+        {1, false, false, "反应堆环", 172, 5, 1.3f, 5,
          {{EnemyType::Shield, 2}, {EnemyType::Grunt, 6}, {EnemyType::Shooter, 2}}},
-        {1, true, false, "熔炉前厅", 142, 5, 1.6f, 16, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
+        {1, true, false, "熔炉前厅", 142, 5, 1.6f, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
 
         // —— 第三层 ——
-        {2, false, false, "核心通道", 246, 7, 1.1f, 26, 6, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
-        {2, false, false, "熔毁区", 263, 7, 1.0f, 26, 6, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
-        {2, false, false, "高压舱", 236, 6, 1.1f, 24, 6,
+        {2, false, false, "核心通道", 246, 7, 1.1f, 6, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
+        {2, false, false, "熔毁区", 263, 7, 1.0f, 6, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
+        {2, false, false, "高压舱", 236, 6, 1.1f, 6,
          {{EnemyType::Shield, 2}, {EnemyType::Grunt, 5}, {EnemyType::Shooter, 3}}},
-        {2, false, false, "主控室", 253, 7, 1.0f, 26, 6, {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 5}}},
-        {2, false, false, "裂隙", 244, 6, 1.1f, 24, 6, {{EnemyType::Grunt, 7}, {EnemyType::Shield, 3}}},
-        {2, true, false, "熔炉之门", 176, 6, 1.4f, 20, 6, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
+        {2, false, false, "主控室", 253, 7, 1.0f, 6, {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 5}}},
+        {2, false, false, "裂隙", 244, 6, 1.1f, 6, {{EnemyType::Grunt, 7}, {EnemyType::Shield, 3}}},
+        {2, true, false, "熔炉之门", 176, 6, 1.4f, 6, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}},
 
         // —— 首领：单只，无预算 ——
-        {2, false, true, "熔炉之核", 1, 1, 1.0f, 1, 1, {{EnemyType::Boss, 1}}},
+        {2, false, true, "熔炉之核", 1, 1, 1.0f, 1, {{EnemyType::Boss, 1}}},
     };
     return kNodes;
 }

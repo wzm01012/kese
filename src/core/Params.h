@@ -76,10 +76,18 @@ struct GameParams {
     // GDD v0.9 §1.5：删除 minTime 兜底与增援补刷，改为预算式连续涌入
     float spawnBannerTime = 3.0f;   // 进节点横幅时长
 
+    // —— 同屏密度上限（V1.4.7）——
+    // 每个区域（层）独立的同屏上限，是「普通怪 + 精英/首领」的总量天花板；
+    // 精英房/首领房会预留 zoneSpecialCap 个名额给特殊怪（普通怪最多占 总上限 - 预留），
+    // 普通房没有特殊怪，普通怪可占满总上限。达到上限后刷怪暂停，有怪死亡腾出名额才继续补。
+    // 改这里即全局生效，不要在刷怪逻辑里写死。
+    int   zoneScreenCap[3]  = {14, 18, 22};   // 一层 / 二层 / 三层 同屏总数上限
+    int   zoneSpecialCap[3] = {1, 1, 1};      // 每层为精英/首领预留的同屏名额
+
     // —— 密度 / 性能预算（GDD v0.9 §1.6 降级阶梯）——
     bool  softwareRenderer = false; // 软渲染（llvmpipe）自动降级；由 App 在 GL 初始化后置位
-    int   maxEnemiesHw     = 24;    // 同屏敌人上限（真机）
-    int   maxEnemiesSoft   = 14;    // 同屏敌人上限（软渲染）
+    int   maxEnemiesHw     = 24;    // 同屏敌人上限（真机，GDD §1.6 参考值）
+    int   maxEnemiesSoft   = 14;    // 同屏敌人上限（软渲染，会再夹一层 zoneScreenCap）
     int   damageNumHw      = 48;    // 伤害数字上限（真机）
     int   damageNumSoft    = 24;    // 伤害数字上限（软渲染）
     int   outlineCutCount  = 12;    // 同屏超过这个数关描边
