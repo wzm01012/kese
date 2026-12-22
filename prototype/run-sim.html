@@ -1,0 +1,1796 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>纸面原型 · 3D 肉鸽单局模拟 v0.9</title>
+<style>
+  :root{
+    --bg:#0a0e13; --panel:#111822; --panel2:#0d141c; --line:#1e2a38;
+    --txt:#dfe7ef; --dim:#8595a6; --dim2:#5d6c7c;
+    --acc:#ffb454; --hp:#4fd48a; --dmg:#ff5f5f; --shield:#5aa9ff;
+    --r1:#7c8ea3; --r2:#4ea8ff; --r3:#c37bff;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%;}
+  body{
+    background:
+      radial-gradient(1200px 700px at 20% -10%, #16222f 0%, transparent 60%),
+      radial-gradient(900px 600px at 110% 110%, #1b1520 0%, transparent 55%),
+      var(--bg);
+    color:var(--txt);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+    font-size:14px; line-height:1.55; -webkit-font-smoothing:antialiased;
+  }
+  .num{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-variant-numeric:tabular-nums;}
+  #app{max-width:1180px; margin:0 auto; padding:18px 18px 40px;}
+
+  header.top{display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:14px; flex-wrap:wrap;}
+  header.top h1{font-size:16px; font-weight:600; letter-spacing:.5px;}
+  header.top h1 span{color:var(--acc);}
+  header.top .sub{color:var(--dim); font-size:12px;}
+  .speeds{display:flex; gap:6px; align-items:center;}
+  .speeds .lbl{color:var(--dim2); font-size:12px; margin-right:4px;}
+  button{font-family:inherit; color:inherit; cursor:pointer; border:1px solid var(--line); background:#151e29; border-radius:7px; padding:6px 11px; font-size:13px; transition:.14s;}
+  button:hover{background:#1c2836; border-color:#2c3d50;}
+  button.on{background:#2a2113; border-color:#6b5225; color:var(--acc);}
+  button.primary{background:linear-gradient(180deg,#ffc470,#f09b2e); border-color:#f0a94a; color:#1a1205; font-weight:600; padding:10px 22px; font-size:15px;}
+  button.primary:hover{filter:brightness(1.08);}
+  button:disabled{opacity:.4; cursor:default;}
+
+  main{display:grid; grid-template-columns:1fr 322px; gap:14px; align-items:start;}
+  .panel{background:linear-gradient(180deg,#121a24,#0e151d); border:1px solid var(--line); border-radius:11px;}
+
+  /* ---------- 主舞台 ---------- */
+  #stage{position:relative; min-height:430px; padding:18px 20px; display:flex; flex-direction:column;}
+  .roomhead{display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding-bottom:12px; border-bottom:1px solid var(--line); margin-bottom:14px;}
+  .roomhead .zn{color:var(--dim); font-size:12px; letter-spacing:.4px;}
+  .roomhead .nm{font-size:19px; font-weight:600;}
+  .roomhead .kd{font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid #2c3b4d; color:var(--dim);}
+  .roomhead .kd.elite{color:#ff8fb0; border-color:#5a2b3c; background:#2a1520;}
+  .roomhead .kd.boss{color:#ff7b7b; border-color:#5c2222; background:#2a1111;}
+
+  .enemies{display:grid; grid-template-columns:repeat(auto-fill,minmax(146px,1fr)); gap:7px; margin-bottom:14px;}
+  .enemy{background:#0c131a; border:1px solid #1c2734; border-radius:8px; padding:8px 10px; position:relative; overflow:hidden; transition:.2s;}
+  .enemy.dead{opacity:.22; filter:grayscale(1);}
+  .enemy .row1{display:flex; justify-content:space-between; font-size:12px; color:var(--dim);}
+  .enemy .nm{color:var(--txt); font-weight:500;}
+  .enemy .bar{height:5px; background:#1a2430; border-radius:3px; margin-top:6px; overflow:hidden;}
+  .enemy .bar > i{display:block; height:100%; background:var(--c,#e2564a); border-radius:3px; transition:width .08s linear;}
+
+  .meter{margin-bottom:14px;}
+  .meter .lab{display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-bottom:5px;}
+  .meter .track{height:16px; border-radius:8px; background:#0b1219; border:1px solid #1c2734; overflow:hidden; position:relative;}
+  .meter .fill{height:100%; width:100%; background:linear-gradient(90deg,#2f9e63,#4fd48a); transition:width .1s linear;}
+  .meter .sh{position:absolute; left:0; top:0; height:100%; width:0; background:linear-gradient(90deg,#2f6fae,#5aa9ff); opacity:.95;}
+
+  .roommeta{font-size:11.5px;color:var(--dim2);margin:-6px 0 14px;}
+  .logbox{margin-top:auto; border-top:1px dashed #1c2734; padding-top:10px; font-size:12px; color:var(--dim); min-height:86px;}
+  .logbox .li{opacity:.85;}
+  .logbox .li.kill{color:#8fd7b0;}
+  .logbox .li.bad{color:#ff8b8b;}
+  .logbox .li.warn{color:var(--acc);}
+  .logbox .li.good{color:#7fc4ff;}
+
+  /* 预警 */
+  #warn{position:absolute; inset:0; display:none; align-items:center; justify-content:center; border-radius:11px; background:rgba(40,6,8,.55); backdrop-filter:blur(2px);}
+  #warn.show{display:flex;}
+  #warn .box{text-align:center; width:min(420px,90%);}
+  #warn .t1{font-size:13px; letter-spacing:2px; color:#ff8b8b;}
+  #warn .t2{font-size:26px; font-weight:700; margin:4px 0 12px;}
+  #warn .cd{height:9px; background:#2a1216; border-radius:5px; overflow:hidden; margin-bottom:14px;}
+  #warn .cd > i{display:block; height:100%; background:linear-gradient(90deg,#ff5f5f,#ffb454);}
+  #warn .hint{font-size:12px; color:#c9a3a3;}
+  #warn kbd{background:#2a1216; border:1px solid #5a2b30; border-radius:4px; padding:1px 6px; font-family:inherit;}
+
+  /* ---------- 侧栏 ---------- */
+  #side{display:flex; flex-direction:column; gap:12px;}
+  .card{padding:14px 15px;}
+  .card h3{font-size:12px; font-weight:600; color:var(--dim); letter-spacing:1px; margin-bottom:10px; text-transform:uppercase;}
+  .stat{display:flex; justify-content:space-between; font-size:13px; padding:3px 0;}
+  .stat span:first-child{color:var(--dim);}
+  .stat b{font-weight:600;}
+  .bigdps{font-size:30px; font-weight:700; color:var(--acc); line-height:1.1;}
+  .bigdps small{font-size:12px; color:var(--dim); font-weight:400; margin-left:6px;}
+  .growth{font-size:12px; color:var(--dim); margin-top:2px;}
+
+  .dots{display:flex; flex-wrap:wrap; gap:5px; margin-top:8px;}
+  .dot{width:20px; height:6px; border-radius:3px; background:#1c2734;}
+  .dot.done{background:#2f5f48;}
+  .dot.cur{background:var(--acc); box-shadow:0 0 8px rgba(255,180,84,.5);}
+  .dot.boss{width:30px; background:#2a1416;}
+  .dot.boss.done{background:#7d3838;}
+
+  .chips{display:flex; flex-wrap:wrap; gap:6px;}
+  .chip{font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid #263444; color:#b9c7d6; background:#101a24;}
+  .chip.r2{border-color:#28507a; color:#a9d3ff;}
+  .chip.r3{border-color:#4b2c66; color:#dcb6ff;}
+
+  .empty{color:var(--dim2); font-size:12px;}
+
+  /* 6 槽武器格 */
+  .slotgrid{display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-bottom:10px;}
+  .slotcell{background:#0d141b; border:1px solid #1e2a38; border-radius:6px; padding:5px 6px; min-height:38px; display:flex; flex-direction:column; justify-content:center;}
+  .slotcell .sn{font-size:11.5px; color:#cdd9e6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .slotcell .st{font-size:10px; color:#8b9aab;}
+  .slotcell.full{border-color:#3a4a5c; background:#121b25;}
+  .slotcell.max{border-color:#8a6a2a; background:#1d1a12;}
+  .slotcell.max .st{color:#ffcf8a;}
+  .slotcell.empty{border-style:dashed; align-items:center;}
+  .slotcell.empty .sn{color:#3f4d5c; font-size:11px;}
+
+  /* 被动道具图标格 */
+  .itemgrid{display:grid; grid-template-columns:repeat(6,1fr); gap:5px;}
+  .itemcell{position:relative; aspect-ratio:1; border-radius:6px; border:1px solid #24313f; background:#0d141b;
+            display:flex; align-items:center; justify-content:center; font-size:11px; color:#c3d1e0; text-align:center; line-height:1.15;}
+  .itemcell.atk{border-color:#5a2b2b; background:#1d1212; color:#ffb3ad;}
+  .itemcell.def{border-color:#26496e; background:#101a26; color:#a7cdff;}
+  .itemcell.uti{border-color:#265c46; background:#0f1d19; color:#96e6bd;}
+  .itemcell.eco{border-color:#5f5122; background:#1d1a10; color:#ffd985;}
+  .itemcell .lv{position:absolute; right:2px; bottom:1px; font-size:9.5px; color:#0c1219; background:#ffcf8a;
+                 border-radius:6px; padding:0 3px; font-weight:700;}
+  .itemcell.r2{box-shadow:inset 0 0 0 1px #2f5f8f;}
+  .itemcell.r3{box-shadow:inset 0 0 0 1px #6b3f96;}
+
+  /* ---------- 覆盖层 ---------- */
+  #overlay{position:fixed; inset:0; display:none; align-items:center; justify-content:center; padding:22px; background:rgba(5,8,11,.82); backdrop-filter:blur(4px); z-index:50; overflow:auto;}
+  #overlay.show{display:flex;}
+  .modal{width:min(980px,100%); background:linear-gradient(180deg,#121a24,#0c1219); border:1px solid #24313f; border-radius:14px; padding:24px 26px; box-shadow:0 30px 80px rgba(0,0,0,.6);}
+  .modal h2{font-size:20px; margin-bottom:4px;}
+  .modal .sub{color:var(--dim); font-size:13px; margin-bottom:18px;}
+
+  .cards{display:grid; grid-template-columns:repeat(3,1fr); gap:12px;}
+  .ucard{background:linear-gradient(180deg,#131d28,#0d141b); border:1px solid #26323f; border-top:3px solid var(--r1); border-radius:10px; padding:14px; text-align:left; cursor:pointer; transition:.15s;}
+  .ucard:hover{transform:translateY(-3px); border-color:#3a4d63; background:linear-gradient(180deg,#17232f,#0f171f);}
+  .ucard .top{display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--dim); margin-bottom:8px;}
+  .ucard .cat{padding:1px 7px; border-radius:99px; border:1px solid #2b3a4a;}
+  .ucard .nm{font-size:16px; font-weight:600; margin-bottom:6px;}
+  .ucard .ds{font-size:12.5px; color:#a9b8c8; min-height:52px;}
+  .ucard .fx{font-size:12px; margin-top:10px; padding-top:9px; border-top:1px dashed #23303d; color:#8fd7b0;}
+  .ucard .fx.bad{color:#ff9b9b;}
+  .ucard.rare{border-top-color:var(--r2);} .ucard.rare .nm{color:#bfe0ff;}
+  .ucard.epic{border-top-color:var(--r3);} .ucard.epic .nm{color:#e2c1ff;}
+
+  .rewardhead{display:flex; gap:18px; flex-wrap:wrap; align-items:baseline; font-size:13px; color:var(--dim); margin-bottom:16px;}
+  .rewardhead b{color:var(--txt);}
+
+  .rgrid{display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:16px 0;}
+  .rbox{background:#0d141b; border:1px solid #1e2a38; border-radius:9px; padding:10px 12px;}
+  .rbox .k{font-size:11px; color:var(--dim2);}
+  .rbox .v{font-size:19px; font-weight:600;}
+  .rbox .v small{font-size:11px; color:var(--dim); font-weight:400;}
+  #chart{width:100%; height:180px; display:block; background:#0a1017; border:1px solid #1a2531; border-radius:9px;}
+  .verdict{font-size:34px; font-weight:800; letter-spacing:1px;}
+  .verdict.win{color:#5ee6a0;}
+  .verdict.lose{color:#ff6b6b;}
+
+
+  /* 武器暂存区（V1.4 拖拽升阶） */
+  .stashgrid{display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-bottom:8px;}
+  .stashcell{cursor:grab; border-color:#3b5a45; background:#0f1a15;}
+  .stashcell .sn{color:#b9e6c9;}
+  .stashcell:active{cursor:grabbing;}
+  .stashcell.dragging{opacity:.35;}
+  .slotcell.dropok{border-color:#4fd48a; box-shadow:0 0 0 2px rgba(79,212,138,.35);}
+  .slotcell.dropbad{border-color:#ff5f5f; box-shadow:0 0 0 2px rgba(255,95,95,.3);}
+  /* 伤害数字 */
+  .enemy{position:relative;}
+  .dmgnum{position:absolute; left:50%; top:6px; transform:translateX(-50%); font-size:13px; font-weight:700;
+          color:#fff; text-shadow:0 1px 2px #000; pointer-events:none; animation:floatUp .62s ease-out forwards;}
+  .dmgnum.crit{color:#ffcf5a; font-size:16px;}
+  @keyframes floatUp{ 0%{opacity:1; transform:translate(-50%,0) scale(1);} 100%{opacity:0; transform:translate(-50%,-26px) scale(1.15);} }
+  .enemy.elitecard{border-color:#6b5225; box-shadow:inset 0 0 0 1px #8a6a2a;}
+  .enemy.elitecard .bar{height:7px;}
+  .enemy.bosscard{border-color:#7d2b2b; box-shadow:inset 0 0 0 1px #a03a3a;}
+
+  @media (max-width:900px){
+    main{grid-template-columns:1fr;}
+    .cards{grid-template-columns:1fr;}
+    #stage{min-height:420px;}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div>
+      <h1>纸面原型 · <span>3D 肉鸽单局模拟</span> v0.9</h1>
+      <div class="sub">方向 A（FPS 割草 + 6 槽常开 + 拖拽升阶 + 被动道具）· 1 局 = 19 个节点</div>
+    </div>
+    <div class="speeds">
+      <span class="lbl">战斗速度</span>
+      <button data-speed="1">×1</button>
+      <button data-speed="2">×2</button>
+      <button data-speed="4" class="on">×4</button>
+      <button data-speed="8">×8</button>
+      <button id="autoDodge">自动闪避</button>
+      <button id="batchBtn">批量模拟</button>
+      <button id="restart">重开</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel" id="stage">
+      <div class="roomhead">
+        <div>
+          <div class="zn" id="zoneName">—</div>
+          <div class="nm" id="roomName">准备进入</div>
+        </div>
+        <div><span class="kd" id="roomKind">待机</span></div>
+      </div>
+
+      <div class="enemies" id="enemies"></div>
+      <div class="roommeta num" id="roomMeta"></div>
+
+      <div class="meter">
+        <div class="lab">
+          <span>玩家生命</span>
+          <span class="num" id="hpText">120 / 120</span>
+        </div>
+        <div class="track">
+          <div class="fill" id="hpFill"></div>
+          <div class="sh" id="shFill"></div>
+        </div>
+      </div>
+
+      <div class="logbox" id="log"></div>
+
+      <div id="warn">
+        <div class="box">
+          <div class="t1">敌 人 攻 击 预 警</div>
+          <div class="t2" id="warnName">—</div>
+          <div class="cd"><i id="warnCd" style="width:100%"></i></div>
+          <div class="hint">按 <kbd>空格</kbd> 或 点击此处 闪避 · 失败将受伤 <b id="warnDmg">0</b></div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="side">
+      <div class="panel card">
+        <h3>实时战力</h3>
+        <div class="bigdps num" id="dpsNow">23.3 <small>有效 DPS</small></div>
+        <div class="growth" id="dpsGrow">相对首房 ×1.00</div>
+        <div style="height:10px"></div>
+        <div class="stat"><span>生命上限</span><b class="num" id="sMaxHp">120</b></div>
+        <div class="stat"><span>暴击</span><b class="num" id="sCrit">10% ×2.0</b></div>
+        <div class="stat"><span>攻速倍率</span><b class="num" id="sRate">×1.00</b></div>
+        <div class="stat"><span>货币</span><b class="num" id="sGold" style="color:#ffd479">0</b></div>
+        <div class="stat"><span>拾取范围</span><b class="num" id="sMagnet">6.5 m</b></div>
+        <div class="stat"><span>闪避窗口</span><b class="num" id="sWin">0.90s</b></div>
+        <div class="stat"><span>减伤</span><b class="num" id="sRed">0%</b></div>
+        <div class="stat"><span>护盾</span><b class="num" id="sShield">0</b></div>
+      </div>
+
+      <div class="panel card">
+        <h3>推进度</h3>
+        <div class="stat"><span>游戏内计时</span><b class="num" id="clock">00:00</b></div>
+        <div class="stat"><span>已通过节点</span><b class="num" id="node">0 / 11</b></div>
+        <div class="stat"><span>击杀</span><b class="num" id="kills">0</b></div>
+        <div class="stat"><span>完美闪避率</span><b class="num" id="dodgeRate">—</b></div>
+        <div class="dots" id="dots"></div>
+      </div>
+
+      <div class="panel card">
+        <h3>武器槽 <span style="float:right;font-size:11px;color:var(--dim)" id="sSlots">2 / 6</span></h3>
+        <div id="slots" class="slotgrid"></div>
+        <div class="stat"><span>等级</span><b class="num" id="lvText">LV 1</b></div>
+        <div style="height:6px;border-radius:3px;background:#1b2430;overflow:hidden;margin:6px 0 4px">
+          <i id="xpFill" style="display:block;height:100%;width:0%;background:linear-gradient(90deg,#5ad2a0,#8fe3c0)"></i>
+        </div>
+        <div class="stat"><span>经验</span><b class="num" id="xpText">0 / 140</b></div>
+      </div>
+
+      <div class="panel card">
+        <h3>武器暂存区 <span style="float:right;font-size:11px;color:var(--dim)" id="sStash">0 / 6</span></h3>
+        <div id="stash" class="stashgrid"></div>
+        <div style="font-size:11px;color:var(--dim2);line-height:1.5">把暂存区的武器拖到上方武器槽：<b style="color:#9fd8b4">同名→升阶</b>、<b style="color:#9fd8b4">空槽→装备</b>；拖到异名槽会先确认再替换。双击=自动整理。</div>
+      </div>
+
+      <div class="panel card">
+        <h3>被动道具 <span style="float:right;font-size:11px;color:var(--dim)" id="sItemCount">0 件</span></h3>
+        <div id="items" class="itemgrid"><span class="empty">暂无（商店 / 升级三选一获取，可叠加）</span></div>
+      </div>
+
+      <div class="panel card">
+        <h3>武器 / 机制</h3>
+        <div class="chips" id="chips"><span class="empty">暂无</span></div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div id="overlay"><div class="modal" id="modal"></div></div>
+
+<script>
+/* =====================================================================
+   核心模拟（纯逻辑，无 DOM）
+   所有可调参数集中在 CFG，改这里即可重跑数值
+   ===================================================================== */
+/*CORE-START*/
+const Sim = (function(){
+  const CFG = {
+    overhead: 8.0,          // 每房出入/出怪/结算的固定游戏内耗时（秒）
+    // ── 经济：掉落物同时提供经验与货币（共用资源）──
+    economy: {
+      pickupXp: 26,          // 每个拾取物提供的经验（V1.4：击杀数变多，单核心经验上调）
+      pickupGold: 3.4,       // 每个拾取物提供的货币（V1.4：核心变少、单核心更值钱）
+      collectRate: 0.92,     // 拾取成功率（走过去捡，含遗漏/超时）
+      radius: 1.8,           // 收入半径（m），不随属性变化
+      magnet: 6.5,           // 吸附半径基准（m），可被「拾取范围」属性提升
+      life: 45,              // 拾取物存在时间（秒）
+      attractSpeed: 14,      // 吸附初速（m/s），越近越快（×(1+distanceFactor)）
+      magnetPerCard: 1.5,    // 每张「拾取范围」卡的加成（m）
+      drop: { grunt:0.045, shooter:0.045, bomber:0.045, shield:0.09, elite:0.55, boss:0 },  // V1.4：单杀掉落份额（合并成核心）
+      startGold: 20,                     // 开局货币（V1.3：下调，让首店靠本关收入也买得起）
+      reroll: [5, 8, 12, 18, 26, 38],    // 商店刷新价（每次进店重置）
+      offerRerollCap: 2,                   // 每次升级最多刷新次数
+      offerReroll: [3, 4, 7, 10, 15, 22],  // 升级三选一刷新价（每次升级重置）
+      price: { common:15, rare:24, epic:40, weapon:28, consumable:12 },   // 基准价（第 1 店，V1.4 相对 v0.8 约 -18%）
+      pricePerNode: 0.070,                 // 每过一个节点价格 +7%（第 18 店 ≈ ×2.19）
+      pricePerRarity: { 1:1.0, 2:1.0, 3:1.0 },
+      // 品质权重随层数提升（V1.3 需求 3）
+      qualityByZone: [
+        { common:62, rare:32, epic:6  },   // 第 1 层（节点 1–6）
+        { common:45, rare:40, epic:15 },   // 第 2 层（节点 7–12）
+        { common:30, rare:42, epic:28 }    // 第 3 层（节点 13–18）
+      ],
+      // 每次刷新把品质权重往上一档推一点（可累计，最多 3 次）
+      rerollQualityShift: { common:-7, rare:5, epic:2, cap:3 },
+      shopMix: { weapon:0.24, item:0.50, mech:0.08, consumable:0.18 },  // 商店格构成
+      stashSize: 6                        // V1.4：武器暂存区格数
+    },
+    player: {
+      maxHp: 120,           // V1.3：190 → 120（开局更脆，靠成长与回满撑住）
+      hpPerLevel: 4,        // 每级 +4 最大生命
+      levelHealFrac: 0.15,  // 升级时额外回复「已损失生命」的 15%
+      dmg: 10, rate: 5.0, crit: 0.10, critMul: 2.0,
+      accuracy: 0.80,       // 命中率
+      uptime: 0.78,         // 多武器加权后的有效开火占比
+      mag: 24, reload: 1.1,
+      window: 0.90          // 闪避预警窗口（真实秒）
+    },
+    zones: [
+      { name:'第一层 · 废弃实验区',  hpMul:1.00, dmgMul:1.00 },
+      { name:'第二层 · 熔炉核心',    hpMul:1.35, dmgMul:1.08 },
+      { name:'第三层 · 地心裂隙',    hpMul:1.70, dmgMul:1.18 }
+    ],
+    // V1.4 割草：单只血量大幅下调、数量大幅上调（详见 GDD v0.9 §1）
+    enemies: {
+      grunt:   { name:'突袭体',   hp:20,   hit:4.3,  tag:'近战', color:'#e2564a', lv:1 },
+      shooter: { name:'狙击体',   hp:14,   hit:3.8,  tag:'远程', color:'#d9a441', lv:1 },
+      bomber:  { name:'自爆体',   hp:10,   hit:8.0,  tag:'范围', color:'#b164d8', lv:1 },
+      shield:  { name:'盾卫',     hp:40,   hit:5.4,  tag:'重装', color:'#5aa9ff', lv:2 },
+      elite:   { name:'守卫者',   hp:420,  hit:11.7,  tag:'精英', color:'#ff5f8a', lv:3 },
+      boss:    { name:'熔炉之核', hp:30000, hit:7.4, tag:'首领', color:'#ff3b3b', lv:4 }
+    },
+    // 19 个节点：3 层 ×（5 普通 + 1 精英）+ 1 最终首领；每层精英房后补给
+    // V1.4 割草：每节点「总预算 budget + 每批 batch + 批间隔 gap + 同屏上限 cap + 同时进攻数 attackers」
+    rooms: [
+      { zone:0, kind:'normal', name:'装卸区',   mix:[['grunt',8],['shooter',2]],            budget:62, batch:5, gap:1.5, cap:14, attackers:4, interval:4.2 },
+      { zone:0, kind:'normal', name:'冷却管道', mix:[['grunt',10]],                          budget:105, batch:5, gap:1.5, cap:14, attackers:4, interval:4.2 },
+      { zone:0, kind:'normal', name:'控制室',   mix:[['grunt',5],['shooter',3],['bomber',2]],budget:124, batch:5, gap:1.4, cap:14, attackers:4, interval:4.0 },
+      { zone:0, kind:'normal', name:'维护通道', mix:[['grunt',7],['shooter',3]],             budget:120, batch:5, gap:1.4, cap:14, attackers:4, interval:4.0 },
+      { zone:0, kind:'normal', name:'观测平台', mix:[['shield',3],['grunt',7]],              budget:110, batch:4, gap:1.5, cap:12, attackers:4, interval:3.8 },
+      { zone:0, kind:'elite',  name:'样品仓库', mix:[['grunt',6],['shooter',4]],             budget:100, batch:4, gap:1.8, cap:12, attackers:4, interval:3.6, elite:1 },
+
+      { zone:1, kind:'normal', name:'熔渣走廊', mix:[['grunt',7],['shooter',3]],             budget:181, batch:6, gap:1.3, cap:20, attackers:5, interval:4.5 },
+      { zone:1, kind:'normal', name:'过载平台', mix:[['grunt',8],['bomber',2]],              budget:191, batch:6, gap:1.3, cap:20, attackers:5, interval:4.4 },
+      { zone:1, kind:'normal', name:'观测塔',   mix:[['shooter',5],['grunt',5]],             budget:181, batch:6, gap:1.3, cap:20, attackers:5, interval:4.4 },
+      { zone:1, kind:'normal', name:'冷却塔',   mix:[['grunt',6],['shooter',2],['bomber',2]],budget:188, batch:6, gap:1.2, cap:20, attackers:5, interval:4.3 },
+      { zone:1, kind:'normal', name:'反应堆环', mix:[['shield',2],['grunt',6],['shooter',2]],budget:172, batch:5, gap:1.3, cap:18, attackers:5, interval:4.3 },
+      { zone:1, kind:'elite',  name:'熔炉前厅', mix:[['grunt',7],['bomber',3]],              budget:142, batch:5, gap:1.6, cap:16, attackers:5, interval:4.1, elite:1 },
+
+      { zone:2, kind:'normal', name:'核心通道', mix:[['grunt',7],['shooter',3]],             budget:246, batch:7, gap:1.1, cap:26, attackers:6, interval:4.1 },
+      { zone:2, kind:'normal', name:'熔毁区',   mix:[['grunt',8],['bomber',2]],              budget:263, batch:7, gap:1.0, cap:26, attackers:6, interval:4.1 },
+      { zone:2, kind:'normal', name:'高压舱',   mix:[['shield',2],['grunt',5],['shooter',3]],budget:236, batch:6, gap:1.1, cap:24, attackers:6, interval:3.9 },
+      { zone:2, kind:'normal', name:'主控室',   mix:[['shooter',5],['grunt',5]],             budget:253, batch:7, gap:1.0, cap:26, attackers:6, interval:3.9 },
+      { zone:2, kind:'normal', name:'裂隙',     mix:[['grunt',7],['shield',3]],              budget:244, batch:6, gap:1.1, cap:24, attackers:6, interval:3.9 },
+      { zone:2, kind:'elite',  name:'熔炉之门', mix:[['grunt',8],['shooter',2]],             budget:176, batch:6, gap:1.4, cap:20, attackers:6, interval:3.8, elite:1 },
+
+      { zone:2, kind:'boss',   name:'熔炉之核', mix:[['boss',1]],                            budget:1,  batch:1, gap:0,   cap:1,  attackers:1, interval:2.8 }
+    ]
+  };
+
+  // ── 多武器槽（土豆兄弟式）：阶数 I–IV ──
+  const TIER = [1, 1.7, 2.9];            // T1–T3（B 方案封顶）
+  const WEAPONS = {
+    rifle:  { name:'战术步枪', role:'single', dps:22, tier0:true, desc:'手动瞄准主武器，单体高伤',
+      tiers:[ {note:'10 伤 / 5.0 发/秒 / 后坐 0.26°'},
+              {note:'13.7 伤 / 6.2 发/秒 / 后坐 -20% / 弹匣 27'},
+              {note:'19.6 伤 / 7.45 发/秒 / 穿透 1 体 / 弹匣 30'} ] },
+    pistol: { name:'手枪', role:'single', dps:16, tier0:true, desc:'自动锁敌，稳定输出',
+      tiers:[ {note:'6.5 伤 / 4.2 发/秒'},
+              {note:'8.8 伤 / 5.3 发/秒 / 暴击 +5%'},
+              {note:'11.6 伤 / 6.8 发/秒 / 双持（弹匣 18）'} ] },
+    shotgun:{ name:'霰弹枪', role:'area', dps:34, desc:'近距离扇形，群战强',
+      tiers:[ {note:'6 弹丸 × 9 伤 / 散布 6.0° / 1.2 发/秒'},
+              {note:'9 弹丸 × 10 伤 / 散布 5.0° / 1.25 发/秒'},
+              {note:'12 弹丸 × 12 伤 / 散布 3.8° / 1.35 发/秒 / 击退'} ] },
+    laser:  { name:'激光枪', role:'single', dps:34, desc:'持续光束，单体最强',
+      tiers:[ {note:'77 DPS / 束宽 0.06m / 能量 100'},
+              {note:'131 DPS / 束宽 0.09m / 能量 120 / 回能 +20%'},
+              {note:'223 DPS / 束宽 0.13m / 贯穿 3 体 / 过热 0.5s'} ] },
+    blade:  { name:'振动刀', role:'area', dps:26, desc:'近战挥砍，无需换弹',
+      tiers:[ {note:'30 伤 / 2.0 挥/秒 / 弧度 65°'},
+              {note:'40 伤 / 2.7 挥/秒 / 弧度 80° / 射程 2.9m'},
+              {note:'60 伤 / 3.1 挥/秒 / 弧度 100° / 每次挥砍回 4 能'} ] },
+    tesla:  { name:'电磁枪', role:'area', dps:22, desc:'连锁电击，清群',
+      tiers:[ {note:'连锁 2 目标 / 每跳 -15% 伤害'},
+              {note:'连锁 3 目标 / 每跳 -12% / 麻痹 0.3s'},
+              {note:'连锁 5 目标 / 每跳 -8% / 麻痹 0.5s'} ] },
+    grenade:{ name:'榴弹发射器', role:'area', dps:30, desc:'范围爆炸，对群极强',
+      tiers:[ {note:'62 直伤 / 26 溅射 / 半径 3.4m'},
+              {note:'92 直伤 / 40 溅射 / 半径 4.0m'},
+              {note:'150 直伤 / 64 溅射 / 半径 4.8m / 二段爆'} ] },
+    drone:  { name:'无人机', role:'single', dps:14, desc:'自动跟随射击，最安全',
+      tiers:[ {note:'1 架 / 14 DPS / 跟随 3m'},
+              {note:'2 架 / 各 12 DPS / 跟随 5m'},
+              {note:'3 架 / 各 14 DPS / 自动标记弱点'} ] }
+  };
+  function maxSlotsOf(){ return 6; }                   // V1.3：6 槽从开局全部可用
+  function xpNeed(level){ return 170 + 20 * (level - 1); }
+  function slotDps(slot, p, room){
+    const w = WEAPONS[slot.id];
+    const base = w.dps * TIER[slot.tier];
+    const normal = !room || room.kind === 'normal';
+    const sit = (w.role === 'area')
+      ? (normal ? p.areaMul * (1 + (p.areaAdd || 0)) : 1)
+      : (normal ? 1 : p.eliteMul * (1 + (p.eliteAdd || 0)));
+    return base * sit;
+  }
+
+  /* ── 被动道具池（25 件，Brotato 式：可叠加，重复获取线性叠加）──
+     cat=图标槽位分类：攻击/防御/功能/经济
+     stack=同种最多叠加层数；apply 为「每层」效果 */
+  const ITEMS = [
+    // 攻击 8（道具走加法叠加，避免乘法连乘导致后期 DPS 爆炸）
+    { id:'it_dmg',    name:'弹头镀层',   rarity:1, cat:'攻击', stack:10, desc:'全部武器伤害 +7%',               apply:p=>{ p.dmgAdd+=0.07; } },
+    { id:'it_rate',   name:'快枪机匣',   rarity:1, cat:'攻击', stack:10, desc:'全部武器射速 +6%',               apply:p=>{ p.rateAdd+=0.06; } },
+    { id:'it_crit',   name:'精密瞄具',   rarity:1, cat:'攻击', stack:6, desc:'暴击率 +5%（叠加上限 +30%）',      apply:p=>{ p.critAdd+=0.05; } },
+    { id:'it_critmul',name:'空尖弹',     rarity:2, cat:'攻击', stack:5, desc:'暴击倍率 +0.20',                  apply:p=>{ p.critMul+=0.20; } },
+    { id:'it_elite',  name:'破甲弹',     rarity:2, cat:'攻击', stack:5, desc:'对精英/首领伤害 +10%',             apply:p=>{ p.eliteAdd+=0.10; } },
+    { id:'it_area',   name:'燃烧涂层',   rarity:2, cat:'攻击', stack:5, desc:'群战伤害 +8%',                    apply:p=>{ p.areaAdd+=0.08; } },
+    { id:'it_acc',    name:'稳定枪管',   rarity:1, cat:'攻击', stack:6, desc:'命中率 +5%',                      apply:p=>{ p.accAdd+=0.05; } },
+    { id:'it_pierce', name:'穿透弹头',   rarity:2, cat:'攻击', stack:4, desc:'群战伤害 +7%，命中率 +3%',         apply:p=>{ p.areaAdd+=0.07; p.accAdd+=0.03; } },
+    // 防御 6
+    { id:'it_hp',     name:'强化装甲',   rarity:1, cat:'防御', stack:8, desc:'生命上限 +15 并立即回复 15',       apply:p=>{ p.maxHp+=15; p.hp=Math.min(p.maxHp,p.hp+15); } },
+    { id:'it_armor',  name:'复合甲片',   rarity:1, cat:'防御', stack:6, desc:'减伤 +4%（叠加上限 50%）',         apply:p=>{ p.dmgReduce=Math.min(0.5,p.dmgReduce+0.04); } },
+    { id:'it_window', name:'缓冲护具',   rarity:1, cat:'防御', stack:5, desc:'闪避预警窗口 +0.05s',             apply:p=>{ p.window+=0.05; } },
+    { id:'it_shield', name:'能量护盾',   rarity:2, cat:'防御', stack:6, desc:'每房开局 +12 护盾',                apply:p=>{ p.shieldMax+=12; } },
+    { id:'it_dodge',  name:'闪避专家',   rarity:3, cat:'防御', stack:2, desc:'闪避窗口 +0.15s，减伤 +5%',        apply:p=>{ p.window+=0.15; p.dmgReduce=Math.min(0.5,p.dmgReduce+0.05); } },
+    { id:'it_low',    name:'肾上腺素',   rarity:3, cat:'防御', stack:1, desc:'生命低于 30% 时伤害 +30%',         apply:p=>{ p.lowHpDmg*=1.30; } },
+    // 功能 6
+    { id:'it_magnet', name:'磁力线圈',   rarity:1, cat:'功能', stack:5, desc:'拾取范围 +0.8 m（吸附更快）',      apply:p=>{ p.magnet+=0.8; } },
+    { id:'it_xp',     name:'战术笔记',   rarity:1, cat:'功能', stack:6, desc:'经验获取 +10%',                   apply:p=>{ p.xpMul*=1.10; } },
+    { id:'it_gold',   name:'拾荒徽章',   rarity:1, cat:'功能', stack:6, desc:'货币获取 +10%',                   apply:p=>{ p.goldMul*=1.10; } },
+    { id:'it_boots',  name:'轻量战靴',   rarity:1, cat:'功能', stack:4, desc:'移动更快：闪避窗口 +0.06s',        apply:p=>{ p.window+=0.06; } },
+    { id:'it_pick',   name:'磁吸核心',   rarity:2, cat:'功能', stack:3, desc:'拾取范围 +1 m，拾取成功率 +3%',    apply:p=>{ p.magnet+=1; p.pickBonus+=0.03; } },
+    { id:'it_luck',   name:'幸运齿轮',   rarity:2, cat:'功能', stack:3, desc:'商店品质权重 +8（普通→稀有）',      apply:p=>{ p.luck+=8; } },
+    // 经济 5
+    { id:'it_start',  name:'启动资金',   rarity:1, cat:'经济', stack:4, desc:'立即获得 25 货币',                apply:(p,r)=>{ r.gold+=25; r.earned+=25; } },
+    { id:'it_interest',name:'利息芯片',  rarity:2, cat:'经济', stack:3, desc:'每次进店结算 8% 余额利息',          apply:p=>{ p.interest+=0.08; } },
+    { id:'it_discount',name:'折扣券',    rarity:1, cat:'经济', stack:3, desc:'商店刷新价 -15%（上限 -45%）',      apply:p=>{ p.rerollDisc=Math.min(0.45,p.rerollDisc+0.15); } },
+    { id:'it_voucher',name:'采购许可',   rarity:2, cat:'经济', stack:4, desc:'商店商品价 -8%（上限 -32%）',       apply:p=>{ p.priceDisc=Math.min(0.32,p.priceDisc+0.08); } },
+    { id:'it_rerollfree',name:'免费刷新',rarity:3, cat:'经济', stack:1, desc:'每家商店首次刷新免费',             apply:p=>{ p.freeReroll+=1; } }
+  ];
+  const ATTRS = ITEMS;   // 兼容旧字段名
+  // 统一：cat 用于系统判定（道具），slot 保留图标槽位分类（攻击/防御/功能/经济）
+  ITEMS.forEach(a=>{ a.slot = a.cat; a.cat = '道具'; });
+
+  // ── 机制卡（6）：质变，唯一不叠加 ──
+  const MECHS = [
+    { id:'m_pierce',  name:'穿透弹',   rarity:2, cat:'机制', desc:'群战伤害 +12%，对精英 +4%', apply:p=>{ p.areaMul*=1.12; p.eliteMul*=1.04; } },
+    { id:'m_burn',    name:'燃烧涂层', rarity:2, cat:'机制', desc:'群战伤害 +10%，对精英/首领 +6%', apply:p=>{ p.areaMul*=1.10; p.eliteMul*=1.06; } },
+    { id:'m_chain',   name:'连锁电弧', rarity:3, cat:'机制', desc:'群战伤害 +18%，对精英 +6%', apply:p=>{ p.areaMul*=1.18; p.eliteMul*=1.06; } },
+    { id:'m_ap',      name:'破甲弹',   rarity:2, cat:'机制', desc:'对精英/首领伤害 +18%', apply:p=>{ p.eliteMul*=1.18; } },
+    { id:'m_grenade', name:'榴弹挂载', rarity:2, cat:'机制', desc:'群战伤害 +15%，对精英 +5%', apply:p=>{ p.areaMul*=1.15; p.eliteMul*=1.05; } },
+    { id:'m_over',    name:'过载核心', rarity:3, cat:'机制', desc:'对精英/首领 +12%，群战 +6%', apply:p=>{ p.eliteMul*=1.12; p.areaMul*=1.06; } }
+  ];
+
+  // ── 武器暂存区（V1.4：获得武器先进暂存区，玩家拖拽决定去向）──
+  function stashFree(run){ return run.stash.length < CFG.economy.stashSize; }
+
+  function grantWeapon(run, id){
+    if (!stashFree(run)) return { ok:false, reason:'stash_full' };
+    run.stash.push({ id, key: (run.stashSeq = (run.stashSeq || 0) + 1) });
+    return { ok:true };
+  }
+
+  // 拖拽结果：stash[stashIdx] → 槽 slotIdx（null = 空槽区）
+  function attachWeapon(run, stashIdx, slotIdx){
+    const it = run.stash[stashIdx];
+    if (!it) return { ok:false, reason:'empty' };
+    let target = slotIdx;
+    if (target === null || target === undefined) target = run.slots.length < maxSlotsOf() ? run.slots.length : -1;
+    if (target < 0) return { ok:false, reason:'no_empty_slot' };
+    const cur = run.slots[target];
+    if (cur && cur.id === it.id){
+      if (cur.tier >= 2) return { ok:false, reason:'max_tier' };
+      cur.tier++;
+      run.stash.splice(stashIdx, 1);
+      return { ok:true, action:'upgrade', tier: cur.tier };
+    }
+    if (cur){
+      // 不同武器不能直接拖上去：必须走「替换确认」（UI 弹窗），核心只提供 confirmReplace
+      return { ok:false, reason:'different_weapon', needConfirm:true };
+    }
+    run.slots[target] = { id: it.id, tier: 0 };
+    run.stash.splice(stashIdx, 1);
+    return { ok:true, action:'equip' };
+  }
+
+  // 替换确认（满槽 + 异名）：分解旧武器，返还 30% 售价
+  function confirmReplace(run, stashIdx, slotIdx){
+    const it = run.stash[stashIdx];
+    if (!it || !run.slots[slotIdx]) return { ok:false, reason:'empty' };
+    const refund = Math.max(1, Math.round(priceOfWeapon(run) * 0.3));
+    run.slots[slotIdx] = { id: it.id, tier: 0 };
+    run.stash.splice(stashIdx, 1);
+    run.gold += refund; run.earned += refund;
+    return { ok:true, action:'replace', refund };
+  }
+
+  // 自动整理（新手一键 / 批量模拟）：填空槽 → 同名升阶 → 满槽替换最弱
+  function autoAttach(run){
+    let guard = 0;
+    while (run.stash.length && guard++ < 24){
+      const it = run.stash[0];
+      if (run.slots.length < maxSlotsOf() && !run.slots.some(s=>s.id === it.id)){
+        attachWeapon(run, 0, run.slots.length); continue;
+      }
+      const same = run.slots.findIndex(s=>s.id === it.id && s.tier < 2);
+      if (same >= 0){ attachWeapon(run, 0, same); continue; }
+      if (run.slots.length < maxSlotsOf()){ attachWeapon(run, 0, run.slots.length); continue; }
+      // 没有同名可升：只有比最弱槽更强才替换
+      let weak = 0;
+      for (let i=1;i<run.slots.length;i++){
+        const a2 = WEAPONS[run.slots[i].id].dps * TIER[run.slots[i].tier];
+        const b2 = WEAPONS[run.slots[weak].id].dps * TIER[run.slots[weak].tier];
+        if (a2 < b2) weak = i;
+      }
+      const wNew = WEAPONS[it.id].dps;
+      const wOld = WEAPONS[run.slots[weak].id].dps * TIER[run.slots[weak].tier];
+      if (wNew > wOld){ confirmReplace(run, 0, weak); continue; }
+      break;
+    }
+    return run.stash.length;
+  }
+
+  // 武器卡：不再自动升阶，统一「加入暂存区」
+  function weaponCard(run, id){
+    const w = WEAPONS[id];
+    const owned = run.slots.find(s=>s.id===id);
+    const inStash = run.stash.some(x=>x.id===id);
+    let hint;
+    if (owned && owned.tier >= 2 && !inStash) hint = '已装备且满级（可用来替换其他槽）';
+    else if (owned || inStash) hint = `可与同名武器合成 → T${(owned ? owned.tier + 2 : 2)}`;
+    else if (run.slots.length < maxSlotsOf()) hint = '拖到空槽即可装备';
+    else hint = '6 槽已满：拖到已装备槽会替换（旧枪分解返还 30%）';
+    return {
+      id: 'w_'+id, cat:'武器', rarity: owned ? 2 : 1, wid:id, action:'stash',
+      name: w.name,
+      desc: `进入暂存区 · ${hint}`,
+      apply(r){ if (!stashFree(r)) return false; grantWeapon(r, id); return true; }
+    };
+  }
+
+  function mulberry32(a){
+    return function(){
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  function newPlayer(){
+    return {
+      maxHp: CFG.player.maxHp, hp: CFG.player.maxHp, shield: 0, shieldMax: 0,
+      dmgMul:1, rateMul:1, critAdd:0, critMul:CFG.player.critMul,
+      accuracyMul:1, areaMul:1, eliteMul:1, dmgFinalMul:1, lowHpDmg:1, xpMul:1, goldMul:1,
+      dmgAdd:0, rateAdd:0, accAdd:0, areaAdd:0, eliteAdd:0,
+      pickBonus:0, luck:0, interest:0, rerollDisc:0, priceDisc:0, freeReroll:0,
+      killHeal:0, window:CFG.player.window, dmgReduce:0, magnet:0
+    };
+  }
+
+  function create(seed){
+    const run = {
+      rng: mulberry32(seed>>>0), seed: seed>>>0,
+      p: newPlayer(),
+      slots: [{ id:'rifle', tier:0 }, { id:'pistol', tier:0 }],   // 6 槽全开，开局 2 把
+      level: 1, xp: 0, choices: 0, offer: null, rewardReason: null,
+      gold: CFG.economy.startGold, earned: 0, spend: 0, purchases: 0, shop: null,
+      upgrades: [], roomIndex: -1,
+      stash: [], stashSeq: 0,
+      elapsed: 0, roomTime: 0,
+      kills: 0, telegraphs: 0, dodged: 0, peakAlive: 0,
+      status: 'idle', enemies: [], timer: 0, pending: null, pendingReal: 0,
+      bossPhase: 0, remaining: 0, spawnTimer: 0, spawned: 0,
+      log: [], samples: [], rooms: []
+    };
+    return run;
+  }
+
+  function dpsOf(run, room){
+    const p = run.p, c = CFG.player;
+    const crit = Math.min(0.95, c.crit + p.critAdd);
+    let sum = 0;
+    for (const sl of run.slots) sum += slotDps(sl, p, room);
+    const low = (p.hp / p.maxHp < 0.30) ? p.lowHpDmg : 1;
+    return sum * p.dmgMul * (1 + (p.dmgAdd || 0)) * p.rateMul * (1 + (p.rateAdd || 0))
+             * (1 + crit * (p.critMul - 1))
+             * p.accuracyMul * (1 + (p.accAdd || 0)) * c.accuracy * c.uptime * p.dmgFinalMul * low;
+  }
+
+  function pushLog(run, text, kind){
+    run.log.push({ t: run.elapsed, text, kind: kind || '' });
+    if (run.log.length > 120) run.log.shift();
+  }
+
+  function beginRoom(run){
+    run.roomIndex++;
+    const room = CFG.rooms[run.roomIndex];
+    if (!room){ run.status = 'win'; return null; }
+    run.enemies = [];
+    run.remaining = room.budget;                   // V1.4：连续涌入的总预算
+    run.spawned = 0;
+    run.spawnTimer = 0;
+    run.peakAlive = 0;
+    if (room.elite){                               // 精英房：精英开场即在场
+      for (let i=0;i<room.elite;i++) spawnOne(run, room, 'elite');
+      run.remaining = Math.max(0, run.remaining);
+    }
+    spawnBatch(run, room);
+    run.p.hp = run.p.maxHp;                        // V1.3：进入下一个节点即回满
+    run.p.shield = run.p.shieldMax;
+    pushLog(run, room.kind === 'boss' ? '进入首领房 · 生命已回满' : '进入下一节点 · 生命已回满', 'good');
+    run.roomTime = 0;
+    run.timer = room.interval * 0.9;
+    run.bossPhase = 0;
+    run.pending = null;
+    run.pendingReal = 0;
+    run.status = 'combat';
+    run.roomStart = { hp: run.p.hp, kills: run.kills, dps: dpsOf(run, room) };
+    pushLog(run, `进入 ${room.name}`, 'warn');
+    return room;
+  }
+
+  // 按权重抽一种敌人
+  function pickType(room, rng){
+    const total = room.mix.reduce((x,m)=>x+m[1], 0);
+    let r = (rng || Math.random)() * total;
+    for (const m of room.mix){ r -= m[1]; if (r <= 0) return m[0]; }
+    return room.mix[0][0];
+  }
+
+  function spawnOne(run, room, type){
+    const z = CFG.zones[room.zone];
+    const base = CFG.enemies[type];
+    const hp = Math.max(1, Math.round(base.hp * (room.kind === 'boss' ? 1 : z.hpMul)));
+    run.enemies.push({ type, name:base.name, color:base.color, hp, maxHp:hp, elite:!!(base.lv>=3) });
+    run.spawned++;
+  }
+
+  // 一批：受「每批上限 / 剩余预算 / 同屏上限」三者约束
+  function spawnBatch(run, room){
+    const alive = run.enemies.length;
+    const room4cap = Math.max(0, room.cap - alive);
+    const n = Math.min(room.batch, run.remaining, room4cap);
+    for (let i=0;i<n;i++) spawnOne(run, room, pickType(room, run.rng));
+    run.remaining -= n;
+    run.spawnTimer = room.gap;
+    run.peakAlive = Math.max(run.peakAlive, run.enemies.length);
+    return n;
+  }
+
+  function aliveEnemies(run){ return run.enemies; }
+
+  function completeRoom(run){
+    const room = CFG.rooms[run.roomIndex];
+    const p = run.p;
+    run.pending = null;
+    run.elapsed += CFG.overhead;
+    const dmg = Math.max(0, (run.roomStart ? run.roomStart.hp : p.hp) - p.hp);
+    run.rooms.push({ name: room.name, time: run.roomTime, dmg, kills: run.kills - (run.roomStart?run.roomStart.kills:0), peak: run.peakAlive });
+    run.samples.push({ t: run.elapsed, dps: dpsOf(run, null), room: room.name });  // 统一按无加成基准取样，便于看成长
+    if (room.kind === 'boss'){
+      run.status = 'win';
+      pushLog(run, '首领已击破', 'good');
+    } else {
+      pushLog(run, `房间清理完毕（耗时 ${run.roomTime.toFixed(1)}s，承受 ${dmg.toFixed(0)} 伤害）`, 'good');
+      run.status = 'shop';
+      rollShop(run);
+    }
+  }
+
+  function tick(run, dt){
+    if (run.status !== 'combat' || run.pending) return;
+    const room = CFG.rooms[run.roomIndex];
+    if (!room) return;
+
+    run.elapsed += dt;
+    run.roomTime += dt;
+
+    // 输出伤害（集火：按敌人顺序依次扣血）
+    let pool = dpsOf(run, room) * dt;
+    for (const e of run.enemies){
+      if (pool <= 0) break;
+      if (e.hp <= 0) continue;
+      const take = Math.min(e.hp, pool);
+      e.hp -= take; pool -= take;
+      if (e.hp <= 0.001){
+        e.hp = 0; run.kills++;
+        // 掉落物：同一个拾取物同时给经验与货币
+        const drop = (CFG.economy.drop[e.type] != null) ? CFG.economy.drop[e.type] : 1;
+        // 拾取成功率随「拾取范围」提升：基准 6.5 m → 0.92，每 +1 m 约 +2%
+        const mag = CFG.economy.magnet + (run.p.magnet || 0);
+        const rate = Math.min(1, 0.86 + (mag - 3.5) * 0.02 + (run.p.pickBonus || 0));
+        const keep = rate * (e.rein ? 0.6 : 1);
+        const goldGain = drop * CFG.economy.pickupGold * keep * run.p.goldMul;
+        run.xp   += drop * CFG.economy.pickupXp   * keep * run.p.xpMul;
+        run.gold += goldGain;
+        run.earned += goldGain;
+        pushLog(run, `击杀 ${e.name}`, 'kill');
+        if (run.p.killHeal) {
+          run.p.hp = Math.min(run.p.maxHp, run.p.hp + run.p.killHeal);
+        }
+      }
+    }
+
+    // 清掉已死亡单位（割草密度下必须及时回收，避免数组无限膨胀 / 同屏上限失真）
+    if (run.enemies.some(e=>e.hp <= 0)) run.enemies = run.enemies.filter(e=>e.hp > 0);
+
+    // 击杀经验 → 升级 → 暂停并三选一
+    if (run.xp >= xpNeed(run.level)){
+      run.xp -= xpNeed(run.level);
+      run.level++;
+      const pl = run.p;
+      pl.maxHp += CFG.player.hpPerLevel;                            // 升级加少量最大生命
+      pl.hp = Math.min(pl.maxHp, pl.hp + CFG.player.hpPerLevel);    // 新增上限直接补满这部分
+      pl.hp = Math.min(pl.maxHp, pl.hp + (pl.maxHp - pl.hp) * CFG.player.levelHealFrac);
+      run.offer = roll(run, 3);
+      run.offerRerolls = 0;
+      run.rewardReason = 'level';
+      run.status = 'reward';
+      pushLog(run, `升到 LV ${run.level} · 生命上限 ${pl.maxHp} · 选择强化`, 'good');
+      return;
+    }
+
+    // 首领三阶段：50% / 25% 血时提升攻击频率
+    if (room.kind === 'boss'){
+      const b = run.enemies[0];
+      if (b && b.hp > 0){
+        const ratio = b.hp / b.maxHp;
+        const stage = ratio <= 0.25 ? 2 : (ratio <= 0.5 ? 1 : 0);
+        if (stage > run.bossPhase){
+          run.bossPhase = stage;
+          pushLog(run, stage === 1 ? '首领进入二阶段：攻击频率提升' : '首领进入三阶段：全力进攻', 'warn');
+        }
+      }
+    }
+
+    // 连续涌入：剩余预算 > 0 且未到同屏上限 → 按批补怪
+    if (run.remaining > 0){
+      run.spawnTimer -= dt;
+      if (run.spawnTimer <= 0 && run.enemies.length < room.cap) spawnBatch(run, room);
+    }
+    run.peakAlive = Math.max(run.peakAlive, run.enemies.length);
+
+    // 敌人攻击预警：同时进攻数受 attackers 限制（割草密度下不会线性叠伤）
+    if (run.p.hp <= 0){ run.status = 'dead'; pushLog(run, '玩家阵亡', 'bad'); return; }
+    const aliveN = aliveEnemies(run).length;
+    const atk = Math.min(aliveN, room.attackers || 4);
+    run.timer -= dt;
+    if (run.timer <= 0 && atk > 0){
+      const fast = room.kind === 'boss' ? [1, 0.80, 0.65][run.bossPhase] : 1;
+      run.timer += (room.interval / atk) * fast;
+      const alive = aliveEnemies(run);
+      const src = alive[Math.floor(run.rng() * alive.length)];
+      const base = CFG.enemies[src.type];
+      run.pending = { hit: base.hit * CFG.zones[room.zone].dmgMul, name: base.name, color: base.color };
+      run.pendingReal = run.p.window;
+    }
+
+    // 预算耗尽且清场 → 本节点结束
+    if (run.remaining <= 0 && aliveN === 0) completeRoom(run);
+  }
+
+  function answer(run, dodged){
+    if (!run.pending) return null;
+    const pd = run.pending;
+    run.pending = null;
+    run.telegraphs++;
+    if (dodged){ run.dodged++; pushLog(run, '完美闪避', 'good'); return { ok:true, dmg:0 }; }
+    let dmg = pd.hit * (1 - run.p.dmgReduce);
+    if (run.p.shield > 0){
+      const a = Math.min(run.p.shield, dmg);
+      run.p.shield -= a; dmg -= a;
+    }
+    run.p.hp = Math.max(0, run.p.hp - dmg);
+    pushLog(run, `被 ${pd.name} 命中 -${dmg.toFixed(0)}`, 'bad');
+    if (run.p.hp <= 0) run.status = 'dead';
+    return { ok:false, dmg };
+  }
+
+  // 三选一抽卡：道具 55 / 武器 25 / 机制 20；道具按层数上限过滤（可重复出现）
+  function itemStacks(run){
+    const m = {};
+    run.upgrades.forEach(u=>{ if (u.cat === '道具') m[u.id] = (m[u.id]||0) + 1; });
+    return m;
+  }
+
+  function roll(run, n){
+    const stacks = itemStacks(run);
+    const itemPool = ITEMS.filter(a => (stacks[a.id]||0) < a.stack);
+    const ownedMech = new Set(run.upgrades.filter(u=>u.cat==='机制').map(u=>u.id));
+    const mechPool = MECHS.filter(a=>!ownedMech.has(a.id));
+    const wpPool = Object.keys(WEAPONS)
+      .filter(id=>weaponAvailable(run, id))
+      .map(id=>weaponCard(run, id));
+    const out = [];
+    const taken = new Set();
+    while (out.length < n){
+      const cands = [];
+      itemPool.forEach(a=>{ if (!taken.has(a.id)) cands.push({ c:a, w:55 }); });
+      mechPool.forEach(a=>{ if (!taken.has(a.id)) cands.push({ c:a, w:20 }); });
+      wpPool.forEach(c=>{ if (!taken.has(c.id)) cands.push({ c, w:25 }); });
+      if (!cands.length) break;
+      const total = cands.reduce((a,b)=>a+b.w, 0);
+      let r = run.rng() * total, pickC = cands[cands.length-1];
+      for (const cd of cands){ r -= cd.w; if (r <= 0){ pickC = cd; break; } }
+      out.push(pickC.c); taken.add(pickC.c.id);
+    }
+    // 保底：开局前 4 级且武器不足 3 把时，至少给一张武器卡
+    if (run.slots.length < 3 && run.level <= 4 && !out.some(c=>c.cat==='武器')){
+      const alt = wpPool.find(c=>!taken.has(c.id));
+      if (alt) out[out.length-1] = alt;
+    }
+    // 保底：至少一张输出向（武器 / 机制 / 攻击类道具）
+    if (!out.some(c=>c.cat==='武器' || c.cat==='机制' || c.slot==='攻击')){
+      const alt = wpPool.find(c=>!taken.has(c.id))
+        || itemPool.find(a=>a.slot==='攻击' && !taken.has(a.id))
+        || mechPool.find(a=>!taken.has(a.id));
+      if (alt) out[out.length-1] = alt;
+    }
+    return out;
+  }
+
+  function weaponAvailable(run, id){
+    const owned = run.slots.find(s=>s.id===id);
+    if (owned && owned.tier >= 2) return false;      // 已满阶（T3 封顶）
+    return true;
+  }
+
+  // ---------- 商店（V1.3：品质/价格随节点成长，刷新略提品质） ----------
+  function zoneOfNode(node){ return Math.min(2, Math.floor((node - 1) / 6)); }
+
+  // 第 n 家店（已过 n 个节点）→ 价格倍率
+  function priceMul(run){ return 1 + CFG.economy.pricePerNode * Math.max(0, run.rooms.length); }
+  function priceOfWeapon(run){
+    return Math.max(5, Math.round(CFG.economy.price.weapon * priceMul(run) * (1 - (run.p.priceDisc || 0))));
+  }
+
+  // 品质抽取：基准随层数提升；刷新次数把权重向上一档推；「幸运」再偏移
+  function rollQuality(run, rerollCount){
+    const E = CFG.economy;
+    const z = E.qualityByZone[zoneOfNode(Math.max(1, run.rooms.length))];
+    const shift = Math.min(E.rerollQualityShift.cap, rerollCount || 0);
+    const w = {
+      common: z.common + E.rerollQualityShift.common * shift,
+      rare:   z.rare   + E.rerollQualityShift.rare   * shift,
+      epic:   z.epic   + E.rerollQualityShift.epic   * shift
+    };
+    const luck = run.p.luck || 0;
+    if (luck > 0){
+      const move = Math.min(Math.max(0, w.common - 8), luck);
+      w.common -= move; w.rare += move * 0.7; w.epic += move * 0.3;
+    }
+    const total = w.common + w.rare + w.epic;
+    let r = run.rng() * total;
+    if ((r -= w.common) <= 0) return 1;
+    if ((r -= w.rare) <= 0) return 2;
+    return 3;
+  }
+
+  function makeShopItem(run, rerollCount){
+    const E = CFG.economy;
+    const m = E.shopMix;
+    const r = run.rng();
+    const rarity = rollQuality(run, rerollCount);
+    const scale = priceMul(run) * (1 - (run.p.priceDisc || 0));
+    const cost = base => Math.max(5, Math.round(base * scale));
+
+    if (r < m.weapon){
+      const ids = Object.keys(WEAPONS).filter(id=>weaponAvailable(run, id));
+      if (ids.length){
+        const id = ids[Math.floor(run.rng() * ids.length)];
+        const c = weaponCard(run, id);
+        return { kind:'weapon', card:c, name:c.name, desc:c.desc, price:cost(E.price.weapon), sold:false, rarity:c.rarity };
+      }
+    }
+    if (r < m.weapon + m.item){
+      const stacks = itemStacks(run);
+      const pool = ITEMS.filter(a => (stacks[a.id]||0) < a.stack);
+      if (pool.length){
+        const byR = pool.filter(a=>a.rarity===rarity);
+        const pickPool = byR.length ? byR : pool;
+        const c = pickPool[Math.floor(run.rng() * pickPool.length)];
+        const base = c.rarity === 3 ? E.price.epic : (c.rarity === 2 ? E.price.rare : E.price.common);
+        return { kind:'item', card:c, name:c.name, desc:c.desc, price:cost(base), sold:false, rarity:c.rarity };
+      }
+    }
+    if (r < m.weapon + m.item + m.mech){
+      const ownedMech = new Set(run.upgrades.filter(u=>u.cat==='机制').map(u=>u.id));
+      const pool = MECHS.filter(a=>!ownedMech.has(a.id));
+      if (pool.length){
+        const c = pool[Math.floor(run.rng() * pool.length)];
+        return { kind:'mech', card:c, name:c.name, desc:c.desc,
+                 price:cost(c.rarity === 3 ? E.price.epic : E.price.rare), sold:false, rarity:c.rarity };
+      }
+    }
+    return { kind:'consumable', name:'应急修复', desc:'立即回复 40 生命', price:cost(E.price.consumable), sold:false, rarity:1,
+             apply:r2=>{ r2.p.hp = Math.min(r2.p.maxHp, r2.p.hp + 40); } };
+  }
+
+  function rollShop(run){
+    run.shop = { items: [], rerolls: 0 };
+    const it = run.p.interest || 0;                  // 利息芯片：进店结算余额利息
+    if (it > 0){
+      const gain = Math.floor(run.gold * it);
+      if (gain > 0){ run.gold += gain; run.earned += gain; pushLog(run, `利息结算 +${gain} 货币`, 'good'); }
+    }
+    run.shop.items = [0,1,2,3].map(()=>makeShopItem(run, 0));
+  }
+
+  function rerollCost(run){
+    const t = CFG.economy.reroll;
+    const base = t[Math.min(run.shop ? run.shop.rerolls : 0, t.length - 1)];
+    return Math.max(0, Math.round(base * (1 - (run.p.rerollDisc || 0))));
+  }
+
+  function rerollShop(run){
+    if (!run.shop) return false;
+    const free = (run.p.freeReroll || 0) > 0 && run.shop.rerolls === 0;
+    const c = free ? 0 : rerollCost(run);
+    if (run.gold < c) return false;
+    run.gold -= c; run.spend += c;
+    run.shop.rerolls++;
+    run.shop.items = [0,1,2,3].map(()=>makeShopItem(run, run.shop.rerolls));
+    return true;
+  }
+
+  function buyItem(run, idx, replaceIdx){
+    if (!run.shop) return false;
+    const it = run.shop.items[idx];
+    if (!it || it.sold || run.gold < it.price) return false;
+    if (it.kind === 'weapon' && !stashFree(run)) return false;   // 暂存区满 → 不扣款
+    run.gold -= it.price; run.spend += it.price;
+    it.sold = true; run.purchases++;
+    if (it.kind === 'weapon') it.card.apply(run, replaceIdx);
+    else if (it.card) it.card.apply(run.p, run);
+    else if (it.apply) it.apply(run);
+    if (it.card) run.upgrades.push({ id:it.card.id, name:it.card.name, rarity:it.card.rarity, cat:it.card.cat });
+    return true;
+  }
+
+  function closeShop(run){
+    run.shop = null;
+    run.status = 'between';
+  }
+
+  // 升级三选一刷新：比商店便宜，价格同样递增，每次升级重置
+  function offerRerollCost(run){
+    const t = CFG.economy.offerReroll;
+    return t[Math.min(run.offerRerolls || 0, t.length - 1)];
+  }
+
+  function rerollOffer(run){
+    if (run.status !== 'reward' || !run.offer) return false;
+    if ((run.offerRerolls || 0) >= CFG.economy.offerRerollCap) return false;   // 每次升级最多刷 2 次
+    const c = offerRerollCost(run);
+    if (run.gold < c) return false;
+    run.gold -= c; run.spend += c;
+    run.offerRerolls = (run.offerRerolls || 0) + 1;
+    run.offer = roll(run, 3);
+    return true;
+  }
+
+  function pick(run, idx, replaceIdx){
+    const c = run.offer && run.offer[idx];
+    if (!c) return false;
+    if (c.cat === '武器'){
+      if (!stashFree(run)) return false;           // 暂存区满：先腾空再拿
+      c.apply(run, replaceIdx);
+    } else c.apply(run.p, run);
+    run.upgrades.push({ id:c.id, name:c.name, rarity:c.rarity, cat:c.cat });
+    run.choices++;
+    run.offer = null;
+    run.rewardReason = null;
+    run.p.hp = Math.min(run.p.maxHp, run.p.hp);
+    run.status = 'combat';                            // 升级后继续本房
+    return true;
+  }
+
+  function previewDps(run, card){
+    if (!card) return null;
+    const next = CFG.rooms[run.roomIndex + 1] || CFG.rooms[run.roomIndex];
+    if (card.cat === '武器') return dpsOf(run, next);       // 武器只进暂存区，即时 DPS 不变
+    const clone = {
+      p: Object.assign({}, run.p),
+      slots: run.slots.map(s=>({ id:s.id, tier:s.tier })),
+      stash: [], stashSeq: 0,
+      level: run.level, gold: 0, earned: 0
+    };
+    card.apply(clone.p, clone);
+    return dpsOf(clone, next);
+  }
+
+  function gameTimeWithChoices(run){
+    return run.elapsed + run.choices * 12; // 每次升级三选一约 12 秒阅读时间
+  }
+
+  return { CFG, WEAPONS, TIER, ATTRS, ITEMS, MECHS, create, beginRoom, tick, answer, roll, pick, previewDps, dpsOf, gameTimeWithChoices, maxSlotsOf, xpNeed, slotDps,
+           rollShop, rerollShop, rerollCost, buyItem, closeShop, makeShopItem, offerRerollCost, rerollOffer,
+           itemStacks, zoneOfNode, priceMul, rollQuality, stashFree, grantWeapon, attachWeapon, confirmReplace, autoAttach, pickType, spawnOne };
+})();
+/*CORE-END*/
+
+/* =====================================================================
+   界面层
+   ===================================================================== */
+(function(){
+  const $ = id => document.getElementById(id);
+  const fmtTime = s => {
+    s = Math.max(0, Math.round(s));
+    return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
+  };
+  const RCOLOR = {1:'var(--r1)', 2:'var(--r2)', 3:'var(--r3)'};
+  const RNAME  = {1:'普通', 2:'稀有', 3:'史诗'};
+
+  let run = null;
+  let phase = 'start';       // start | combat | reward | result
+  let speed = 4;
+  let autoDodge = false;
+  let lastT = performance.now();
+  let warnLeft = 0;
+  let rafId = 0;
+  let autoNextTimer = 0;
+  let baseDps = 0;
+  let lastResult = null;
+
+  // ---------- 初始化 ----------
+  function freshRun(){
+    run = Sim.create((Math.random()*1e9)|0);
+    phase = 'start';
+    warnLeft = 0;
+    autoNextTimer = 0;
+    baseDps = Sim.dpsOf(run, Sim.CFG.rooms[0]);
+    $('zoneName').textContent = '—';
+    $('roomName').textContent = '准备进入';
+    $('roomKind').textContent = '待机';
+    $('roomKind').className = 'kd';
+    $('enemies').innerHTML = '';
+    $('log').innerHTML = '';
+    buildDots();
+    renderAll();
+    showStart();
+  }
+
+  function showStart(){
+    const p = Sim.CFG.player;
+    openModal(`
+      <h2>3D 肉鸽 · 单局节奏纸面原型</h2>
+      <div class="sub">方向 A（FPS 割草 + 拖拽升阶）· 一局 19 个节点，目标游戏内时长 20–25 分钟（中位 21 分钟）</div>
+      <div class="rgrid">
+        <div class="rbox"><div class="k">开局生命</div><div class="v num">${p.maxHp}<small> +${p.hpPerLevel}/级</small></div></div>
+        <div class="rbox"><div class="k">基础有效 DPS</div><div class="v num">${baseDps.toFixed(1)}</div></div>
+        <div class="rbox"><div class="k">每局击杀</div><div class="v num">≈2900<small> 只</small></div></div>
+        <div class="rbox"><div class="k">升级三选一</div><div class="v num">≈15 次</div></div>
+      </div>
+      <div style="color:#a9b8c8;font-size:13px;line-height:1.9;margin-bottom:18px">
+        玩法：点「进入第一间」开始。敌人<b>持续涌入</b>（每节点 62–263 只，同屏上限 12–26），单只血量很低，
+        割草感来自密度而不是硬度；红色预警时按 <b>空格</b> 闪避，失败掉血。
+        <b>6 个武器槽从开局就全部可用</b>（开局带 2 把）。<br>
+        获得武器不再自动升阶：先进右下角<b>武器暂存区</b>，把同名武器<b>拖到</b>已装备的槽上升阶（T1→T2→T3），
+        拖到空槽直接装备；拖到异名槽会先弹确认（旧枪分解返还 30%）。双击暂存区可一键整理。<br>
+        <b>每次进入下一个节点，生命自动回满</b>；升级小幅提高上限并补血。
+        击杀掉落能量核心（经验+货币）→ 升级 → 三选一（道具 / 武器 / 机制）。
+        每节点结束进补给站，价格已整体下调（首店平均可买 2.8 件，全局限约 16 次购买）。<br>
+        计时为<b>游戏内时间</b>，战斗速度默认 ×4；「自动闪避」为 70% 成功率的演示模式；<br>想直接看 120 局跑完的统计，点右上角「批量模拟」。
+      </div>
+      <button class="primary" id="startBtn">进入第一间 ▶</button>
+    `);
+    $('startBtn').onclick = () => {
+      closeModal();
+      phase = 'combat';
+      Sim.beginRoom(run);
+      buildEnemies();
+      renderAll();
+    };
+  }
+
+  // ---------- 房间/敌人 DOM ----------
+  function buildDots(){
+    $('dots').innerHTML = Sim.CFG.rooms.map((r,i)=>{
+      const cls = 'dot' + (r.kind==='boss'?' boss':'');
+      return `<div class="${cls}" data-i="${i}" title="${r.name}"></div>`;
+    }).join('');
+  }
+  function updateDots(){
+    [...$('dots').children].forEach((el,i)=>{
+      el.className = 'dot' + (Sim.CFG.rooms[i].kind==='boss'?' boss':'')
+        + (i < run.roomIndex ? ' done' : (i === run.roomIndex ? ' cur' : ''));
+    });
+  }
+
+  function buildEnemies(){
+    const room = Sim.CFG.rooms[run.roomIndex];
+    if (!room){ $('enemies').innerHTML = ''; return; }
+    $('enemies').innerHTML = run.enemies.map((e,i)=>`
+      <div class="enemy ${e.type==='boss'?'bosscard':(e.elite?'elitecard':'')}" data-i="${i}" style="--c:${e.color}">
+        <div class="row1"><span class="nm">${e.name}</span><span class="num">${Math.ceil(e.hp)}</span></div>
+        <div class="bar"><i style="width:100%"></i></div>
+      </div>`).join('');
+    const totalHp = run.enemies.reduce((a,e)=>a+e.hp,0);
+    const dps = Sim.dpsOf(run, room);
+    const est = totalHp / dps;
+    $('roomMeta').textContent = `敌 ${run.enemies.length} 只 · 总血量 ${totalHp} · 有效 DPS ${dps.toFixed(1)} · 预计清理 ${est.toFixed(0)}s · 期间约 ${Math.floor(est / room.interval)} 次攻击预警`;
+    const z = Sim.CFG.zones[room.zone];
+    $('zoneName').textContent = z.name;
+    $('roomName').textContent = room.name;
+    const kd = $('roomKind');
+    kd.textContent = room.kind==='boss' ? '首领' : (room.kind==='elite' ? '精英' : '普通');
+    kd.className = 'kd' + (room.kind==='normal' ? '' : ' ' + room.kind);
+  }
+
+  function popDmg(el, amount){
+    if (amount < 1) return;
+    const crit = run.rng() < 0.2;
+    const d = document.createElement('span');
+    d.className = 'dmgnum' + (crit ? ' crit' : '');
+    d.textContent = (crit ? '✦' : '') + '-' + Math.round(amount);
+    el.appendChild(d);
+    setTimeout(()=>d.remove(), 640);
+  }
+
+  function updateEnemies(){
+    const nodes = $('enemies').children;
+    for (let i=0;i<nodes.length;i++){
+      const e = run.enemies[i], el = nodes[i];
+      if (!e) continue;
+      const pct = Math.max(0, e.hp / e.maxHp) * 100;
+      el.querySelector('.bar > i').style.width = pct + '%';
+      el.querySelector('.row1 .num').textContent = Math.ceil(e.hp);
+      const prev = Number(el.dataset.hp || e.hp);
+      if (e.hp < prev) popDmg(el, prev - e.hp);
+      el.dataset.hp = e.hp;
+      el.classList.toggle('dead', e.hp <= 0);
+    }
+  }
+
+  // ---------- 侧栏 ----------
+  function renderSide(){
+    const p = run.p;
+    $('hpText').textContent = `${Math.ceil(p.hp)} / ${p.maxHp}` + (p.shield>0 ? `  +${Math.ceil(p.shield)}` : '');
+    const hpPct = Math.max(0, p.hp / p.maxHp) * 100;
+    $('hpFill').style.width = hpPct + '%';
+    $('shFill').style.width = Math.min(100, p.shield / p.maxHp * 100) + '%';
+    const d = Sim.dpsOf(run, Sim.CFG.rooms[Math.max(0,run.roomIndex)]);
+    const d0 = Sim.dpsOf(run, Sim.CFG.rooms[0]);
+    $('dpsNow').innerHTML = `${d.toFixed(1)} <small>有效 DPS</small>`;
+    $('dpsGrow').textContent = `相对开局 ×${(d0 / baseDps).toFixed(2)}`;
+    $('sMaxHp').textContent = p.maxHp;
+    $('sCrit').textContent = `${Math.round((0.10 + p.critAdd)*100)}% ×${p.critMul.toFixed(1)}`;
+    $('sRate').textContent = `×${p.rateMul.toFixed(2)}`;
+    $('sGold').textContent = Math.floor(run.gold);
+    $('sMagnet').textContent = `${(Sim.CFG.economy.magnet + (p.magnet||0)).toFixed(1)} m`;
+    $('sSlots').textContent = `${run.slots.length} / ${Sim.maxSlotsOf()}`;
+    $('lvText').textContent = 'LV ' + run.level;
+    const need = Sim.xpNeed(run.level);
+    $('xpText').textContent = `${Math.floor(run.xp)} / ${need}`;
+    $('xpFill').style.width = Math.min(100, run.xp / need * 100).toFixed(1) + '%';
+    // 6 槽全开：空槽显示占位
+    const MAXS = Sim.maxSlotsOf();
+    const slotHtml = [];
+    for (let i = 0; i < MAXS; i++){
+      const s = run.slots[i];
+      if (!s){ slotHtml.push(`<div class="slotcell empty" data-slot="${i}"><span class="sn">空槽</span></div>`); continue; }
+      const w = Sim.WEAPONS[s.id];
+      const max = s.tier >= 2;
+      slotHtml.push(`<div class="slotcell full ${max?'max':''}" data-slot="${i}">
+        <span class="sn">${w.name}</span><span class="st">T${s.tier+1} · ${(Sim.slotDps(s, run.p, null)).toFixed(0)} dps</span></div>`);
+    }
+    $('slots').innerHTML = slotHtml.join('');
+    // 武器暂存区（6 格，可拖拽）
+    const SN = Sim.CFG.economy.stashSize;
+    const st = [];
+    for (let i = 0; i < SN; i++){
+      const it = run.stash[i];
+      if (!it){ st.push('<div class="slotcell empty"><span class="sn">空</span></div>'); continue; }
+      const w = Sim.WEAPONS[it.id];
+      st.push(`<div class="slotcell stashcell" draggable="true" data-stash="${i}" title="拖到武器槽：同名升阶 / 空槽装备">
+        <span class="sn">${w.name}</span><span class="st">T1 · ${w.dps} dps</span></div>`);
+    }
+    $('stash').innerHTML = st.join('');
+    $('sStash').textContent = `${run.stash.length} / ${SN}`;
+    // 被动道具：按 slot 分类着色，重复显示层数
+    const islot = { '攻击':'atk', '防御':'def', '功能':'uti', '经济':'eco' };
+    const itemCount = {};
+    run.upgrades.forEach(u=>{ if (u.cat === '道具') itemCount[u.id] = (itemCount[u.id]||0) + 1; });
+    const itemIds = Object.keys(itemCount);
+    $('sItemCount').textContent = `${itemIds.reduce((a,k)=>a+itemCount[k],0)} 件 / ${itemIds.length} 种`;
+    if (!itemIds.length){
+      $('items').innerHTML = '<span class="empty">暂无（商店 / 升级三选一获取，可叠加）</span>';
+    } else {
+      $('items').innerHTML = itemIds.map(id=>{
+        const it = Sim.ITEMS.find(a=>a.id===id);
+        const short = it.name.slice(0, 2);
+        const n = itemCount[id];
+        return `<div class="itemcell ${islot[it.slot]||''} r${it.rarity}" title="${it.name} · ${it.desc}（${n}/${it.stack} 层）">
+          <span>${short}</span>${n>1?`<span class="lv">${n}</span>`:''}</div>`;
+      }).join('');
+    }
+    $('sWin').textContent = p.window.toFixed(2) + 's';
+    $('sRed').textContent = Math.round(p.dmgReduce*100) + '%';
+    $('sShield').textContent = p.shieldMax;
+    $('clock').textContent = fmtTime(run.elapsed);
+    $('node').textContent = `${run.rooms.length} / ${Sim.CFG.rooms.length}`;
+    $('kills').textContent = run.kills;
+    $('dodgeRate').textContent = run.telegraphs ? Math.round(run.dodged/run.telegraphs*100) + '%' : '—';
+    updateDots();
+    const chips = $('chips');
+    const gear = run.upgrades.filter(u=>u.cat !== '道具');
+    if (!gear.length) chips.innerHTML = '<span class="empty">暂无</span>';
+    else chips.innerHTML = gear.map(u=>`<span class="chip r${u.rarity}">${u.name}</span>`).join('');
+    const logs = run.log.slice(-4);
+    $('log').innerHTML = logs.map(l=>`<div class="li ${l.kind}">${l.text}</div>`).join('');
+  }
+
+  function renderAll(){ renderSide(); updateEnemies(); }
+
+  // ---------- 预警 ----------
+  function showWarn(){
+    const pd = run.pending;
+    if (!pd) return;
+    $('warn').classList.add('show');
+    $('warnName').textContent = pd.name + ' 即将攻击';
+    $('warnDmg').textContent = Math.round(pd.hit * (1 - run.p.dmgReduce));
+    warnLeft = run.p.window;
+  }
+  function hideWarn(){
+    $('warn').classList.remove('show');
+    warnLeft = 0;
+  }
+  function doDodge(){
+    if (!run.pending || phase !== 'combat') return;
+    Sim.answer(run, true);
+    hideWarn();
+    if (run.status === 'dead') onDead();
+  }
+
+  // ---------- 主循环 ----------
+  function loop(now){
+    rafId = requestAnimationFrame(loop);
+    let dtr = (now - lastT) / 1000;
+    lastT = now;
+    if (dtr > 0.08) dtr = 0.08;
+
+    if (phase === 'combat' && run.status === 'combat'){
+      if (run.pending){
+        if (!warnLeft) showWarn();
+        warnLeft -= dtr;
+        $('warnCd').style.width = Math.max(0, warnLeft / run.p.window * 100) + '%';
+        if (autoDodge && warnLeft < run.p.window - 0.18){
+          Sim.answer(run, run.rng() < 0.7);
+          hideWarn();
+          if (run.status === 'dead') onDead();
+        } else if (warnLeft <= 0){
+          Sim.answer(run, false);
+          hideWarn();
+          if (run.status === 'dead') onDead();
+        }
+      } else {
+        Sim.tick(run, dtr * speed);
+        if ($('enemies').children.length !== run.enemies.length) buildEnemies();
+        if (run.status === 'reward') onReward();
+        else if (run.status === 'shop') onShop();
+        else if (run.status === 'win') onWin();
+        else if (run.status === 'dead') onDead();
+      }
+      renderAll();
+    }
+
+    if (phase === 'combat' && run.status === 'between'){
+      if (!autoNextTimer) autoNextTimer = 0.55;
+      autoNextTimer -= dtr;
+      if (autoNextTimer <= 0){
+        autoNextTimer = 0;
+        Sim.beginRoom(run);
+        buildEnemies();
+      }
+    }
+  }
+
+  // ---------- 三选一（升级触发）----------
+  function onReward(){
+    phase = 'reward';
+    hideWarn();
+    const next = Sim.CFG.rooms[run.roomIndex + 1] || Sim.CFG.rooms[run.roomIndex];
+    const cur = Sim.dpsOf(run, next);
+    const cards = (run.offer || []).map((u,i)=>{
+      const nd = Sim.previewDps(run, u);
+      let fx = '';
+      if (nd != null){
+        const diff = nd - cur;
+        fx = `<div class="fx ${diff<=0?'bad':''}">下一房 DPS ${cur.toFixed(1)} → ${nd.toFixed(1)}（${diff>=0?'+':''}${(diff/cur*100).toFixed(0)}%）</div>`;
+      }
+      const tag = u.cat === '道具' ? (u.slot || '道具') + '道具' : u.cat;
+      const stacks = u.cat === '道具' ? (Sim.itemStacks(run)[u.id] || 0) : 0;
+      const stackTxt = u.cat === '道具' ? ` · 已 ${stacks}/${u.stack}` : '';
+      const swapTxt = (u.cat === '武器' && u.action === 'swap') ? '<div class="fx bad">6 槽已满 · 点击后选择替换目标</div>' : '';
+      return `
+        <button class="ucard ${u.rarity===2?'rare':(u.rarity===3?'epic':'')}" data-i="${i}">
+          <div class="top"><span class="cat">${tag}</span><span>${RNAME[u.rarity]}${stackTxt}</span></div>
+          <div class="nm">${u.name}</div>
+          <div class="ds">${u.desc}</div>
+          ${swapTxt || fx}
+        </button>`;
+    }).join('');
+    openModal(`
+      <h2>升级 · LV ${run.level}</h2>
+      <div class="sub">击杀经验满足升级 · 本房战斗暂停，选择一张强化后继续</div>
+      <div class="rewardhead">
+        <span>等级 <b class="num">${run.level}</b></span>
+        <span>武器槽 <b class="num">${run.slots.length} / ${Sim.maxSlotsOf()}</b></span>
+        <span>已选强化 <b class="num">${run.choices}</b></span>
+        <span>下一次升级需 <b class="num">${Sim.xpNeed(run.level+1)} 经验</b></span>
+      </div>
+      <div class="cards">${cards}</div>
+      <div style="display:flex;gap:10px;margin-top:16px;justify-content:space-between;align-items:center">
+        <button id="offerRr" ${run.gold >= Sim.offerRerollCost(run) ? '' : 'disabled'}>
+          刷新选项 · ${Sim.offerRerollCost(run)} 币　<span style="color:#6f8095">[R]</span>
+        </button>
+        <span style="font-size:12px;color:#6f8095">已刷新 ${run.offerRerolls||0} 次 · 只剩 ${Math.floor(run.gold)} 币</span>
+      </div>
+    `);
+    $('offerRr').onclick = ()=>{
+      if (Sim.rerollOffer(run)){ renderAll(); onReward(); }
+    };
+    modalEl.querySelectorAll('.ucard').forEach(btn=>{
+      btn.onclick = ()=>{
+        const idx = Number(btn.dataset.i);
+        const c = run.offer && run.offer[idx];
+        Sim.pick(run, idx);
+        closeModal();
+        phase = 'combat';
+        autoNextTimer = 0;
+        renderAll();
+      };
+    });
+  }
+
+  // 满槽时升级选武器 → 自选替换目标
+  function chooseReplaceOffer(offerIdx){
+    const list = run.slots.map((s,i)=>{
+      const w = Sim.WEAPONS[s.id];
+      return `<button class="ucard" data-s="${i}">
+        <div class="top"><span class="cat">${i===0?'主武器':'副武器'}</span><span>T${s.tier+1}</span></div>
+        <div class="nm">${w.name}</div>
+        <div class="ds">基础 DPS ${w.dps} · 实际 ${(Sim.slotDps(s, run.p, null)).toFixed(1)}</div>
+      </button>`;
+    }).join('');
+    openModal(`
+      <h2>6 槽已满</h2>
+      <div class="sub">要装 ${run.offer[offerIdx].name}，选择一把替换（选定后不可撤销）</div>
+      <div class="cards">${list}</div>
+      <div style="margin-top:16px"><button id="cancelSwap">取消 · 回到三选一</button></div>
+    `);
+    modalEl.querySelectorAll('.ucard').forEach(btn=>{
+      btn.onclick = ()=>{
+        Sim.pick(run, offerIdx, Number(btn.dataset.s));
+        closeModal(); phase = 'combat'; autoNextTimer = 0; renderAll();
+      };
+    });
+    $('cancelSwap').onclick = ()=> onReward();
+  }
+
+  // ---------- 商店 ----------
+  function onShop(){
+    phase = 'shop';
+    hideWarn();
+    renderShop();
+  }
+
+  function renderShop(){
+    const g = Math.floor(run.gold);
+    const zone = Sim.zoneOfNode(Math.max(1, run.rooms.length));
+    const zoneName = ['第一层','第二层','第三层'][zone];
+    const cards = run.shop.items.map((it,i)=>{
+      const can = !it.sold && g >= it.price;
+      const cls = it.rarity === 3 ? 'epic' : (it.rarity === 2 ? 'rare' : '');
+      const tag = it.kind === 'weapon' ? '武器'
+        : (it.kind === 'consumable' ? '消耗'
+        : (it.kind === 'mech' ? '机制'
+        : (it.card && it.card.slot ? it.card.slot : '道具')));
+      const note = it.kind === 'weapon' && it.card ? ` · ${it.card.action === 'upgrade' ? '升阶' : (it.card.action === 'swap' ? '需选替换' : '装填空槽')}` : '';
+      return `<button class="ucard ${cls}" data-i="${i}" ${can?'':'disabled'} style="${it.sold?'opacity:.35':''}">
+        <div class="top"><span class="cat">${tag}</span><span>${it.sold?'已售出':it.price+' 币'} · ${RNAME[it.rarity]}</span></div>
+        <div class="nm">${it.name}</div>
+        <div class="ds">${it.desc}${note}</div>
+      </button>`;
+    }).join('');
+    openModal(`
+      <h2>补给站 · 第 ${run.rooms.length} 节点结束</h2>
+      <div class="sub">货币 <b style="color:#ffd479">${g}</b> · 本局累计收入 ${Math.floor(run.earned)} / 支出 ${Math.floor(run.spend)}
+        · <span style="color:#8b9aab">当前 ${zoneName}：品质倾向 普通 ${Sim.CFG.economy.qualityByZone[zone].common}% / 稀有 ${Sim.CFG.economy.qualityByZone[zone].rare}% / 史诗 ${Sim.CFG.economy.qualityByZone[zone].epic}%</span></div>
+      <div class="cards" style="grid-template-columns:repeat(2,1fr)">${cards}</div>
+      <div style="display:flex;gap:10px;margin-top:18px;justify-content:space-between;align-items:center">
+        <button id="rrBtn" ${run.gold >= Sim.rerollCost(run) ? '' : 'disabled'}>刷新商品 · ${Sim.rerollCost(run)} 币（品质略升）</button>
+        <button class="primary" id="goBtn">继续 · 进入下一间</button>
+      </div>
+    `);
+    modalEl.querySelectorAll('.ucard').forEach(btn=>{
+      btn.onclick = ()=>{
+        const i = Number(btn.dataset.i);
+        const it = run.shop.items[i];
+        if (!it || it.sold || run.gold < it.price) return;
+        if (it.kind === 'weapon' && it.card.action === 'swap'){
+          chooseReplace(it);
+          return;
+        }
+        Sim.buyItem(run, i);
+        renderAll(); renderShop();
+      };
+    });
+    $('rrBtn').onclick = ()=>{ if (Sim.rerollShop(run)){ renderAll(); renderShop(); } };
+    $('goBtn').onclick = ()=>{ closeModal(); Sim.closeShop(run); phase = 'combat'; autoNextTimer = 0; renderAll(); };
+  }
+
+  // 六槽已满：让玩家自己选替换哪一把
+  function chooseReplace(it){
+    const list = run.slots.map((s,i)=>{
+      const w = Sim.WEAPONS[s.id];
+      return `<button class="ucard" data-s="${i}">
+        <div class="top"><span class="cat">${i===0?'主武器':'副武器'}</span><span>T${s.tier+1}</span></div>
+        <div class="nm">${w.name}</div>
+        <div class="ds">基础 DPS ${w.dps} · 实际 ${(Sim.slotDps(s, run.p, null)).toFixed(1)}</div>
+      </button>`;
+    }).join('');
+    openModal(`
+      <h2>武器槽已满</h2>
+      <div class="sub">要装 ${it.name}，选择一把替换（${it.price} 币，确认后扣款）</div>
+      <div class="cards">${list}</div>
+      <div style="margin-top:16px"><button id="cancelReplace">取消</button></div>
+    `);
+    modalEl.querySelectorAll('.ucard').forEach(btn=>{
+      btn.onclick = ()=>{
+        const idx = Number(btn.dataset.s);
+        const i = run.shop.items.indexOf(it);
+        Sim.buyItem(run, i, idx);
+        renderAll(); renderShop();
+      };
+    });
+    $('cancelReplace').onclick = ()=>{ renderShop(); };
+  }
+
+  // ---------- 结算 ----------
+  function onDead(){
+    phase = 'result';
+    hideWarn();
+    const room = Sim.CFG.rooms[run.roomIndex];
+    showResult(false, `阵亡于「${room.name}」`);
+  }
+  function onWin(){
+    phase = 'result';
+    hideWarn();
+    showResult(true, '击破熔炉之核');
+  }
+
+  function showResult(win, headline){
+    lastResult = { win, headline };
+    const p = run.p;
+    const total = Sim.gameTimeWithChoices(run);
+    const dRate = run.telegraphs ? Math.round(run.dodged/run.telegraphs*100) : 0;
+    const totalDmg = run.rooms.reduce((a,r)=>a+r.dmg,0);
+    const itemRows = {};
+    run.upgrades.forEach(u=>{ if (u.cat==='道具') itemRows[u.name]=(itemRows[u.name]||0)+1; });
+    const itemTxt = Object.keys(itemRows).length
+      ? Object.keys(itemRows).map(k=>`<span class="chip">${k}${itemRows[k]>1?' ×'+itemRows[k]:''}</span>`).join('')
+      : '<span class="empty">无</span>';
+    const gear = run.upgrades.filter(u=>u.cat!=='道具');
+    const ups = gear.length
+      ? gear.map(u=>`<span class="chip r${u.rarity}">${u.name}</span>`).join('')
+      : '<span class="empty">无</span>';
+    openModal(`
+      <div class="verdict ${win?'win':'lose'}">${win ? '通关' : '阵亡'}</div>
+      <div class="sub" style="margin-top:2px">${headline} · 用时（含三选一阅读）约 ${fmtTime(total)}</div>
+      <div class="rgrid">
+        <div class="rbox"><div class="k">游戏内战斗时长</div><div class="v num">${fmtTime(run.elapsed)}</div></div>
+        <div class="rbox"><div class="k">通过节点</div><div class="v num">${run.rooms.length} / ${Sim.CFG.rooms.length}</div></div>
+        <div class="rbox"><div class="k">击杀</div><div class="v num">${run.kills}</div></div>
+        <div class="rbox"><div class="k">完美闪避率</div><div class="v num">${dRate}%</div></div>
+        <div class="rbox"><div class="k">承受总伤害</div><div class="v num">${Math.round(totalDmg)}</div></div>
+        <div class="rbox"><div class="k">最终 DPS 倍率</div><div class="v num">×${(Sim.dpsOf(run, Sim.CFG.rooms[0]) / baseDps).toFixed(2)}</div></div>
+        <div class="rbox"><div class="k">等级 / 强化次数</div><div class="v num">LV ${run.level} / ${run.choices}</div></div>
+        <div class="rbox"><div class="k">武器槽</div><div class="v num">${run.slots.length} 把 · 最高 T${Math.max(...run.slots.map(x=>x.tier+1))}</div></div>
+        <div class="rbox"><div class="k">收入 / 支出</div><div class="v num">${Math.floor(run.earned)} / ${Math.floor(run.spend)}</div></div>
+        <div class="rbox"><div class="k">购买件数</div><div class="v num">${run.purchases}</div></div>
+      </div>
+      <div style="font-size:12px;color:var(--dim);margin-bottom:6px">DPS 成长曲线（每个节点结束时）</div>
+      <canvas id="chart"></canvas>
+      <div style="font-size:12px;color:var(--dim);margin:14px 0 6px">被动道具（可叠加）</div>
+      <div class="chips">${itemTxt}</div>
+      <div style="font-size:12px;color:var(--dim);margin:14px 0 6px">武器 / 机制</div>
+      <div class="chips">${ups}</div>
+      <div style="display:flex;gap:10px;margin-top:20px">
+        <button class="primary" id="againBtn">再来一局</button>
+        <button id="closeBtn">查看战场</button>
+      </div>
+    `);
+    $('againBtn').onclick = () => { closeModal(); freshRun(); };
+    $('closeBtn').onclick = () => closeModal();
+    drawChart();
+  }
+
+  function drawChart(){
+    const cv = $('chart');
+    if (!cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = w * dpr; cv.height = h * dpr;
+    const ctx = cv.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0,0,w,h);
+    const samples = [{ t:0, dps: baseDps }].concat(run.samples);
+    if (samples.length < 2){
+      ctx.fillStyle = '#5d6c7c'; ctx.font = '12px sans-serif';
+      ctx.fillText('节点数不足，无法绘制曲线', 14, h/2);
+      return;
+    }
+    const padL = 34, padR = 12, padT = 14, padB = 22;
+    const maxDps = Math.max(...samples.map(s=>s.dps)) * 1.15;
+    const maxT = Math.max(...samples.map(s=>s.t), 1);
+    const X = t => padL + (t / maxT) * (w - padL - padR);
+    const Y = d => h - padB - (d / maxDps) * (h - padT - padB);
+    ctx.strokeStyle = '#1a2531'; ctx.lineWidth = 1;
+    for (let i=0;i<=3;i++){
+      const y = padT + (h - padT - padB) * i/3;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w-padR, y); ctx.stroke();
+      ctx.fillStyle = '#5d6c7c'; ctx.font = '10px ui-monospace,monospace';
+      ctx.fillText(Math.round(maxDps * (1 - i/3)), 6, y + 3);
+    }
+    ctx.beginPath();
+    samples.forEach((s,i)=> i ? ctx.lineTo(X(s.t), Y(s.dps)) : ctx.moveTo(X(s.t), Y(s.dps)));
+    ctx.strokeStyle = '#ffb454'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.lineTo(X(samples[samples.length-1].t), h-padB);
+    ctx.lineTo(X(0), h-padB); ctx.closePath();
+    ctx.fillStyle = 'rgba(255,180,84,.10)'; ctx.fill();
+    samples.forEach(s=>{
+      ctx.beginPath(); ctx.arc(X(s.t), Y(s.dps), 2.6, 0, Math.PI*2);
+      ctx.fillStyle = '#ffcf8a'; ctx.fill();
+    });
+  }
+
+  // ---------- 批量模拟（验收统计用：不渲染，纯逻辑快跑） ----------
+  function runBatch(n, dodgeP){
+    const res = { win:0, times:[], deaths:new Array(Sim.CFG.rooms.length).fill(0), upg:0, kills:0, rooms:0 };
+    let seed = 0x9e3779b9;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let i=0;i<n;i++){
+      const r = Sim.create((i*2654435761)>>>0);
+      Sim.beginRoom(r);
+      let guard = 0;
+      while (r.status !== 'win' && r.status !== 'dead' && guard++ < 400000){
+        if (r.status === 'combat'){
+          Sim.tick(r, 0.05);
+          if (r.pending) Sim.answer(r, rnd() < dodgeP);
+        } else if (r.status === 'reward'){
+          const idx = Math.floor(rnd() * r.offer.length);
+          let ri;
+          if (r.slots.length >= 6){
+            ri = 0;
+            for (let k = 1; k < r.slots.length; k++){
+              if (r.slots[k].tier < r.slots[ri].tier) ri = k;
+            }
+          }
+          Sim.pick(r, idx);
+          Sim.autoAttach(r);
+        } else if (r.status === 'shop'){
+          // 策略：优先武器 → 道具 → 机制 → 消耗；钱够就买，不刷新
+          let guard2 = 0;
+          while (guard2++ < 8){
+            const cand = r.shop.items.map((it,i)=>({it,i}))
+              .filter(x=>!x.it.sold && r.gold >= x.it.price);
+            if (!cand.length) break;
+            const prio = x => x.it.kind==='weapon' ? 9 : (x.it.kind==='item' ? 8 : (x.it.kind==='mech' ? 7 : 5));
+            cand.sort((a,b)=> (prio(b)-prio(a)) || (a.it.price-b.it.price));
+            const t = cand[0];
+            if (t.it.kind === 'consumable' && r.p.hp > r.p.maxHp * 0.6) break;
+            if (t.it.kind === 'weapon' && t.it.card && t.it.card.action === 'swap'){
+              let ri = 0;
+              for (let k = 1; k < r.slots.length; k++) if (r.slots[k].tier < r.slots[ri].tier) ri = k;
+              if (!Sim.buyItem(r, t.i, ri)) break;
+            } else if (!Sim.buyItem(r, t.i)) break;
+          }
+          Sim.autoAttach(r);
+          Sim.closeShop(r);
+        } else if (r.status === 'between'){
+          Sim.beginRoom(r);
+        } else break;
+      }
+      if (r.status === 'win') res.win++;
+      else res.deaths[Math.max(0, r.roomIndex)]++;
+      res.times.push(Sim.gameTimeWithChoices(r)/60);
+      res.upg += r.upgrades.length;
+      res.kills += r.kills;
+      res.rooms += r.rooms.length;
+    }
+    return res;
+  }
+
+  function showBatch(){
+    openModal(`<h2>批量模拟</h2><div class="sub">正在跑 120 局，请稍候…</div>`);
+    setTimeout(()=>{
+      const N = 120, DODGE = 0.70;
+      const r = runBatch(N, DODGE);
+      const t = r.times.slice().sort((a,b)=>a-b);
+      const q = p => t[Math.min(t.length-1, Math.floor(t.length*p))];
+      const maxD = Math.max(1, ...r.deaths);
+      const bars = r.deaths.map((v,i)=>`
+        <div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px">
+          <div style="width:100%;height:${(v/maxD*74).toFixed(0)}px;background:linear-gradient(180deg,#ff8a5b,#a33a2a);border-radius:2px 2px 0 0;opacity:.9"></div>
+          <span style="font-size:9px;color:#6f8095">${i+1}</span>
+        </div>`).join('');
+      openModal(`
+        <h2>批量模拟 · ${N} 局</h2>
+        <div class="sub">假设闪避率 ${Math.round(DODGE*100)}%、每次升级三选一随机选卡；用于验收统计，不做渲染加速</div>
+        <div class="rgrid" style="margin:16px 0 10px">
+          <div class="rbox"><div class="k">通关率</div><div class="v num">${(r.win/N*100).toFixed(0)}%</div></div>
+          <div class="rbox"><div class="k">单局中位数</div><div class="v num">${q(0.5).toFixed(1)}<span style="font-size:13px;color:#8b9aab"> min</span></div></div>
+          <div class="rbox"><div class="k">P10 / P90</div><div class="v num">${q(0.1).toFixed(1)} / ${q(0.9).toFixed(1)}</div></div>
+          <div class="rbox"><div class="k">平均通过节点</div><div class="v num">${(r.rooms/N).toFixed(1)}<span style="font-size:13px;color:#8b9aab"> / ${Sim.CFG.rooms.length}</span></div></div>
+        </div>
+        <div style="font-size:12px;color:#8b9aab;margin:14px 0 6px">死亡节点分布（横轴＝节点序号，首领为最后一根）</div>
+        <div style="display:flex;gap:3px;align-items:flex-end;height:96px">${bars}</div>
+        <div style="margin-top:18px;display:flex;gap:10px">
+          <button class="primary" id="batchAgain">再跑 120 局</button>
+          <button id="batchClose">关闭</button>
+        </div>
+      `);
+      $('batchAgain').onclick = showBatch;
+      $('batchClose').onclick = ()=>{
+        closeModal();
+        if (phase === 'start') showStart();
+        else if (phase === 'result' && lastResult) showResult(lastResult.win, lastResult.headline);
+      };
+    }, 30);
+  }
+
+  // ---------- 弹窗 ----------
+  const overlay = $('overlay');
+  const modalEl = $('modal');
+  function openModal(html){ modalEl.innerHTML = html; overlay.classList.add('show'); }
+  function closeModal(){ overlay.classList.remove('show'); modalEl.innerHTML = ''; }
+
+  // ---------- 输入 ----------
+  document.addEventListener('keydown', e=>{
+    if (e.code === 'Space'){
+      e.preventDefault();
+      doDodge();
+    }
+    if ((e.key === 'r' || e.key === 'R') && phase === 'reward'){
+      e.preventDefault();
+      if (Sim.rerollOffer(run)){ renderAll(); onReward(); }
+    }
+  });
+  $('warn').addEventListener('click', doDodge);
+
+  document.querySelectorAll('[data-speed]').forEach(b=>{
+    b.onclick = ()=>{
+      speed = Number(b.dataset.speed);
+      document.querySelectorAll('[data-speed]').forEach(x=>x.classList.toggle('on', x===b));
+    };
+  });
+  $('autoDodge').onclick = ()=>{
+    autoDodge = !autoDodge;
+    $('autoDodge').classList.toggle('on', autoDodge);
+    $('autoDodge').textContent = autoDodge ? '自动闪避：开' : '自动闪避';
+  };
+  $('restart').onclick = ()=>{ closeModal(); freshRun(); };
+  $('batchBtn').onclick = showBatch;
+
+  // ---------- 武器暂存区：拖拽升阶 ----------
+  let dragIdx = null;
+  const stashEl = $('stash'), slotsEl = $('slots');
+
+  function dragSource(e){
+    const cell = e.target.closest ? e.target.closest('[data-stash]') : null;
+    if (!cell) return null;
+    return { cell, idx: Number(cell.dataset.stash) };
+  }
+
+  stashEl.addEventListener('dragstart', e=>{
+    const src = dragSource(e);
+    if (!src) return;
+    dragIdx = src.idx;
+    src.cell.classList.add('dragging');
+    e.dataTransfer.setData('text/plain', String(dragIdx));
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  stashEl.addEventListener('dragend', e=>{
+    const src = dragSource(e);
+    if (src) src.cell.classList.remove('dragging');
+    [...slotsEl.children].forEach(c=>c.classList.remove('dropok','dropbad'));
+    dragIdx = null;
+  });
+
+  function slotUnder(e){ return e.target.closest ? e.target.closest('[data-slot]') : null; }
+
+  slotsEl.addEventListener('dragover', e=>{
+    const cell = slotUnder(e);
+    if (!cell || dragIdx === null) return;
+    e.preventDefault();
+    const it = run.stash[dragIdx];
+    const s = run.slots[Number(cell.dataset.slot)];
+    const ok = !s || (it && s.id === it.id && s.tier < 2);
+    cell.classList.toggle('dropok', ok);
+    cell.classList.toggle('dropbad', !ok);
+  });
+  slotsEl.addEventListener('dragleave', e=>{
+    const cell = slotUnder(e);
+    if (cell) cell.classList.remove('dropok','dropbad');
+  });
+  slotsEl.addEventListener('drop', e=>{
+    e.preventDefault();
+    const cell = slotUnder(e);
+    [...slotsEl.children].forEach(c=>c.classList.remove('dropok','dropbad'));
+    if (!cell || dragIdx === null) return;
+    const idx = Number(cell.dataset.slot);
+    const res = Sim.attachWeapon(run, dragIdx, idx);
+    dragIdx = null;
+    if (!res.ok && res.needConfirm){ confirmReplaceUI(0, idx); return; }
+    if (!res.ok){
+      const msg = { max_tier:'该武器已满级（T3）', different_weapon:'不同武器不能直接拖入', no_empty_slot:'没有空槽' }[res.reason] || '无法装配';
+      pushLog(run, msg, 'warn');
+    }
+    renderAll();
+  });
+
+  // 双击 = 自动整理（把暂存区按「空槽→同名升阶」顺序装好）
+  stashEl.addEventListener('dblclick', ()=>{
+    const left = Sim.autoAttach(run);
+    if (left) pushLog(run, `自动整理后仍有 ${left} 件留在暂存区`, 'warn');
+    renderAll();
+  });
+
+  // 满槽 + 异名：确认替换（旧枪分解返还 30%）
+  function confirmReplaceUI(stashIdx, slotIdx){
+    const it = run.stash[stashIdx], cur = run.slots[slotIdx];
+    if (!it || !cur) return;
+    const refund = Math.max(1, Math.round(Sim.CFG.economy.price.weapon * Sim.priceMul(run) * 0.3));
+    openModal(`
+      <h2>替换武器</h2>
+      <div class="sub">6 槽已满。装 <b>${Sim.WEAPONS[it.id].name}</b> 会分解 <b>${Sim.WEAPONS[cur.id].name} T${cur.tier+1}</b>，返还 ${refund} 货币</div>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button class="primary" id="okReplace">确认替换</button>
+        <button id="cancelReplace">取消（弹回暂存区）</button>
+      </div>
+    `);
+    $('okReplace').onclick = ()=>{
+      const r2 = Sim.confirmReplace(run, stashIdx, slotIdx);
+      if (r2.ok) pushLog(run, `替换 ${Sim.WEAPONS[cur.id].name} → ${Sim.WEAPONS[it.id].name}，返还 ${r2.refund}`, 'good');
+      closeModal(); renderAll();
+    };
+    $('cancelReplace').onclick = ()=>{ closeModal(); renderAll(); };
+  }
+
+  window.DBG = { get run(){ return run; }, Sim };   // 调试钩子：仅用于自动化验收
+
+  // ---------- 启动 ----------
+  freshRun();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
