@@ -295,6 +295,8 @@ public:
     void debugAutoResolve();
     void debugOpenShop() { openShop(); }
     void debugClearPickups() { mPickups.clear(); }
+    // 测试用：按卡 id 直接施加一张属性卡（验证拾取范围等新卡）
+    bool debugApplyAttrCard(const char* id);
     RunMods& debugMods() { return mMods; }
     int debugEnemiesAlive() const { return enemiesAlive(); }
     glm::vec3 debugEyePosition() const;

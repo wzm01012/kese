@@ -467,6 +467,14 @@ void Game::spawnPickup(const glm::vec3& pos, float xp, int currency) {
     p.currency = currency;
     p.bob = randomRange(0.0f, 6.28f);
     mPickups.push_back(p);
+
+    // GDD v0.7 §1.3：同屏上限 40，超出时把最早的核心直接收入，避免拖尾糊屏
+    while (static_cast<int>(mPickups.size()) > t.maxPickups) {
+        const Pickup oldest = mPickups.front();
+        mPickups.erase(mPickups.begin());
+        mCurrency += static_cast<int>(std::lround(static_cast<float>(oldest.currency) * mMods.currencyMul));
+        addXp(oldest.xp);
+    }
 }
 
 int Game::pickupsAlive() const {
@@ -560,8 +568,18 @@ void Game::debugAutoResolve() {
     if (mShopOpen) continueAfterShop();
 }
 
-void Game::debugCollectPickups() {
-    for (Pickup& p : mPickups) {
+bool Game::debugApplyAttrCard(const char* id) {
+    if (!id) return false;
+    for (const CardDef& def : attrCards()) {
+        if (std::string(def.id) == id) {
+            applyCard(debugMakeCard(def));
+            return true;
+        }
+    }
+    return false;
+}
+
+void Game::debugCollectPickups() {    for (Pickup& p : mPickups) {
         if (!p.alive) continue;
         p.alive = false;
         mCurrency += static_cast<int>(std::lround(static_cast<float>(p.currency) * mMods.currencyMul));
@@ -1653,6 +1671,8 @@ void Game::openCards() {
 
 bool Game::rerollCards() {
     if (!mCardOpen) return false;
+    // GDD v0.7 §3.1：每次升级最多刷 2 次，防无限刷
+    if (mCardRerolls >= economyTuning().cardRerollMaxPerLevel) return false;
     if (mCurrency < mCardRerollPrice) return false;
     mCurrency -= mCardRerollPrice;
     ++mCardRerolls;
@@ -1793,6 +1813,7 @@ void Game::applyCard(const CardChoice& card) {
     if (e.lowHpDmg > 1.0f) mMods.lowHpDmg = std::max(mMods.lowHpDmg, e.lowHpDmg);
     mMods.areaMul *= e.areaMul;
     mMods.eliteMul *= e.eliteMul;
+    mMods.pickupRangeAdd += e.pickupRange;
 }
 
 void Game::finishCurrentCard() {

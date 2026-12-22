@@ -389,6 +389,7 @@ int App::runDemo() {
     // 默认锁定指针（用户要求：启动即锁定，不再需要右键拖拽）
     if (!mParams.vncMouseMode) mInput.setMouseCaptured(true);
 
+
     int frameNo = 0;
     int probeCount = 0;
     int blackProbes = 0;

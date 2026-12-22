@@ -945,7 +945,7 @@ void testCurrencyMul() {
           f.game->currency(), frames);
 }
 
-// 27d. 升级三选一刷新：4/6/9 递增、每次升级重置、货币不足拒绝
+// 27d. 升级三选一刷新：4/6 递增、每次升级最多 2 次、每次升级重置、货币不足拒绝
 void testCardReroll() {
     Fixture f;
     f.game->debugAddCurrency(200);
@@ -963,6 +963,9 @@ void testCardReroll() {
     const int c2 = f.game->currency();
     const bool threeCards = f.game->cards().size() == 3;
     const int rerollsNow = f.game->cardRerolls();
+    // 第 3 次：钱够但已达上限 → 拒绝且不扣钱
+    const bool r3 = f.game->rerollCards();
+    const bool limited = !r3 && f.game->currency() == c2 && f.game->cardRerolls() == 2;
 
     // 选一张 → 本批结束；再升一级 → 刷新次数与价格重置
     f.game->chooseCard(0);
@@ -979,27 +982,55 @@ void testCardReroll() {
     const bool notDebited = f.game->currency() == poorBefore;
 
     const bool ok = opened && price0 == 4 && rerolls0 == 0 && r1 && p1 == 6 && c1 == currency0 - 4 && r2 && p2 == 9 &&
-                    c2 == currency0 - 10 && threeCards && rerollsNow == 2 && closed && reopened && priceReset == 4 &&
-                    rerollsReset == 0 && denied && notDebited;
-    check("升级刷新 4/6/9 扣费与重置", ok,
-          "价格 %d→%d→%d（占位 4/6/9/13/20），共扣 %d 货币，3 张=%s，新升级重置=%s，不足 3<4 拒绝=%s 未扣钱=%s",
-          price0, p1, p2, currency0 - c2, threeCards ? "是" : "否",
-          (priceReset == 4 && rerollsReset == 0) ? "是" : "否", denied ? "是" : "否", notDebited ? "是" : "否");
+                    c2 == currency0 - 10 && threeCards && rerollsNow == 2 && limited && closed && reopened &&
+                    priceReset == 4 && rerollsReset == 0 && denied && notDebited;
+    check("升级刷新 4/6 上限 2 次与重置", ok,
+          "价格 %d→%d→%d（GDD v0.7：4/6/9/13/20/28），共扣 %d，3 张=%s，第 3 次被上限拦住=%s，新升级重置=%s，不足 3<4 拒绝=%s",
+          price0, p1, p2, currency0 - c2, threeCards ? "是" : "否", limited ? "是" : "否",
+          (priceReset == 4 && rerollsReset == 0) ? "是" : "否", (denied && notDebited) ? "是" : "否");
+}
+
+// 27d2. 拾取范围卡（GDD v0.7 §1.4）：磁力线圈 +1.5m、引力场 +2.5m 且经验 +5%
+void testPickupRangeCards() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    const float base = f.game->pickupMagnetRadius();
+    const bool m = f.game->debugApplyAttrCard("magnet");
+    const float afterMagnet = f.game->pickupMagnetRadius();
+    const bool g = f.game->debugApplyAttrCard("gravity");
+    const float afterGravity = f.game->pickupMagnetRadius();
+    const float xpMul = f.game->mods().xpMul;
+
+    // 10.5m 处不吸（超出 +4m），10.0m 处吸
+    Fixture h;
+    h.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    h.game->debugApplyAttrCard("magnet");
+    h.game->debugApplyAttrCard("gravity");
+    h.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, -5.0f), 0.0f, 1);   // 10.0m
+    h.game->update(kDt, GameInput{});
+    const bool pulledFar = !h.game->pickups().empty() && h.game->pickups()[0].attracted;
+
+    const bool ok = m && g && std::abs(base - 6.5f) < 0.01f && std::abs(afterMagnet - 8.0f) < 0.01f &&
+                    std::abs(afterGravity - 10.5f) < 0.01f && std::abs(xpMul - 1.05f) < 0.001f && pulledFar;
+    check("拾取范围卡 +1.5 / +2.5m", ok, "基准 %.1fm → 磁力线圈 %.1fm → 引力场 %.1fm（经验 ×%.2f），10m 处首帧吸附=%s", base,
+          afterMagnet, afterGravity, xpMul, pulledFar ? "是" : "否");
 }
 
 // 27e. 默认输入：指针默认锁定（vncMouseMode 关）、磁吸/收入/寿命/刷新价集中配置
 void testInputDefaults() {
     GameParams p;
     const EconomyTuning& t = economyTuning();
-    const int expect[5] = {4, 6, 9, 13, 20};
+    const int expect[6] = {4, 6, 9, 13, 20, 28};
     bool prices = true;
-    for (int i = 0; i < 5; ++i) prices = prices && t.cardRerollPrices[i] == expect[i] && cardRerollPriceFor(i) == expect[i];
+    for (int i = 0; i < 6; ++i) prices = prices && t.cardRerollPrices[i] == expect[i] && cardRerollPriceFor(i) == expect[i];
     const bool ok = !p.vncMouseMode && t.magnetRadius >= 6.0f && t.magnetRadius <= 8.0f &&
                     std::abs(t.collectRadius - 1.8f) < 0.01f && std::abs(t.lifetime - 45.0f) < 0.01f && prices &&
+                    t.cardRerollMaxPerLevel == 2 && std::abs(t.attractSpeed - 14.0f) < 0.01f &&
                     t.cardRerollPrices[0] < t.rerollPrices[0];
-    check("默认锁定鼠标 / 数值表", ok, "VNC 模式默认=%s，磁吸 %.1fm，收入 %.1fm，寿命 %.0fs，刷新 4 < 商店 8=%s",
-          p.vncMouseMode ? "开" : "关", t.magnetRadius, t.collectRadius, t.lifetime,
-          (t.cardRerollPrices[0] < t.rerollPrices[0]) ? "是" : "否");
+    check("默认锁定鼠标 / 数值表", ok,
+          "VNC 模式默认=%s，磁吸 %.1fm 初速 %.0fm/s，收入 %.1fm，寿命 %.0fs，刷新 4/6/9/13/20/28 上限 %d，4 < 商店 8=%s",
+          p.vncMouseMode ? "开" : "关", t.magnetRadius, t.attractSpeed, t.collectRadius, t.lifetime,
+          t.cardRerollMaxPerLevel, (t.cardRerollPrices[0] < t.rerollPrices[0]) ? "是" : "否");
 }
 
 // 28. 清房弹商店：4 件商品、购买扣钱生效、售罄后不可重复购买
@@ -1256,6 +1287,7 @@ int runVerify() {
     testWeaponReplace();
     testReplaceInputPriority();
     testCardReroll();
+    testPickupRangeCards();
     testInputDefaults();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);

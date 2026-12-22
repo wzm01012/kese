@@ -19,10 +19,11 @@ struct EconomyTuning {
     int currencyPerCore = 3;       // 每个核心货币（经验 : 货币 ≈ 5.3 : 1）
     float magnetRadius = 6.5f;     // 进入这个半径自动吸附（V1.2：3.5 → 6.5，占位待 GDD v0.7）
     float collectRadius = 1.8f;    // 收进背包的距离
-    float attractSpeed = 11.0f;    // 吸附初速（m/s）
+    float attractSpeed = 14.0f;    // 吸附初速（m/s，GDD v0.7：11 → 14）
     float lifetime = 45.0f;        // 存在时间
     float blinkTime = 4.0f;        // 消失前闪烁时间
     float dropJitter = 0.55f;      // 掉落点随机偏移
+    int maxPickups = 40;           // 同屏核心上限，超出收入最早的（GDD v0.7 §1.3）
 
     // 每档敌人的核心数（首领不掉，避免通关瞬间满地捡）
     int coresGrunt = 1;
@@ -42,9 +43,10 @@ struct EconomyTuning {
     int rerollPrices[6] = {8, 12, 18, 27, 40, 60};   // 第 1..6+ 次刷新价
     int rerollPricesCount = 6;
 
-    // 升级三选一刷新：比商店便宜、同样递增、每次升级重置（V1.2 占位，待 GDD v0.7）
-    int cardRerollPrices[5] = {4, 6, 9, 13, 20};
-    int cardRerollPricesCount = 5;
+    // 升级三选一刷新：比商店便宜、同样递增、每次升级重置；每次升级最多 2 次（GDD v0.7 §3）
+    int cardRerollPrices[6] = {4, 6, 9, 13, 20, 28};
+    int cardRerollPricesCount = 6;
+    int cardRerollMaxPerLevel = 2;
 
     // 抽卡权重（百分比，累计 100）
     float weightWeapon = 32.0f;

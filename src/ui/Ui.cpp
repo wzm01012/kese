@@ -706,6 +706,8 @@ void Ui::drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, co
     add(secondary, "命中精度", v, "", toneOf(m.accuracyMul, 1.0f));
     std::snprintf(v, sizeof(v), "%.1f m/s", static_cast<double>(params.moveSpeed));
     add(secondary, "移动速度", v, "", 0);
+    std::snprintf(v, sizeof(v), "%d", game.currency());
+    add(secondary, "当前货币", v, "", 0);
     std::snprintf(v, sizeof(v), "%d / %d", game.weapons().equipped, game.unlockedSlots());
     add(secondary, "已装备槽", v, "", 0);
 
@@ -904,12 +906,14 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
         dl->AddText(ImVec2(b.x - ksz.x - 18.0f, b.y - 31.0f), IM_COL32(225, 235, 245, 240), key);
     }
 
-    // 刷新三张卡：比商店便宜、同样递增、每次升级重置；货币不足置灰
+    // 刷新三张卡：比商店便宜、同样递增、每次升级重置；每次升级最多 2 次（GDD v0.7 §3）
     const float btnW = 232.0f;
     const float btnH = 40.0f;
     const ImVec2 btnA(screen.x * 0.5f - btnW * 0.5f, y0 + cardH + 24.0f);
     const ImVec2 btnB(btnA.x + btnW, btnA.y + btnH);
-    const bool canReroll = game.currency() >= game.cardRerollPrice();
+    const int maxRerolls = economyTuning().cardRerollMaxPerLevel;
+    const bool limitReached = game.cardRerolls() >= maxRerolls;
+    const bool canReroll = !limitReached && game.currency() >= game.cardRerollPrice();
     const bool btnHover = canReroll && ImGui::IsMouseHoveringRect(btnA, btnB, false);
     if (btnHover && ImGui::IsMouseClicked(0)) mCardReroll = true;
     dl->AddRectFilled(btnA, btnB,
@@ -917,8 +921,10 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
                                 : IM_COL32(18, 20, 24, 205),
                       4.0f);
     dl->AddRect(btnA, btnB, canReroll ? IM_COL32(150, 205, 245, 225) : IM_COL32(72, 76, 82, 165), 4.0f);
-    char label[80];
-    if (canReroll) {
+    char label[96];
+    if (limitReached) {
+        std::snprintf(label, sizeof(label), "本次升级已刷新 %d 次（上限 %d）", game.cardRerolls(), maxRerolls);
+    } else if (canReroll) {
         std::snprintf(label, sizeof(label), "刷新（%d 货币）  R", game.cardRerollPrice());
     } else {
         std::snprintf(label, sizeof(label), "刷新需 %d 货币（不足）  R", game.cardRerollPrice());
@@ -928,7 +934,8 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
                 canReroll ? IM_COL32(232, 242, 250, 245) : IM_COL32(130, 134, 140, 225), label);
 
     char sub[128];
-    std::snprintf(sub, sizeof(sub), "已刷新 %d 次 · 选完卡刷新价格重置", game.cardRerolls());
+    std::snprintf(sub, sizeof(sub), "已刷新 %d / %d 次 · 货币 %d · 选完卡后重置为 %d", game.cardRerolls(), maxRerolls,
+                  game.currency(), cardRerollPriceFor(0));
     textCentered(dl, ImVec2(screen.x * 0.5f, btnB.y + 24.0f), IM_COL32(168, 180, 194, 210), sub);
 }
 

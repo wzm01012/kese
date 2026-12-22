@@ -76,7 +76,7 @@ struct RunMods {
 };
 
 // ============================================================================
-//  卡池：12 属性 + 6 机制 + 8 武器（武器卡在 Game 里按槽位状态动态生成）
+//  卡池：14 属性 + 6 机制 + 8 武器（武器卡在 Game 里按槽位状态动态生成）
 // ============================================================================
 enum class CardKind { Attr, Weapon, Mech };
 
@@ -95,6 +95,7 @@ struct CardEffect {
     float lowHpDmg = 1.0f;
     float areaMul = 1.0f;
     float eliteMul = 1.0f;
+    float pickupRange = 0.0f;   // 拾取范围 +m（GDD v0.7 §1.4 磁力线圈 / 引力场）
 };
 
 struct CardDef {
