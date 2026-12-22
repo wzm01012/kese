@@ -486,17 +486,8 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             textCentered(dl, ImVec2(center.x, screen.y * 0.30f + bsz.y * 0.5f),
                          IM_COL32(255, 205, 120, alpha), game.bannerText());
         }
-
-        // V1.4.4：操作提示（暂存区已满 / 货币不足 / 只读），画在 banner 下方
-        if (game.noticeTimer() > 0.0f && game.noticeText()[0] != '\0') {
-            const int alpha = static_cast<int>(240.0f * std::min(1.0f, game.noticeTimer() * 2.0f));
-            const ImVec2 nsz = ImGui::CalcTextSize(game.noticeText());
-            dl->AddRectFilled(ImVec2(center.x - nsz.x * 0.5f - 14.0f, screen.y * 0.38f - 8.0f),
-                              ImVec2(center.x + nsz.x * 0.5f + 14.0f, screen.y * 0.38f + nsz.y + 8.0f),
-                              IM_COL32(26, 16, 10, static_cast<int>(alpha * 0.62f)), 4.0f);
-            textCentered(dl, ImVec2(center.x, screen.y * 0.38f + nsz.y * 0.5f),
-                         IM_COL32(255, 176, 120, alpha), game.noticeText());
-        }
+        // 注意：操作提示（暂存区已满 / 货币不足 / 只读）必须画在覆盖层之后，
+        // 否则会被商店/三选一的全屏遮罩盖住（V1.4.5 NEW-1），见下方 drawStashBar 之后。
     }
 
     // —— 渲染模式 ——
@@ -555,6 +546,21 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     drawCardPanel(game, ctx);
     // 暂存区画在最上层：商店 / 三选一里也能拖拽升阶
     drawStashBar(game, params, ctx);
+
+    // —— 操作提示（最后画：必须在商店/三选一/替换的全屏遮罩之上，V1.4.5 NEW-1）——
+    if (game.noticeTimer() > 0.0f && game.noticeText()[0] != '\0') {
+        const int alpha = static_cast<int>(240.0f * std::min(1.0f, game.noticeTimer() * 2.0f));
+        const ImVec2 nsz = ImGui::CalcTextSize(game.noticeText());
+        const float ny = screen.y * 0.14f;
+        dl->AddRectFilled(ImVec2(center.x - nsz.x * 0.5f - 16.0f, ny - 9.0f),
+                          ImVec2(center.x + nsz.x * 0.5f + 16.0f, ny + nsz.y + 9.0f),
+                          IM_COL32(26, 16, 10, static_cast<int>(alpha * 0.78f)), 4.0f);
+        dl->AddRect(ImVec2(center.x - nsz.x * 0.5f - 16.0f, ny - 9.0f),
+                    ImVec2(center.x + nsz.x * 0.5f + 16.0f, ny + nsz.y + 9.0f),
+                    IM_COL32(255, 176, 120, static_cast<int>(alpha * 0.55f)), 4.0f);
+        textCentered(dl, ImVec2(center.x, ny + nsz.y * 0.5f), IM_COL32(255, 186, 130, alpha),
+                     game.noticeText());
+    }
 
     // —— 阵亡 / 通关 ——
     if (!player.alive || game.victory()) {
@@ -644,8 +650,14 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         const bool affordable = game.currency() >= it.price;
         const bool blocked = (it.kind == ShopItemKind::Weapon) && game.stashFull();
         const bool canBuy = affordable && !blocked;
-        const bool hovered = !it.sold && canBuy && ImGui::IsMouseHoveringRect(a, b, false);
-        if (hovered && ImGui::IsMouseClicked(0)) mShopBuy = i;
+        const bool overCard = !it.sold && ImGui::IsMouseHoveringRect(a, b, false);
+        const bool hovered = overCard && canBuy;
+        // V1.4.5 NEW-2：点置灰卡也要给提示（键盘 1-4 已有提示，鼠标原来静默无反应）
+        if (overCard && ImGui::IsMouseClicked(0)) {
+            if (blocked) game.setNotice("暂存区已满：先拖到武器槽或双击整理，再购买");
+            else if (!affordable) game.setNotice("货币不足：先清理场上的核心再买");
+            else mShopBuy = i;
+        }
 
         dl->AddRectFilled(a, b, it.sold ? IM_COL32(16, 18, 20, 220)
                                         : (hovered ? IM_COL32(32, 38, 48, 248) : IM_COL32(20, 23, 28, 240)),
@@ -1088,9 +1100,34 @@ void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx
 
     char head[128];
     std::snprintf(head, sizeof(head), "暂存区 %d/%d · %s", game.stashCount(), kStashSlots,
-                  editable ? (mDragStash >= 0 ? "拖到武器槽：空槽装备 / 同名升阶" : "拖动装备或升阶 · 双击整理")
+                  editable ? (mDragStash >= 0 ? "拖到武器槽：空槽装备 / 同名升阶" : "拖动装备或升阶 · 双击/点整理")
                            : "战斗中只读（商店/三选一里可拖）");
     dl->AddText(ImVec2(x0 - 4.0f, y0 - 23.0f), IM_COL32(196, 212, 228, 235), head);
+
+    // V1.4.5 NEW-3：显式「整理」按钮（低帧率下双击不可靠，给一个确定性入口）
+    {
+        const ImVec2 ba(x0 + totalW - 46.0f, y0 - 25.0f);
+        const ImVec2 bb(x0 + totalW + 4.0f, y0 - 6.0f);
+        const bool hover = ImGui::IsMouseHoveringRect(ba, bb, false);
+        dl->AddRectFilled(ba, bb, hover ? IM_COL32(44, 66, 54, 245) : IM_COL32(24, 32, 28, 235), 3.0f);
+        dl->AddRect(ba, bb, hover ? IM_COL32(150, 230, 170, 245) : IM_COL32(86, 112, 96, 210), 3.0f, 0,
+                    hover ? 2.0f : 1.0f);
+        const ImVec2 tsz = ImGui::CalcTextSize("整理");
+        dl->AddText(ImVec2((ba.x + bb.x - tsz.x) * 0.5f, (ba.y + bb.y - tsz.y) * 0.5f),
+                    IM_COL32(206, 236, 212, 245), "整理");
+        if (hover && ImGui::IsMouseClicked(0)) {
+            if (!editable) {
+                mStashToast = "战斗中只读：商店 / 三选一 / 结算时才能整理";
+                mStashToastTimer = 1.8f;
+            } else {
+                const bool changed = game.autoArrangeStash();
+                mStashToast = changed ? "已一键整理暂存区" : "暂存区没有可整理的武器";
+                mStashToastTimer = 1.6f;
+            }
+            mLastStashClickIndex = -1;
+            mDragStash = -1;
+        }
+    }
 
     for (int i = 0; i < kStashSlots; ++i) {
         const float x = x0 + static_cast<float>(i) * (cellW + gap);
@@ -1129,7 +1166,8 @@ void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx
             if (wid >= 0 && ImGui::IsMouseClicked(0)) {
                 const double now = ImGui::GetTime();
                 const bool sameCell = (mLastStashClickIndex == i);
-                const bool doubleClick = editable && sameCell && (now - mLastStashClickTime) <= 0.45;
+                // V1.4.5 NEW-3：0.45s → 0.60s（18-20 FPS 下物理 0.42s 的双击实测会到 0.459s）
+                const bool doubleClick = editable && sameCell && (now - mLastStashClickTime) <= 0.60;
                 if (doubleClick) {
                     mLastStashClickIndex = -1;
                     mLastStashClickTime = now;
@@ -1217,7 +1255,12 @@ void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx
         mStashToastTimer -= ImGui::GetIO().DeltaTime;
         const int alpha = static_cast<int>(235.0f * std::clamp(mStashToastTimer / 0.5f, 0.0f, 1.0f));
         const ImVec2 sz = ImGui::CalcTextSize(mStashToast.c_str());
-        textWithShadow(dl, ImVec2(screen.x * 0.5f - sz.x * 0.5f, y0 + cellH + 18.0f),
+        // V1.4.5 NEW-4：提示挪到暂存区面板上方，避免压住底部队列槽位文字
+        const float toastY = overlayOpen ? (y0 - 80.0f) : (y0 - 46.0f);
+        const ImVec2 ta(screen.x * 0.5f - sz.x * 0.5f - 10.0f, toastY - 4.0f);
+        const ImVec2 tb(screen.x * 0.5f + sz.x * 0.5f + 10.0f, toastY + sz.y + 4.0f);
+        dl->AddRectFilled(ta, tb, IM_COL32(12, 15, 20, static_cast<int>(alpha * 0.72f)), 3.0f);
+        textWithShadow(dl, ImVec2(screen.x * 0.5f - sz.x * 0.5f, toastY),
                        IM_COL32(255, 224, 150, alpha), mStashToast.c_str());
     }
 }
@@ -1314,7 +1357,11 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
         // 武器卡在暂存区满时置灰、不可选（GDD v0.9 §2.2：先腾空）
         const bool blocked = (card.kind == CardKind::Weapon) && game.stashFull();
         const bool hovered = !blocked && ImGui::IsMouseHoveringRect(a, b, false);
-        if (hovered && ImGui::IsMouseClicked(0)) mCardChoice = i;
+        // V1.4.5 NEW-2：点置灰武器卡给提示（与键盘 1/2/3 一致）
+        if (ImGui::IsMouseHoveringRect(a, b, false) && ImGui::IsMouseClicked(0)) {
+            if (blocked) game.setNotice("暂存区已满：先拖到武器槽或双击整理，再选武器卡");
+            else mCardChoice = i;
+        }
 
         ImU32 accent = IM_COL32(110, 175, 235, 255);
         const char* kindName = "道具";
