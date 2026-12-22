@@ -535,8 +535,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         textWithShadow(dl, barPos, IM_COL32(225, 235, 245, 245), buf);
     }
 
-    // —— 敌人血条 / 伤害数字 / 首领大血条（GDD v0.9 §4，层级 1-2）——
-    drawEnemyBars(game, params, ctx, screen);
+    // —— 伤害数字 / 首领大血条（GDD v0.9 §4，层级 1-2；V1.4.9 起不再画敌人头顶血条）——
     drawDamageNumbers(game, screen);
     drawBossBar(game, screen);
 
@@ -891,7 +890,7 @@ void Ui::drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, co
     }
 }
 
-// 世界坐标 → 屏幕像素（层级：敌人血条 / 伤害数字都走这里）
+// 世界坐标 → 屏幕像素（层级：伤害数字走这里）
 bool projectWorld(const Camera& cam, const glm::vec3& point, float screenW, float screenH, ImVec2& out) {
     const glm::mat4 vp = cam.viewProj();
     const glm::vec4 clip = vp * glm::vec4(point, 1.0f);
@@ -900,79 +899,6 @@ bool projectWorld(const Camera& cam, const glm::vec3& point, float screenW, floa
     if (ndc.z < -1.0f || ndc.z > 1.0f) return false;
     out = ImVec2((ndc.x * 0.5f + 0.5f) * screenW, (1.0f - (ndc.y * 0.5f + 0.5f)) * screenH);
     return true;
-}
-
-// 敌人血条（GDD v0.9 §4.2）：普通受击 3s、盾卫分段常显、精英金边常显、>25m 隐藏
-void Ui::drawEnemyBars(Game& game, const GameParams& params, const UiContext& ctx, const ImVec2& screen) {
-    (void)params;
-    (void)ctx;
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    Camera cam = game.camera();
-    cam.aspect = screen.x / std::max(screen.y, 1.0f);
-    const bool soft = game.performanceSoft();
-    // V1.4.3：血条按帧预算上限（软渲更低），避免同屏几十条时 ImGui 顶点数暴涨拖慢一帧
-    const int barBudget = soft ? 12 : 32;
-    int barsDrawn = 0;
-
-    for (const Enemy& e : game.enemies()) {
-        if (!e.alive) continue;
-        if (e.type == EnemyType::Boss) continue;   // 首领走顶部大血条
-        if (barsDrawn >= barBudget) break;
-        const float dist = glm::length(e.pos - cam.position);
-        if (dist > 25.0f) continue;
-
-        bool show = (e.type == EnemyType::Elite) || (e.type == EnemyType::Shield) || e.hpBarTimer > 0.0f;
-        if (soft) show = (e.type == EnemyType::Elite) || e.hpBarTimer > 0.0f;   // 软渲：只给受击者/精英
-        if (!show) continue;
-        ++barsDrawn;
-
-        ImVec2 head;
-        if (!projectWorld(cam, e.pos + glm::vec3(0.0f, 2.02f * e.scale, 0.0f), screen.x, screen.y, head)) continue;
-
-        const float w = std::clamp(1200.0f / std::max(dist, 1.0f), 22.0f, 140.0f) * e.scale;
-        const float h = (e.type == EnemyType::Elite) ? 5.0f : (e.type == EnemyType::Shield ? 3.0f : 2.0f);
-        float alpha = 1.0f;
-        if (e.type != EnemyType::Elite && e.type != EnemyType::Shield && e.hpBarTimer < 0.4f) {
-            alpha = std::clamp(e.hpBarTimer / 0.4f, 0.0f, 1.0f);
-        }
-        const float ratio = std::clamp(e.maxHp > 0.0f ? e.hp / e.maxHp : 0.0f, 0.0f, 1.0f);
-        const int a = static_cast<int>(235.0f * alpha);
-        const ImVec2 a0(head.x - w * 0.5f, head.y);
-        const ImVec2 a1(head.x + w * 0.5f, head.y + h);
-
-        const bool low = ratio < 0.25f;
-        const float pulse = 0.75f + 0.25f * std::sin(game.elapsed() * 12.0f);
-        const int cr = static_cast<int>(e.color.r * 255.0f);
-        const int cg = static_cast<int>(e.color.g * 255.0f);
-        const int cb = static_cast<int>(e.color.b * 255.0f);
-        const ImU32 fill = low ? IM_COL32(240, static_cast<int>(110 * pulse), 70, a)
-                               : IM_COL32(cr, cg, cb, a);
-        dl->AddRectFilled(ImVec2(a0.x - 1.0f, a0.y - 1.0f), ImVec2(a1.x + 1.0f, a1.y + 1.0f),
-                          IM_COL32(8, 10, 14, static_cast<int>(190 * alpha)), 1.0f);
-        if (ratio > 0.0f) {
-            dl->AddRectFilled(a0, ImVec2(a0.x + w * ratio, a1.y), fill, 1.0f);
-        }
-        // 盾卫：每 25% 分段
-        if (e.type == EnemyType::Shield) {
-            for (int s = 1; s < 4; ++s) {
-                const float x = a0.x + w * (0.25f * static_cast<float>(s));
-                dl->AddLine(ImVec2(x, a0.y), ImVec2(x, a1.y), IM_COL32(10, 14, 20, static_cast<int>(220 * alpha)),
-                            1.0f);
-            }
-        }
-        // 精英：金色描边 + 名字
-        if (e.type == EnemyType::Elite) {
-            dl->AddRect(ImVec2(a0.x - 2.0f, a0.y - 2.0f), ImVec2(a1.x + 2.0f, a1.y + 2.0f),
-                        IM_COL32(240, 200, 110, static_cast<int>(235 * alpha)), 2.0f, 0, 1.4f);
-            const char* name = "守卫者";
-            const ImVec2 nsz = ImGui::CalcTextSize(name);
-            textWithShadow(dl, ImVec2(head.x - nsz.x * 0.5f, a0.y - 22.0f),
-                           IM_COL32(250, 224, 150, static_cast<int>(240 * alpha)), name);
-        }
-        if (e.markTimer > 0.0f) {
-            dl->AddText(ImVec2(a1.x + 4.0f, a0.y - 6.0f), IM_COL32(140, 255, 190, 240), "标");
-        }
-    }
 }
 
 // 伤害数字（GDD v0.9 §4.3）：普通白 / 暴击金、上浮、0.62s 淡出

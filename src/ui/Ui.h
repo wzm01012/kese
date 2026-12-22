@@ -64,7 +64,6 @@ private:
     void drawShopPanel(Game& game, const GameParams& params, const UiContext& ctx);
     void drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, const ImVec2& b);
     void drawReplacePanel(Game& game, const UiContext& ctx);
-    void drawEnemyBars(Game& game, const GameParams& params, const UiContext& ctx, const ImVec2& screen);
     void drawDamageNumbers(Game& game, const ImVec2& screen);
     void drawBossBar(Game& game, const ImVec2& screen);
     void drawStashBar(Game& game, const GameParams& params, const UiContext& ctx);

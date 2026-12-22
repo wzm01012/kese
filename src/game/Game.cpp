@@ -439,7 +439,6 @@ void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
 
     e.hp -= amount;
     e.hitFlash = 0.12f;
-    e.hpBarTimer = 3.0f;   // GDD v0.9 §4.2：受击后显血条 3s
     if (e.firstHitTime < 0.0f) e.firstHitTime = mElapsed;
 
     if (e.hp <= 0.0f) {
@@ -1175,7 +1174,6 @@ void Game::updateEnemies(float dt) {
 
         e.hitFlash = glm::max(0.0f, e.hitFlash - dt);
         e.spawnAnim = glm::min(1.0f, e.spawnAnim + dt * 4.0f);
-        e.hpBarTimer = glm::max(0.0f, e.hpBarTimer - dt);
         e.stunTimer = glm::max(0.0f, e.stunTimer - dt);
         e.markTimer = glm::max(0.0f, e.markTimer - dt);
 

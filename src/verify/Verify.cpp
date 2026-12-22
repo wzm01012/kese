@@ -1771,26 +1771,28 @@ void testDamageNumbers() {
           mergedCount, static_cast<double>(mergedValue), mergedCrit ? "是" : "否", capped, afterLife);
 }
 
-// 40. 血条计时：普通怪受击 3s、之后隐藏；盾卫/精英常显靠类型判断
-void testHpBarTimers() {
+// 40. 受击掉血 / 伤害数字 / 击杀计数（V1.4.9 移除敌人头顶血条后的回归基线）
+void testHitFeedbackAndKills() {
     Fixture f;
     f.soloWeapon(WeaponId::Rifle);
     f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
-    f.game->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(0.0f, 0.0f, -1.0f));
+    f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, -1.0f));
+    const float hp0 = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hp;
+    const int kills0 = f.game->stats().kills;
 
     GameInput gi;
     gi.fire = true;
     gi.autoAim = true;
-    for (int i = 0; i < 8; ++i) f.game->update(kDt, gi);
-    const float timerAfterHit = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hpBarTimer;
+    f.game->update(kDt, gi);
+    const float hpAfter = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hp;
+    const int numbersAfter = f.game->debugDamageNumbersAlive();
 
-    gi.fire = false;
-    for (int i = 0; i < 200; ++i) f.game->update(kDt, GameInput{});
-    const float timerLater = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hpBarTimer;
+    for (int i = 0; i < 60; ++i) f.game->update(kDt, gi);
+    const int killsAfter = f.game->stats().kills - kills0;
 
-    const bool ok = timerAfterHit > 2.8f && timerAfterHit <= 3.0f && timerLater <= 0.0f;
-    check("受击血条 3s", ok, "命中后计时 %.2fs，3.3s 后 %.2fs（≤0 即隐藏）", static_cast<double>(timerAfterHit),
-          static_cast<double>(timerLater));
+    const bool ok = hpAfter < hp0 - 0.01f && numbersAfter >= 1 && killsAfter == 1;
+    check("受击掉血 / 击杀计数", ok, "一帧命中掉血 %.1f→%.1f，伤害数字 %d 个，1s 内击杀 +%d（要求 +1）",
+          static_cast<double>(hp0), static_cast<double>(hpAfter), numbersAfter, killsAfter);
 }
 
 // 41. 榴弹 T3 二段爆：0.35s 后在同点再炸一次
@@ -2445,7 +2447,7 @@ int runVerify() {
     testSoftRenderDegrade();
     testAttackerCap();
     testDamageNumbers();
-    testHpBarTimers();
+    testHitFeedbackAndKills();
     testSecondBurst();
     testBossPhases();
     testStatusEffects();

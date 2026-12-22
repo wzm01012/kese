@@ -84,7 +84,7 @@ struct WeaponState {
 struct Enemy {
     enum class State { Chase, Windup, Recover, Dead };
     EnemyType type = EnemyType::Grunt;
-    int uid = -1;             // 伤害数字合并 / 血条用的稳定 id
+    int uid = -1;             // 伤害数字合并用的稳定 id
     glm::vec3 pos{0.0f};
     float yawDeg = 0.0f;
     float hp = 20.0f;
@@ -109,8 +109,7 @@ struct Enemy {
     float slideSign = 1.0f;
     int slot = 0;
     bool alive = true;
-    // —— GDD v0.9 §4 反馈层 ——
-    float hpBarTimer = 0.0f;   // 普通怪：受击后 3s 显血条
+    // —— GDD v0.9 §4 反馈层（V1.4.9：删除敌人头顶血条及其 hpBarTimer）——
     float stunTimer = 0.0f;    // 电磁枪麻痹
     float markTimer = 0.0f;    // 无人机 T3 标记弱点
 };
