@@ -245,7 +245,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         // 槽位解锁提示：下一条槽在 LV4/7/10/13
         std::snprintf(buf, sizeof(buf), "货币 %d", game.currency());
         textWithShadow(dl, ImVec2(pos.x + barW + 12.0f, pos.y + 14.0f), IM_COL32(255, 214, 120, 240), buf);
-        std::snprintf(buf, sizeof(buf), "武器槽 %d / 6", game.unlockedSlots());
+        std::snprintf(buf, sizeof(buf), "武器槽 %d / %d", game.weapons().equipped, kMaxSlots);
         textWithShadow(dl, ImVec2(pos.x + barW - ImGui::CalcTextSize(buf).x, pos.y - 24.0f),
                        IM_COL32(185, 198, 212, 215), buf);
     }
@@ -317,20 +317,24 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                 IM_COL32(20, 22, 26, 200), IM_COL32(120, 128, 140, 200));
     }
 
-    // —— 6 个武器槽（1-6 / 滚轮切换；选中 = 手动，其余自动锁敌）——
+    // —— 6 个武器槽（3×2，1-6 / 滚轮切换；选中 = 手动，其余自动锁敌）——
     {
-        const float chipW = 104.0f;
-        const float chipH = 46.0f;
+        const int cols = 3;
+        const float chipW = 118.0f;
+        const float chipH = 38.0f;
         const float gap = 8.0f;
-        const float totalW = chipW * kMaxSlots + gap * (kMaxSlots - 1);
-        float x = center.x - totalW * 0.5f;
-        const float y = screen.y - 146.0f;
+        const float totalW = chipW * static_cast<float>(cols) + gap * static_cast<float>(cols - 1);
+        const float x0 = center.x - totalW * 0.5f;
+        const float y0 = screen.y - 154.0f;
         for (int i = 0; i < kMaxSlots; ++i) {
+            const int row = i / cols;
+            const int col = i % cols;
+            const float x = x0 + static_cast<float>(col) * (chipW + gap);
+            const float y = y0 + static_cast<float>(row) * (chipH + gap);
             const WeaponSlot& slot = game.weapons().slots[i];
-            const bool unlocked = i < game.unlockedSlots();
             const bool active = (i == game.weapons().selected);
             const ImU32 bg = active ? IM_COL32(30, 48, 62, 232)
-                                    : (unlocked ? IM_COL32(14, 16, 20, 180) : IM_COL32(10, 11, 13, 130));
+                                    : (slot.occupied() ? IM_COL32(14, 16, 20, 185) : IM_COL32(10, 11, 13, 130));
             dl->AddRectFilled(ImVec2(x, y), ImVec2(x + chipW, y + chipH), bg, 3.0f);
             if (active) {
                 dl->AddRectFilled(ImVec2(x, y), ImVec2(x + chipW, y + 3.0f), IM_COL32(110, 205, 245, 245), 2.0f);
@@ -338,12 +342,9 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
 
             char label[64];
             char sub[64] = {0};
-            if (!unlocked) {
-                std::snprintf(label, sizeof(label), "%d 未解锁", i + 1);
-                std::snprintf(sub, sizeof(sub), "LV%d 解锁", 3 * i - 2);   // 槽 3/4/5/6 → LV4/7/10/13
-            } else if (!slot.occupied()) {
+            if (!slot.occupied()) {
                 std::snprintf(label, sizeof(label), "%d 空槽", i + 1);
-                std::snprintf(sub, sizeof(sub), "升级可选");
+                std::snprintf(sub, sizeof(sub), "商店/升级可填");
             } else {
                 const WeaponDef wdef = weaponDef(static_cast<WeaponId>(slot.weaponId), params);
                 std::snprintf(label, sizeof(label), "%d %s", i + 1, wdef.name);
@@ -358,15 +359,72 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                     std::snprintf(sub, sizeof(sub), "T%d · %d/%d", slot.tier + 1, slot.ammo, wdef.magSize);
                 }
             }
+            // 满阶（T3）高亮金色（GDD v0.8 §1.3）
+            const bool maxTier = slot.occupied() && slot.tier >= kMaxTier - 1;
             const ImU32 textColor = active ? IM_COL32(238, 246, 252, 255)
-                                           : (unlocked ? IM_COL32(160, 172, 186, 225) : IM_COL32(96, 102, 112, 190));
-            dl->AddText(ImVec2(x + 8.0f, y + 6.0f), textColor, label);
-            dl->AddText(ImVec2(x + 8.0f, y + 25.0f), active ? IM_COL32(170, 220, 240, 230) : IM_COL32(120, 130, 142, 200),
-                        sub);
-            dl->AddRect(ImVec2(x, y), ImVec2(x + chipW, y + chipH),
-                        active ? IM_COL32(110, 205, 245, 240) : IM_COL32(80, 88, 100, 140), 3.0f, 0,
-                        active ? 2.0f : 1.0f);
-            x += chipW + gap;
+                                           : (slot.occupied() ? IM_COL32(160, 172, 186, 225)
+                                                              : IM_COL32(108, 114, 124, 200));
+            dl->AddText(ImVec2(x + 8.0f, y + 4.0f), maxTier ? IM_COL32(255, 214, 120, 250) : textColor, label);
+            dl->AddText(ImVec2(x + 8.0f, y + 21.0f),
+                        active ? IM_COL32(170, 220, 240, 230) : IM_COL32(120, 130, 142, 200), sub);
+            // 空槽用虚线感的细边表示
+            const ImU32 border = active ? IM_COL32(110, 205, 245, 240)
+                                        : (slot.occupied() ? (maxTier ? IM_COL32(226, 186, 96, 220)
+                                                                      : IM_COL32(80, 88, 100, 140))
+                                                           : IM_COL32(96, 104, 118, 120));
+            dl->AddRect(ImVec2(x, y), ImVec2(x + chipW, y + chipH), border, 3.0f, 0, active ? 2.0f : 1.0f);
+        }
+    }
+
+    // —— 被动道具图标格（GDD v0.8 §4.4：6 列网格，右下角层数角标）——
+    {
+        const auto& items = passiveItems();
+        const auto& stacks = game.itemStacks();
+        const float cell = 30.0f;
+        const float cgap = 4.0f;
+        const int cols = 6;
+        const float gridX = 36.0f;
+        const float bottom = screen.y - 104.0f;
+        int drawn = 0;
+        for (size_t i = 0; i < items.size() && drawn < 24; ++i) {
+            const int stack = i < stacks.size() ? stacks[i] : 0;
+            if (stack <= 0) continue;
+            const int col = drawn % cols;
+            const int row = drawn / cols;
+            const float x = gridX + static_cast<float>(col) * (cell + cgap);
+            const float y = bottom - cell - static_cast<float>(row) * (cell + cgap);
+            const glm::ivec3 c = itemCategoryColor(items[i].cat);
+            const ImU32 fill = IM_COL32(c.x / 3, c.y / 3, c.z / 3, 220);
+            const ImU32 edge = items[i].rarity >= 3 ? IM_COL32(196, 150, 246, 240)
+                                                    : (items[i].rarity == 2 ? IM_COL32(110, 175, 235, 235)
+                                                                            : IM_COL32(c.x, c.y, c.z, 200));
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cell, y + cell), fill, 3.0f);
+            dl->AddRect(ImVec2(x, y), ImVec2(x + cell, y + cell), edge, 3.0f, 0, 1.4f);
+            const ImVec2 tsz = ImGui::CalcTextSize(items[i].abbr);
+            dl->AddText(ImVec2(x + (cell - tsz.x) * 0.5f, y + (cell - tsz.y) * 0.5f),
+                        IM_COL32(c.x, c.y, c.z, 245), items[i].abbr);
+            if (stack > 1) {
+                char badge[8];
+                std::snprintf(badge, sizeof(badge), "%d", stack);
+                const ImVec2 bsz = ImGui::CalcTextSize(badge);
+                dl->AddRectFilled(ImVec2(x + cell - bsz.x - 5.0f, y + cell - bsz.y - 2.0f),
+                                  ImVec2(x + cell - 1.0f, y + cell - 1.0f), IM_COL32(12, 14, 18, 230), 2.0f);
+                dl->AddText(ImVec2(x + cell - bsz.x - 3.0f, y + cell - bsz.y - 2.0f),
+                            IM_COL32(245, 248, 252, 245), badge);
+            }
+            ++drawn;
+        }
+        // 机制卡（唯一，紫色边）紧随其后
+        const auto& mech = game.mechTaken();
+        for (size_t i = 0; i < mech.size() && drawn < 24; ++i) {
+            const int col = drawn % cols;
+            const int row = drawn / cols;
+            const float x = gridX + static_cast<float>(col) * (cell + cgap);
+            const float y = bottom - cell - static_cast<float>(row) * (cell + cgap);
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cell, y + cell), IM_COL32(40, 26, 58, 225), 3.0f);
+            dl->AddRect(ImVec2(x, y), ImVec2(x + cell, y + cell), IM_COL32(186, 138, 240, 240), 3.0f, 0, 1.4f);
+            dl->AddText(ImVec2(x + 6.0f, y + 7.0f), IM_COL32(206, 172, 246, 245), "机");
+            ++drawn;
         }
     }
 
@@ -534,7 +592,7 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         const ImVec2 b(a.x + cardW, a.y + cardH);
 
         ImU32 accent = IM_COL32(110, 175, 235, 255);
-        const char* kindName = "属性";
+        const char* kindName = "道具";
         if (it.kind == ShopItemKind::Weapon) {
             accent = IM_COL32(240, 168, 82, 255);
             kindName = "武器";
@@ -543,7 +601,10 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
             kindName = "机制";
         } else if (it.kind == ShopItemKind::Supply) {
             accent = IM_COL32(120, 220, 160, 255);
-            kindName = "补给";
+            kindName = "消耗";
+        } else if (it.kind == ShopItemKind::Item) {
+            const glm::ivec3 c = itemCategoryColor(it.def ? it.def->cat : ItemCategory::Attack);
+            accent = IM_COL32(c.x, c.y, c.z, 255);
         }
 
         const bool affordable = game.currency() >= it.price;
@@ -558,7 +619,7 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
 
         char head[80];
         std::snprintf(head, sizeof(head), "%s · %s", kindName,
-                      it.rarity >= 3 ? "稀有" : (it.rarity == 2 ? "进阶" : "普通"));
+                      it.rarity >= 3 ? "史诗" : (it.rarity == 2 ? "稀有" : "普通"));
         dl->AddText(ImVec2(a.x + 14.0f, a.y + 16.0f), it.sold ? IM_COL32(110, 114, 120, 220) : accent, head);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.04f, ImVec2(a.x + 14.0f, a.y + 44.0f),
                     it.sold ? IM_COL32(120, 124, 130, 220) : IM_COL32(240, 246, 252, 250), it.name.c_str(),
@@ -667,13 +728,10 @@ void Ui::drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, co
     std::snprintf(v, sizeof(v), "%.0f", game.player().maxHp);
     deltaText(d, sizeof(d), game.player().maxHp - params.playerMaxHp, "");
     add(primary, "最大生命", v, d, toneOf(game.player().maxHp, params.playerMaxHp));
-    std::snprintf(v, sizeof(v), "%.1f / 房", m.healPerRoom);
-    deltaText(d, sizeof(d), m.healPerRoom - base.healPerRoom, "");
-    add(primary, "生命再生", v, d, toneOf(m.healPerRoom, base.healPerRoom));
-    std::snprintf(v, sizeof(v), "%+.0f%%", static_cast<double>((m.dmgMul - 1.0f) * 100.0f));
-    add(primary, "伤害加成", v, "", toneOf(m.dmgMul, 1.0f));
-    std::snprintf(v, sizeof(v), "%+.0f%%", static_cast<double>((m.rateMul - 1.0f) * 100.0f));
-    add(primary, "攻速加成", v, "", toneOf(m.rateMul, 1.0f));
+    std::snprintf(v, sizeof(v), "%+.0f%%", static_cast<double>(m.dmgAdd * 100.0f));
+    add(primary, "伤害加成", v, "", toneOf(m.dmgAdd, 0.0f));
+    std::snprintf(v, sizeof(v), "%+.0f%%", static_cast<double>(m.rateAdd * 100.0f));
+    add(primary, "攻速加成", v, "", toneOf(m.rateAdd, 0.0f));
     std::snprintf(v, sizeof(v), "%.0f%%", static_cast<double>(m.critAdd * 100.0f));
     deltaPct(d, sizeof(d), m.critAdd - base.critAdd);
     add(primary, "暴击率", v, d, toneOf(m.critAdd, base.critAdd));
@@ -688,22 +746,24 @@ void Ui::drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, co
     std::snprintf(v, sizeof(v), "%.1f m", static_cast<double>(game.pickupMagnetRadius()));
     deltaText(d, sizeof(d), m.pickupRangeAdd, "m");
     add(secondary, "拾取范围", v, d, toneOf(game.pickupMagnetRadius(), magnetBase));
-    std::snprintf(v, sizeof(v), "%.0f%%", static_cast<double>(m.xpMul * 100.0f));
-    deltaPct(d, sizeof(d), m.xpMul - 1.0f);
-    add(secondary, "经验获取", v, d, toneOf(m.xpMul, 1.0f));
-    std::snprintf(v, sizeof(v), "%.0f%%", static_cast<double>(m.currencyMul * 100.0f));
-    deltaPct(d, sizeof(d), m.currencyMul - 1.0f);
-    add(secondary, "货币获取", v, d, toneOf(m.currencyMul, 1.0f));
+    std::snprintf(v, sizeof(v), "%.0f%%", static_cast<double>(m.xpMul() * 100.0f));
+    deltaPct(d, sizeof(d), m.xpAdd);
+    add(secondary, "经验获取", v, d, toneOf(m.xpAdd, 0.0f));
+    std::snprintf(v, sizeof(v), "%.0f%%", static_cast<double>(m.currencyMul() * 100.0f));
+    deltaPct(d, sizeof(d), m.currencyAdd);
+    add(secondary, "货币获取", v, d, toneOf(m.currencyAdd, 0.0f));
+    std::snprintf(v, sizeof(v), "%+.0f%%", static_cast<double>(m.areaAdd * 100.0f));
+    add(secondary, "群战伤害", v, "", toneOf(m.areaAdd, 0.0f));
+    std::snprintf(v, sizeof(v), "%+.0f%%", static_cast<double>(m.eliteAdd * 100.0f));
+    add(secondary, "精英/首领伤害", v, "", toneOf(m.eliteAdd, 0.0f));
+    std::snprintf(v, sizeof(v), "%+.0f%%", static_cast<double>(m.accuracyAdd * 100.0f));
+    add(secondary, "命中精度", v, "", toneOf(m.accuracyAdd, 0.0f));
     std::snprintf(v, sizeof(v), "%.0f", m.shieldMax);
     add(secondary, "每房护盾", v, "", toneOf(m.shieldMax, 0.0f));
-    std::snprintf(v, sizeof(v), "x%.1f", static_cast<double>(m.lowHpDmg));
-    add(secondary, "低血伤害", v, "", toneOf(m.lowHpDmg, 1.0f));
-    std::snprintf(v, sizeof(v), "x%.2f", static_cast<double>(m.areaMul));
-    add(secondary, "群战伤害", v, "", toneOf(m.areaMul, 1.0f));
-    std::snprintf(v, sizeof(v), "x%.2f", static_cast<double>(m.eliteMul));
-    add(secondary, "精英/首领伤害", v, "", toneOf(m.eliteMul, 1.0f));
-    std::snprintf(v, sizeof(v), "x%.2f", static_cast<double>(m.accuracyMul));
-    add(secondary, "命中精度", v, "", toneOf(m.accuracyMul, 1.0f));
+    std::snprintf(v, sizeof(v), "%.0f%%", static_cast<double>(m.shopDiscount * 100.0f));
+    add(secondary, "商品折扣", v, "", toneOf(m.shopDiscount, 0.0f));
+    std::snprintf(v, sizeof(v), "%.0f%%", static_cast<double>(m.rerollDiscount * 100.0f));
+    add(secondary, "刷新折扣", v, "", toneOf(m.rerollDiscount, 0.0f));
     std::snprintf(v, sizeof(v), "%.1f m/s", static_cast<double>(params.moveSpeed));
     add(secondary, "移动速度", v, "", 0);
     std::snprintf(v, sizeof(v), "%d", game.currency());
@@ -877,13 +937,16 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
         if (hovered && ImGui::IsMouseClicked(0)) mCardChoice = i;
 
         ImU32 accent = IM_COL32(110, 175, 235, 255);
-        const char* kindName = "属性";
+        const char* kindName = "道具";
         if (card.kind == CardKind::Weapon) {
             accent = IM_COL32(240, 168, 82, 255);
             kindName = "武器";
         } else if (card.kind == CardKind::Mech) {
             accent = IM_COL32(186, 138, 240, 255);
             kindName = "机制";
+        } else if (card.def) {
+            const glm::ivec3 c = itemCategoryColor(card.def->cat);
+            accent = IM_COL32(c.x, c.y, c.z, 255);
         }
 
         dl->AddRectFilled(a, b, hovered ? IM_COL32(30, 36, 46, 248) : IM_COL32(18, 21, 26, 240), 6.0f);
@@ -891,12 +954,18 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
         dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f), accent, 4.0f);
 
         char head[64];
-        std::snprintf(head, sizeof(head), "%s · %s", kindName, card.rarity >= 3 ? "稀有" : (card.rarity == 2 ? "进阶" : "普通"));
+        std::snprintf(head, sizeof(head), "%s · %s", kindName,
+                      card.rarity >= 3 ? "史诗" : (card.rarity == 2 ? "稀有" : "普通"));
         dl->AddText(ImVec2(a.x + 16.0f, a.y + 16.0f), accent, head);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.10f, ImVec2(a.x + 16.0f, a.y + 42.0f),
                     IM_COL32(240, 246, 252, 250), card.name.c_str());
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.92f, ImVec2(a.x + 16.0f, a.y + 86.0f),
                     IM_COL32(200, 212, 226, 235), card.desc.c_str(), nullptr, cardW - 32.0f);
+        if (card.kind == CardKind::Item && card.stackMax > 0) {
+            char st[64];
+            std::snprintf(st, sizeof(st), "已持有 %d / %d 层", card.stackCount, card.stackMax);
+            dl->AddText(ImVec2(a.x + 16.0f, a.y + cardH - 62.0f), IM_COL32(150, 196, 226, 230), st);
+        }
 
         char key[24];
         std::snprintf(key, sizeof(key), "按 %d", i + 1);
@@ -1026,9 +1095,10 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
     ImGui::Text("节点 %d/%d · %s", game.roomIndex() + 1, game.roomTotal(), game.roomName());
     ImGui::Text("第 %d 波 · 场上 %d / 本波 %d · 增援 %d 次", game.waveIndex() + 1, game.enemiesAlive(),
                 game.enemiesTotal(), game.reinforceCount());
-    ImGui::TextDisabled("伤害 ×%.2f · 射速 ×%.2f · 暴击 %.0f%% ×%.1f · 减伤 %.0f%% · 群战 ×%.2f · 精英 ×%.2f",
-                        game.mods().dmgMul, game.mods().rateMul, game.mods().critAdd * 100.0f, game.mods().critMul,
-                        game.mods().dmgReduce * 100.0f, game.mods().areaMul, game.mods().eliteMul);
+    ImGui::TextDisabled("伤害 +%.0f%% · 射速 +%.0f%% · 暴击 %.0f%% ×%.1f · 减伤 %.0f%% · 群战 +%.0f%% · 精英 +%.0f%%",
+                        game.mods().dmgAdd * 100.0f, game.mods().rateAdd * 100.0f, game.mods().critAdd * 100.0f,
+                        game.mods().critMul, game.mods().dmgReduce * 100.0f, game.mods().areaAdd * 100.0f,
+                        game.mods().eliteAdd * 100.0f);
 
     ImGui::SeparatorText("渲染");
     int mode = params.toonShading ? 0 : 1;

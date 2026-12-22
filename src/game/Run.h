@@ -7,7 +7,7 @@
 namespace kese {
 
 // ============================================================================
-//  运行期成长数据（GDD v0.5）：敌人档位、19 个节点、经验曲线、卡池
+//  运行期成长数据（GDD v0.8）：敌人档位、19 个节点、经验曲线、被动道具池
 // ============================================================================
 
 enum class EnemyType { Grunt = 0, Shooter, Bomber, Shield, Elite, Boss, Count };
@@ -56,59 +56,90 @@ int roomNodeCount();
 
 // ============================================================================
 //  成长：属性累积
+//  GDD v0.8 §4.3：道具/机制卡效果**加法叠加**（同种多层线性累加，不连乘），
+//  不同种类之间仍是乘算。下面所有字段都是「加数」，倍率用 xxxMul() 取值。
 // ============================================================================
 struct RunMods {
-    float dmgMul = 1.0f;        // 全体武器伤害
-    float rateMul = 1.0f;       // 全体射速
-    float critAdd = 0.10f;      // 暴击率
-    float critMul = 2.0f;       // 暴击倍率
-    float accuracyMul = 1.0f;   // 命中/散布（越大越准）
-    float healPerRoom = 14.0f;  // 每房开局回复
-    float shieldMax = 0.0f;     // 每房开局护盾
-    float dmgReduce = 0.0f;     // 减伤
-    float windowAdd = 0.0f;     // 敌人前摇加时（闪避窗口）
-    float xpMul = 1.0f;         // 经验获取
-    float currencyMul = 1.0f;   // 货币获取（V1.2 属性面板展示）
-    float pickupRangeAdd = 0.0f;   // 拾取范围加成（m，叠加到磁吸半径）
-    float lowHpDmg = 1.0f;      // 低血伤害倍率
-    float areaMul = 1.0f;       // 群战武器对普通敌人
-    float eliteMul = 1.0f;      // 对精英/首领
+    float dmgAdd = 0.0f;          // 全部武器伤害 +x%
+    float rateAdd = 0.0f;         // 全部武器射速 +x%
+    float critAdd = 0.10f;        // 暴击率（基础 10%）
+    float critMul = 2.0f;         // 暴击倍率
+    float accuracyAdd = 0.0f;     // 命中率 +x%（散布 ÷ (1+x)）
+    float shieldMax = 0.0f;       // 每房开局护盾
+    float dmgReduce = 0.0f;       // 减伤（上限 50%）
+    float windowAdd = 0.0f;       // 敌人前摇加时（闪避窗口，秒）
+    float xpAdd = 0.0f;           // 经验获取 +x%
+    float currencyAdd = 0.0f;     // 货币获取 +x%
+    float pickupRangeAdd = 0.0f;  // 拾取范围加成（m，叠加到磁吸半径）
+    float lowHpDmg = 1.0f;        // 低血伤害倍率（肾上腺素，唯一）
+    float areaAdd = 0.0f;         // 群战武器对普通敌人 +x%
+    float eliteAdd = 0.0f;        // 对精英/首领 +x%
+    // —— 经济类道具（商店结算）——
+    float shopDiscount = 0.0f;    // 商品价折扣（采购许可，上限 32%）
+    float rerollDiscount = 0.0f;  // 刷新价折扣（折扣券，上限 45%）
+    float shopLuck = 0.0f;        // 品质权重偏移（幸运齿轮：普通 → 稀有）
+    float interest = 0.0f;        // 进店余额利息（利息芯片）
+    int freeShopRerolls = 0;      // 每家商店首次刷新免费（免费刷新，唯一）
+
+    float dmgMul() const { return 1.0f + dmgAdd; }
+    float rateMul() const { return 1.0f + rateAdd; }
+    float accuracyMul() const { return 1.0f + accuracyAdd; }
+    float xpMul() const { return 1.0f + xpAdd; }
+    float currencyMul() const { return 1.0f + currencyAdd; }
+    float areaMul() const { return 1.0f + areaAdd; }
+    float eliteMul() const { return 1.0f + eliteAdd; }
 };
 
 // ============================================================================
-//  卡池：14 属性 + 6 机制 + 8 武器（武器卡在 Game 里按槽位状态动态生成）
+//  卡池：25 件被动道具（可叠加）+ 6 张机制卡（唯一）+ 8 把武器（动态生成）
 // ============================================================================
-enum class CardKind { Attr, Weapon, Mech };
+enum class CardKind { Item, Weapon, Mech };
+
+enum class ItemCategory { Attack = 0, Defense, Utility, Economy, Count };
+
+const char* itemCategoryName(ItemCategory cat);
+// 分类色（HUD 图标格用，0-255）
+glm::ivec3 itemCategoryColor(ItemCategory cat);
 
 struct CardEffect {
-    float dmgMul = 1.0f;
-    float rateMul = 1.0f;
+    float dmgAdd = 0.0f;
+    float rateAdd = 0.0f;
     float critAdd = 0.0f;
-    float critMul = 0.0f;
-    float accuracyMul = 1.0f;
+    float critMulAdd = 0.0f;
+    float accuracyAdd = 0.0f;
     float maxHp = 0.0f;
-    float healPerRoom = 0.0f;
+    float healNow = 0.0f;        // 获得时立即回复（不吃上限外的成长）
     float shieldMax = 0.0f;
     float dmgReduce = 0.0f;
-    float window = 0.0f;
-    float xpMul = 1.0f;
-    float lowHpDmg = 1.0f;
-    float areaMul = 1.0f;
-    float eliteMul = 1.0f;
-    float pickupRange = 0.0f;   // 拾取范围 +m（GDD v0.7 §1.4 磁力线圈 / 引力场）
+    float windowAdd = 0.0f;
+    float xpAdd = 0.0f;
+    float currencyAdd = 0.0f;
+    float areaAdd = 0.0f;
+    float eliteAdd = 0.0f;
+    float lowHpDmg = 0.0f;
+    float pickupRange = 0.0f;
+    float shopDiscount = 0.0f;
+    float rerollDiscount = 0.0f;
+    float shopLuck = 0.0f;
+    float interest = 0.0f;
+    int freeReroll = 0;
+    int goldNow = 0;
 };
 
 struct CardDef {
     const char* id = "";
     const char* name = "";
-    CardKind kind = CardKind::Attr;
-    int rarity = 1;
+    const char* abbr = "";       // HUD 图标格 2 字缩写
+    CardKind kind = CardKind::Item;
+    ItemCategory cat = ItemCategory::Attack;
+    int rarity = 1;              // 1 普通 / 2 稀有 / 3 史诗
+    int stackMax = 1;            // 层数上限（机制卡 = 1）
     const char* desc = "";
     CardEffect effect;
 };
 
-const std::vector<CardDef>& attrCards();
-const std::vector<CardDef>& mechCards();
+const std::vector<CardDef>& passiveItems();   // 25 件
+const std::vector<CardDef>& mechCards();      // 6 张
 
 // —— 曲线 ——
 int maxSlotsForLevel(int level, const GameParams& params);

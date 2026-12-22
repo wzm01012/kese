@@ -3,25 +3,27 @@
 
 namespace kese {
 
+// GDD v0.8 §2.3：单次伤害整体上调（突袭体 5.5→9.0 等），首领只 ×1.12
 const EnemyArchetype& enemyArchetype(EnemyType type) {
     static const EnemyArchetype kTable[] = {
         // 名称         hp    伤害  速度  半径  攻击距离 远程  xp    体型  颜色
-        {"突袭体", 140.0f, 5.5f, 2.9f, 0.34f, 1.70f, false, 24.0f, 1.00f, {0.78f, 0.36f, 0.30f}},
-        {"狙击体", 75.0f, 4.5f, 2.2f, 0.30f, 14.0f, true, 19.0f, 0.90f, {0.85f, 0.64f, 0.25f}},
-        {"自爆体", 55.0f, 10.0f, 4.2f, 0.30f, 1.60f, false, 17.0f, 0.80f, {0.69f, 0.39f, 0.85f}},
-        {"盾卫", 260.0f, 6.5f, 1.6f, 0.46f, 1.90f, false, 42.0f, 1.25f, {0.35f, 0.66f, 1.00f}},
-        {"守卫者", 900.0f, 7.0f, 2.4f, 0.80f, 2.20f, false, 144.0f, 2.00f, {1.00f, 0.37f, 0.54f}},
-        {"熔炉之核", 24500.0f, 5.7f, 1.8f, 2.00f, 3.20f, false, 0.0f, 4.00f, {1.00f, 0.23f, 0.23f}},
+        {"突袭体", 140.0f, 9.0f, 2.9f, 0.34f, 1.70f, false, 24.0f, 1.00f, {0.78f, 0.36f, 0.30f}},
+        {"狙击体", 75.0f, 7.5f, 2.2f, 0.30f, 14.0f, true, 19.0f, 0.90f, {0.85f, 0.64f, 0.25f}},
+        {"自爆体", 55.0f, 16.0f, 4.2f, 0.30f, 1.60f, false, 17.0f, 0.80f, {0.69f, 0.39f, 0.85f}},
+        {"盾卫", 260.0f, 10.5f, 1.6f, 0.46f, 1.90f, false, 42.0f, 1.25f, {0.35f, 0.66f, 1.00f}},
+        {"守卫者", 900.0f, 11.0f, 2.4f, 0.80f, 2.20f, false, 144.0f, 2.00f, {1.00f, 0.37f, 0.54f}},
+        {"熔炉之核", 27000.0f, 6.4f, 1.8f, 2.00f, 3.20f, false, 0.0f, 4.00f, {1.00f, 0.23f, 0.23f}},
     };
     const int i = std::clamp(static_cast<int>(type), 0, static_cast<int>(EnemyType::Count) - 1);
     return kTable[i];
 }
 
+// GDD v0.8 §10：三层血量 1.45 / 2.90 / 5.40，伤害 1.00 / 1.26 / 1.46
 const ZoneDef& zoneDef(int zone) {
     static const ZoneDef kZones[] = {
         {"第一层 · 废弃实验区", 1.45f, 1.00f},
-        {"第二层 · 熔炉核心", 4.20f, 1.12f},
-        {"第三层 · 地心裂隙", 4.40f, 1.28f},
+        {"第二层 · 熔炉核心", 2.90f, 1.26f},
+        {"第三层 · 地心裂隙", 5.40f, 1.46f},
     };
     return kZones[std::clamp(zone, 0, 2)];
 }
@@ -72,56 +74,176 @@ const std::vector<RoomNode>& roomNodes() {
 
 int roomNodeCount() { return static_cast<int>(roomNodes().size()); }
 
-const std::vector<CardDef>& attrCards() {
-    static const std::vector<CardDef> kCards = {
-        {"dmg", "高压弹头", CardKind::Attr, 1, "全部武器伤害 +12%", {1.12f}},
-        {"rate", "快枪机匣", CardKind::Attr, 1, "全部武器射速 +10%", {1.0f, 1.10f}},
-        {"crit", "精密瞄具", CardKind::Attr, 1, "暴击率 +6%", {1.0f, 1.0f, 0.06f}},
-        {"critmul", "空尖弹", CardKind::Attr, 2, "暴击倍率 +0.4", {1.0f, 1.0f, 0.0f, 0.4f}},
-        {"acc", "稳定枪管", CardKind::Attr, 1, "命中率 +8%（散布更小）", {1.0f, 1.0f, 0.0f, 0.0f, 1.08f}},
-        {"hp", "强化装甲", CardKind::Attr, 1, "生命上限 +25 并回复 25", {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 25.0f}},
-        {"regen", "纳米修复", CardKind::Attr, 1, "每房开始回复 +8 生命",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 8.0f}},
-        {"shield", "能量护盾", CardKind::Attr, 2, "每房开局获得 +25 护盾",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 25.0f}},
-        {"armor", "重甲", CardKind::Attr, 1, "减伤 +6%，闪避窗口 -0.05s",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.06f, -0.05f}},
-        {"boots", "轻量战靴", CardKind::Attr, 1, "闪避窗口 +0.12s，减伤 +3%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.03f, 0.12f}},
-        {"notes", "战术笔记", CardKind::Attr, 2, "经验获取 +20%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.20f}},
-        {"adren", "肾上腺素", CardKind::Attr, 3, "生命低于 30% 时伤害 +40%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.40f}},
-        // GDD v0.7 §1.4：拾取范围 +1.5m / +2.5m（后者额外经验 +5%）
-        {"magnet", "磁力线圈", CardKind::Attr, 1, "拾取范围 +1.5m（能量核心吸得更远）",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.5f}},
-        {"gravity", "引力场", CardKind::Attr, 2, "拾取范围 +2.5m，经验获取 +5%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.05f, 1.0f, 1.0f, 1.0f, 2.5f}},
-    };
-    return kCards;
+const char* itemCategoryName(ItemCategory cat) {
+    switch (cat) {
+        case ItemCategory::Attack:  return "攻击";
+        case ItemCategory::Defense: return "防御";
+        case ItemCategory::Utility: return "功能";
+        case ItemCategory::Economy: return "经济";
+        default: break;
+    }
+    return "攻击";
+}
+
+glm::ivec3 itemCategoryColor(ItemCategory cat) {
+    switch (cat) {
+        case ItemCategory::Attack:  return {226, 96, 88};
+        case ItemCategory::Defense: return {96, 158, 232};
+        case ItemCategory::Utility: return {104, 208, 138};
+        case ItemCategory::Economy: return {236, 198, 96};
+        default: break;
+    }
+    return {226, 96, 88};
+}
+
+// ============================================================================
+//  被动道具 25 件（GDD v0.8 §4.2）+ 机制卡 6 张（唯一）
+// ============================================================================
+const std::vector<CardDef>& passiveItems() {
+    static const std::vector<CardDef> kItems = [] {
+        std::vector<CardDef> v;
+        auto add = [&](const char* id, const char* name, const char* abbr, ItemCategory cat, int rarity, int stackMax,
+                       const char* desc, const CardEffect& e) {
+            CardDef d;
+            d.id = id;
+            d.name = name;
+            d.abbr = abbr;
+            d.kind = CardKind::Item;
+            d.cat = cat;
+            d.rarity = rarity;
+            d.stackMax = stackMax;
+            d.desc = desc;
+            d.effect = e;
+            v.push_back(d);
+        };
+
+        CardEffect e;
+
+        // —— 攻击 8 ——
+        e = CardEffect{};
+        e.dmgAdd = 0.07f;
+        add("i_dmg", "弹头镀层", "镀层", ItemCategory::Attack, 1, 10, "全部武器伤害 +7%", e);
+        e = CardEffect{};
+        e.rateAdd = 0.06f;
+        add("i_rate", "快枪机匣", "机匣", ItemCategory::Attack, 1, 10, "全部武器射速 +6%", e);
+        e = CardEffect{};
+        e.critAdd = 0.05f;
+        add("i_crit", "精密瞄具", "瞄具", ItemCategory::Attack, 1, 6, "暴击率 +5%（最多 +30%）", e);
+        e = CardEffect{};
+        e.accuracyAdd = 0.05f;
+        add("i_acc", "稳定枪管", "枪管", ItemCategory::Attack, 1, 6, "命中率 +5%（散布更小）", e);
+        e = CardEffect{};
+        e.critMulAdd = 0.20f;
+        add("i_critmul", "空尖弹", "空尖", ItemCategory::Attack, 2, 5, "暴击倍率 +0.20", e);
+        e = CardEffect{};
+        e.eliteAdd = 0.10f;
+        add("i_ap", "破甲弹", "破甲", ItemCategory::Attack, 2, 5, "对精英/首领伤害 +10%", e);
+        e = CardEffect{};
+        e.areaAdd = 0.08f;
+        add("i_burn", "燃烧涂层", "燃烧", ItemCategory::Attack, 2, 5, "群战伤害 +8%", e);
+        e = CardEffect{};
+        e.areaAdd = 0.07f;
+        e.accuracyAdd = 0.03f;
+        add("i_pierce", "穿透弹头", "穿透", ItemCategory::Attack, 2, 4, "群战伤害 +7%，命中率 +3%", e);
+
+        // —— 防御 6 ——
+        e = CardEffect{};
+        e.maxHp = 15.0f;
+        e.healNow = 15.0f;
+        add("i_hp", "强化装甲", "装甲", ItemCategory::Defense, 1, 8, "生命上限 +15 并立即回复 15", e);
+        e = CardEffect{};
+        e.dmgReduce = 0.04f;
+        add("i_armor", "复合甲片", "甲片", ItemCategory::Defense, 1, 6, "减伤 +4%（上限 50%）", e);
+        e = CardEffect{};
+        e.windowAdd = 0.05f;
+        add("i_buffer", "缓冲护具", "护具", ItemCategory::Defense, 1, 5, "闪避预警窗口 +0.05s", e);
+        e = CardEffect{};
+        e.shieldMax = 12.0f;
+        add("i_shield", "能量护盾", "护盾", ItemCategory::Defense, 2, 6, "每房开局 +12 护盾", e);
+        e = CardEffect{};
+        e.windowAdd = 0.15f;
+        e.dmgReduce = 0.05f;
+        add("i_dodge", "闪避专家", "闪避", ItemCategory::Defense, 3, 2, "闪避窗口 +0.15s，减伤 +5%", e);
+        e = CardEffect{};
+        e.lowHpDmg = 1.30f;
+        add("i_adren", "肾上腺素", "肾上", ItemCategory::Defense, 3, 1, "生命低于 30% 时伤害 +30%", e);
+
+        // —— 功能 6 ——
+        e = CardEffect{};
+        e.pickupRange = 0.8f;
+        add("i_magnet", "磁力线圈", "线圈", ItemCategory::Utility, 1, 5, "拾取范围 +0.8m（吸附更快）", e);
+        e = CardEffect{};
+        e.xpAdd = 0.10f;
+        add("i_notes", "战术笔记", "笔记", ItemCategory::Utility, 1, 6, "经验获取 +10%", e);
+        e = CardEffect{};
+        e.currencyAdd = 0.10f;
+        add("i_scav", "拾荒徽章", "拾荒", ItemCategory::Utility, 1, 6, "货币获取 +10%", e);
+        e = CardEffect{};
+        e.windowAdd = 0.06f;
+        add("i_boots", "轻量战靴", "战靴", ItemCategory::Utility, 1, 4, "闪避窗口 +0.06s", e);
+        e = CardEffect{};
+        e.pickupRange = 1.0f;
+        e.accuracyAdd = 0.03f;
+        add("i_magnetcore", "磁吸核心", "磁核", ItemCategory::Utility, 2, 3, "拾取范围 +1m，命中率 +3%", e);
+        e = CardEffect{};
+        e.shopLuck = 8.0f;
+        add("i_luck", "幸运齿轮", "齿轮", ItemCategory::Utility, 2, 3, "商店品质权重 +8（普通→稀有）", e);
+
+        // —— 经济 5 ——
+        e = CardEffect{};
+        e.goldNow = 25;
+        add("i_cash", "启动资金", "资金", ItemCategory::Economy, 1, 4, "立即获得 25 货币", e);
+        e = CardEffect{};
+        e.rerollDiscount = 0.15f;
+        add("i_coupon", "折扣券", "折扣", ItemCategory::Economy, 1, 3, "商店刷新价 -15%（上限 -45%）", e);
+        e = CardEffect{};
+        e.interest = 0.08f;
+        add("i_interest", "利息芯片", "利息", ItemCategory::Economy, 2, 3, "每次进店结算 8% 余额利息", e);
+        e = CardEffect{};
+        e.shopDiscount = 0.08f;
+        add("i_license", "采购许可", "许可", ItemCategory::Economy, 2, 4, "商店商品价 -8%（上限 -32%）", e);
+        e = CardEffect{};
+        e.freeReroll = 1;
+        add("i_freereroll", "免费刷新", "刷新", ItemCategory::Economy, 3, 1, "每家商店首次刷新免费", e);
+
+        return v;
+    }();
+    return kItems;
 }
 
 const std::vector<CardDef>& mechCards() {
-    static const std::vector<CardDef> kCards = {
-        {"m_pierce", "穿透弹", CardKind::Mech, 2, "群战伤害 +12%，对精英 +4%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.12f, 1.04f}},
-        {"m_burn", "燃烧涂层", CardKind::Mech, 2, "群战伤害 +10%，对精英/首领 +6%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.10f, 1.06f}},
-        {"m_chain", "连锁电弧", CardKind::Mech, 3, "群战伤害 +18%，对精英 +6%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.18f, 1.06f}},
-        {"m_ap", "破甲弹", CardKind::Mech, 2, "对精英/首领伤害 +18%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.18f}},
-        {"m_grenade", "榴弹挂载", CardKind::Mech, 2, "群战伤害 +15%，对精英 +5%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.15f, 1.05f}},
-        {"m_over", "过载核心", CardKind::Mech, 3, "对精英/首领 +12%，群战 +6%",
-         {1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.06f, 1.12f}},
-    };
+    static const std::vector<CardDef> kCards = [] {
+        std::vector<CardDef> v;
+        auto add = [&](const char* id, const char* name, int rarity, const char* desc, float areaAdd, float eliteAdd) {
+            CardDef d;
+            d.id = id;
+            d.name = name;
+            d.abbr = name;
+            d.kind = CardKind::Mech;
+            d.cat = ItemCategory::Attack;
+            d.rarity = rarity;
+            d.stackMax = 1;
+            d.desc = desc;
+            d.effect.areaAdd = areaAdd;
+            d.effect.eliteAdd = eliteAdd;
+            v.push_back(d);
+        };
+        add("m_pierce", "穿透弹", 2, "群战伤害 +12%，对精英 +4%", 0.12f, 0.04f);
+        add("m_burn", "燃烧涂层", 2, "群战伤害 +10%，对精英/首领 +6%", 0.10f, 0.06f);
+        add("m_chain", "连锁电弧", 3, "群战伤害 +18%，对精英 +6%", 0.18f, 0.06f);
+        add("m_ap", "破甲弹", 2, "对精英/首领伤害 +18%", 0.0f, 0.18f);
+        add("m_grenade", "榴弹挂载", 2, "群战伤害 +15%，对精英 +5%", 0.15f, 0.05f);
+        add("m_over", "过载核心", 3, "对精英/首领 +12%，群战 +6%", 0.06f, 0.12f);
+        return v;
+    }();
     return kCards;
 }
 
+// GDD v0.8 §1.2：槽位恒定 6，不再随等级解锁
 int maxSlotsForLevel(int level, const GameParams& params) {
-    const int lv = std::max(level, 1);
-    return std::min(kMaxSlots, params.startSlots + (lv - 1) / 3);
+    (void)level;
+    (void)params;
+    return kMaxSlots;
 }
 
 float xpNeedForLevel(int level, const GameParams& params) {

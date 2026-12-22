@@ -103,7 +103,7 @@ void Game::reset() {
     mPlayer.alive = true;
 
     mWeapons = WeaponState{};
-    mWeapons.unlocked = maxSlotsForLevel(1, mParams);
+    mWeapons.unlocked = maxSlotsForLevel(1, mParams);   // GDD v0.8：恒 6 槽
     mWeapons.selected = 0;
     equipWeapon(0, WeaponId::Rifle, 0);
     equipWeapon(1, WeaponId::Pistol, 0);
@@ -133,10 +133,15 @@ void Game::reset() {
     mRng = 0x9E3779B9u;
     mVictory = false;
     mPickups.clear();
-    mCurrency = 0;
+    mCurrency = economyTuning().startGold;
+    mGoldCarry = 0.0f;
+    mItemStacks.assign(passiveItems().size(), 0);
+    mOwnedMech.clear();
+    mZoneWeaponOffered = false;
     mShopOpen = false;
     mShopRerolls = 0;
     mShopRerollPrice = rerollPriceFor(0);
+    mShopFreeRerolls = 0;
     mShopNextRoom = -1;
     mShopNextIsBoss = false;
     mPendingWeapon = PendingWeapon{};
@@ -204,7 +209,7 @@ void Game::debugSetLevel(int level) {
     mLevel = std::max(level, 1);
     mXp = 0.0f;
     mXpNeed = xpNeedForLevel(mLevel, mParams);
-    mWeapons.unlocked = maxSlotsForLevel(mLevel, mParams);
+    mWeapons.unlocked = kMaxSlots;
 }
 
 void Game::debugStartRoom(int index) { startRoom(std::clamp(index, 0, roomNodeCount() - 1)); }
@@ -386,12 +391,12 @@ glm::vec3 Game::enemyEye(const Enemy& enemy) const {
 //  伤害结算
 // ============================================================================
 float Game::damageMultiplier(const WeaponDef& def, const Enemy& enemy) const {
-    float mul = mMods.dmgMul;
+    float mul = mMods.dmgMul();
     const bool isElite = (enemy.type == EnemyType::Elite || enemy.type == EnemyType::Boss);
     if (isElite) {
-        mul *= mMods.eliteMul;
+        mul *= mMods.eliteMul();
     } else if (def.area) {
-        mul *= mMods.areaMul;
+        mul *= mMods.areaMul();
     }
     if (mPlayer.hp < mPlayer.maxHp * 0.3f) mul *= mMods.lowHpDmg;
     return mul;
@@ -450,12 +455,24 @@ void Game::onEnemyKilled(Enemy& enemy) {
     for (int i = 0; i < cores; ++i) {
         spawnPickup(enemy.pos, static_cast<float>(t.xpPerCore) * xpMul, t.currencyPerCore);
     }
-}
-
-// ============================================================================
+}// ============================================================================
 //  掉落物：掉落 → 吸附 → 拾取（经验 + 货币同时加）
 // ============================================================================
-void Game::spawnPickup(const glm::vec3& pos, float xp, int currency) {
+void Game::addGold(float amount) {
+    // GDD v0.8：每个核心 2.4 货币 → 浮点累计，满 1 才入账（避免每核四舍五入白涨）
+    mGoldCarry += amount * mMods.currencyMul();
+    if (mGoldCarry <= 0.0f) {
+        mGoldCarry = 0.0f;
+        return;
+    }
+    const int whole = static_cast<int>(std::floor(mGoldCarry + 1.0e-4f));
+    if (whole > 0) {
+        mCurrency += whole;
+        mGoldCarry -= static_cast<float>(whole);
+    }
+}
+
+void Game::spawnPickup(const glm::vec3& pos, float xp, float gold) {
     const EconomyTuning& t = economyTuning();
     Pickup p;
     p.pos = pos;
@@ -464,7 +481,7 @@ void Game::spawnPickup(const glm::vec3& pos, float xp, int currency) {
     p.pos.y = 0.55f;
     mRoom.resolveCircle(p.pos, 0.25f);
     p.xp = xp;
-    p.currency = currency;
+    p.gold = gold;
     p.bob = randomRange(0.0f, 6.28f);
     mPickups.push_back(p);
 
@@ -472,7 +489,7 @@ void Game::spawnPickup(const glm::vec3& pos, float xp, int currency) {
     while (static_cast<int>(mPickups.size()) > t.maxPickups) {
         const Pickup oldest = mPickups.front();
         mPickups.erase(mPickups.begin());
-        mCurrency += static_cast<int>(std::lround(static_cast<float>(oldest.currency) * mMods.currencyMul));
+        addGold(oldest.gold);
         addXp(oldest.xp);
     }
 }
@@ -525,7 +542,7 @@ void Game::updatePickups(float dt) {
         const float now = glm::length(glm::vec2(playerPos.x - p.pos.x, playerPos.z - p.pos.z));
         if (now <= t.collectRadius) {
             p.alive = false;
-            mCurrency += static_cast<int>(std::lround(static_cast<float>(p.currency) * mMods.currencyMul));
+            addGold(p.gold);
             addXp(p.xp);
             if (mAudio) mAudio->play(Sfx::Pickup, 0.32f);
 
@@ -546,7 +563,7 @@ void Game::debugSpawnPickup(const glm::vec3& pos, float xp, int currency) {
     Pickup p;
     p.pos = pos;
     p.xp = xp;
-    p.currency = currency;
+    p.gold = static_cast<float>(currency);
     mPickups.push_back(p);
 }
 
@@ -568,21 +585,44 @@ void Game::debugAutoResolve() {
     if (mShopOpen) continueAfterShop();
 }
 
-bool Game::debugApplyAttrCard(const char* id) {
+bool Game::debugApplyItem(const char* id) {
     if (!id) return false;
-    for (const CardDef& def : attrCards()) {
-        if (std::string(def.id) == id) {
-            applyCard(debugMakeCard(def));
-            return true;
-        }
+    for (const CardDef& def : passiveItems()) {
+        if (std::string(def.id) == id) return tryApplyCard(debugMakeCard(def));
+    }
+    for (const CardDef& def : mechCards()) {
+        if (std::string(def.id) == id) return tryApplyCard(debugMakeCard(def));
     }
     return false;
 }
 
-void Game::debugCollectPickups() {    for (Pickup& p : mPickups) {
+int Game::itemIndex(const CardDef& def) const {
+    const auto& all = passiveItems();
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (&all[i] == &def) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+int Game::itemStackCount(const char* id) const {
+    if (!id) return 0;
+    const auto& all = passiveItems();
+    for (size_t i = 0; i < all.size() && i < mItemStacks.size(); ++i) {
+        if (std::string(all[i].id) == id) return mItemStacks[i];
+    }
+    return 0;
+}
+
+int Game::itemStackCountAt(int index) const {
+    if (index < 0 || index >= static_cast<int>(mItemStacks.size())) return 0;
+    return mItemStacks[static_cast<size_t>(index)];
+}
+
+void Game::debugCollectPickups() {
+    for (Pickup& p : mPickups) {
         if (!p.alive) continue;
         p.alive = false;
-        mCurrency += static_cast<int>(std::lround(static_cast<float>(p.currency) * mMods.currencyMul));
+        addGold(p.gold);
         addXp(p.xp);
     }
     mPickups.erase(std::remove_if(mPickups.begin(), mPickups.end(),
@@ -627,7 +667,7 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
     const glm::vec3 origin = mCamera.position;
     const bool explosive = (def.kind == WeaponKind::Explosive);
     const int pellets = std::max(def.pellets, 1);
-    const float spread = def.spreadDeg / std::max(mMods.accuracyMul, 0.1f);
+    const float spread = def.spreadDeg / std::max(mMods.accuracyMul(), 0.1f);
 
     bool anyHit = false;
     RayHit first;
@@ -895,7 +935,7 @@ void Game::updateWeapons(float dt, const GameInput& input) {
         WeaponSlot& s = mWeapons.slots[i];
         if (!s.occupied()) continue;
         const WeaponDef def = weaponDef(static_cast<WeaponId>(s.weaponId), mParams);
-        const float rate = std::max(def.fireRate * mMods.rateMul, 0.05f);
+        const float rate = std::max(def.fireRate * mMods.rateMul(), 0.05f);
         const float interval = 1.0f / rate;
         const bool manual = (i == mWeapons.selected);
 
@@ -1284,7 +1324,9 @@ void Game::startRoom(int index) {
     const auto& nodes = roomNodes();
     mRoomIndex = std::clamp(index, 0, static_cast<int>(nodes.size()) - 1);
     const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    const bool zoneChanged = (node.zone != mZone);
     mZone = node.zone;
+    if (zoneChanged) mZoneWeaponOffered = false;   // 每层保底 1 张武器卡
 
     mRoomElapsed = 0.0f;
     mWave = 0;
@@ -1293,14 +1335,14 @@ void Game::startRoom(int index) {
     mWaveTotal = 0;
 
     mEnemies.clear();
-    // 每房开局：回复 + 护盾
-    healPlayer(mMods.healPerRoom);
+    // GDD v0.8 §2.2：进入下一个节点生命回满、护盾重置（房内不再有任何自动回血）
+    mPlayer.hp = mPlayer.maxHp;
     mPlayer.shield = mMods.shieldMax;
 
     spawnWave(0);
 
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "节点 %d/%d · %s（%s）", mRoomIndex + 1, roomNodeCount(), node.name,
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "节点 %d/%d · %s（%s）· 生命已回满", mRoomIndex + 1, roomNodeCount(), node.name,
                   zoneDef(mZone).name);
     setBanner(buf, 3.0f);
 }
@@ -1388,18 +1430,9 @@ void Game::completeRoom() {
 
     if (mRoomIndex + 1 >= roomNodeCount()) return;
 
-    if (node.elite) {
-        healPlayer(mPlayer.maxHp * mParams.layerSupply);
-        if (mPlayer.maxHp > 0.0f) {
-            char buf[96];
-            std::snprintf(buf, sizeof(buf), "层间补给：回复 %d 生命", static_cast<int>(mPlayer.maxHp * mParams.layerSupply));
-            setBanner(buf, 2.0f);
-        }
-    }
-
+    // GDD v0.8 §2.2：删除层间补给 / 首领前补给（进节点即回满，这里不再回血）
     const int next = mRoomIndex + 1;
     const bool nextIsBoss = nodes[static_cast<size_t>(next)].boss;
-    if (nextIsBoss) healPlayer(mPlayer.maxHp * mParams.bossSupply);
 
     // 清完一房 → 补给站（商店）；关闭后才进入下一节点
     mShopNextRoom = next;
@@ -1408,92 +1441,175 @@ void Game::completeRoom() {
 }
 
 // ============================================================================
-//  商店
+//  商店（GDD v0.8 §3：价格随节点成长、品质随层提升、刷新提品质）
 // ============================================================================
+int Game::shopNodesPassed() const {
+    return mShopNextRoom >= 0 ? mShopNextRoom : mRoomIndex + 1;
+}
+
 void Game::openShop() {
     mShopOpen = true;
     mShopRerolls = 0;
-    mShopRerollPrice = rerollPriceFor(0);
+    mShopFreeRerolls = mMods.freeShopRerolls;
+    mShopRerollPrice = mShopFreeRerolls > 0 ? 0 : rerollPriceFor(0, mMods.rerollDiscount);
+
+    // 利息芯片：每次进店结算余额利息（每层 8%，最多 3 层）
+    int interestGain = 0;
+    if (mMods.interest > 0.0f) {
+        interestGain = static_cast<int>(std::floor(static_cast<float>(mCurrency) * mMods.interest));
+        mCurrency += std::max(0, interestGain);
+    }
+
     buildShopItems();
-    setBanner("本房已清 · 补给站开张", 2.0f);
+    if (interestGain > 0) {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "补给站开张 · 利息 +%d 货币", interestGain);
+        setBanner(buf, 2.0f);
+    } else {
+        setBanner("本房已清 · 补给站开张", 2.0f);
+    }
     if (mAudio) mAudio->play(Sfx::LevelUp, 0.35f);
 }
 
 void Game::buildShopItems() {
     const EconomyTuning& t = economyTuning();
+    const int passed = shopNodesPassed();
+    const QualityWeights w = shopQualityWeights(mZone, mShopRerolls, mMods.shopLuck);
 
     for (int i = 0; i < 4; ++i) mShopItems[i] = ShopItem{};
 
     std::vector<CardChoice> weaponPool = buildWeaponCards();
-    std::vector<const CardDef*> attrPool;
+    // 道具池：层数未满的可叠加道具
+    std::vector<const CardDef*> itemPool[3];
+    for (const CardDef& d : passiveItems()) {
+        const int idx = itemIndex(d);
+        const int stack = (idx >= 0 && idx < static_cast<int>(mItemStacks.size())) ? mItemStacks[static_cast<size_t>(idx)] : 0;
+        if (stack >= d.stackMax) continue;   // 满层不再进池（GDD v0.8 §4.3）
+        itemPool[std::clamp(d.rarity, 1, 3) - 1].push_back(&d);
+    }
+    // 机制卡：唯一，已获得的不再出现
     std::vector<const CardDef*> mechPool;
-    for (const CardDef& d : attrCards()) attrPool.push_back(&d);
-    for (const CardDef& d : mechCards()) mechPool.push_back(&d);
+    for (const CardDef& d : mechCards()) {
+        const bool owned = std::any_of(mOwnedMech.begin(), mOwnedMech.end(),
+                                       [&](const std::string& id) { return id == d.id; });
+        if (!owned) mechPool.push_back(&d);
+    }
 
-    auto takeRandomWeapon = [&]() -> int {
-        if (weaponPool.empty()) return -1;
-        const int idx = static_cast<int>(
-            randomRange(0.0f, static_cast<float>(weaponPool.size()) - 0.001f));
-        const int wid = weaponPool[static_cast<size_t>(std::clamp(idx, 0, static_cast<int>(weaponPool.size()) - 1))].weaponId;
-        weaponPool.erase(weaponPool.begin() + std::clamp(idx, 0, static_cast<int>(weaponPool.size()) - 1));
-        return wid;
-    };
-    auto takeRandomDef = [&](std::vector<const CardDef*>& pool) -> const CardDef* {
+    auto takeIndex = [&](std::vector<const CardDef*>& pool) -> const CardDef* {
         if (pool.empty()) return nullptr;
-        const int idx = static_cast<int>(randomRange(0.0f, static_cast<float>(pool.size()) - 0.001f));
-        const int at = std::clamp(idx, 0, static_cast<int>(pool.size()) - 1);
+        const int at = std::clamp(static_cast<int>(randomRange(0.0f, static_cast<float>(pool.size()) - 0.001f)), 0,
+                                  static_cast<int>(pool.size()) - 1);
         const CardDef* def = pool[static_cast<size_t>(at)];
         pool.erase(pool.begin() + at);
         return def;
     };
+    auto takeWeapon = [&](CardChoice& out) -> bool {
+        if (weaponPool.empty()) return false;
+        const int at = std::clamp(static_cast<int>(randomRange(0.0f, static_cast<float>(weaponPool.size()) - 0.001f)), 0,
+                                  static_cast<int>(weaponPool.size()) - 1);
+        out = weaponPool[static_cast<size_t>(at)];
+        weaponPool.erase(weaponPool.begin() + at);
+        return true;
+    };
+    auto rollRarity = [&]() {
+        const float total = std::max(w.normal + w.rare + w.epic, 0.001f);
+        const float r = randomRange(0.0f, total);
+        if (r < w.normal) return 1;
+        if (r < w.normal + w.rare) return 2;
+        return 3;
+    };
+    auto takeItem = [&]() -> const CardDef* {
+        int rarity = rollRarity();
+        for (int guard = 0; guard < 3; ++guard) {
+            std::vector<const CardDef*>& pool = itemPool[std::clamp(rarity, 1, 3) - 1];
+            if (!pool.empty()) return takeIndex(pool);
+            rarity = rarity >= 3 ? 1 : rarity + 1;   // 该品质没货 → 顺延
+        }
+        for (int r = 0; r < 3; ++r) {
+            if (!itemPool[r].empty()) return takeIndex(itemPool[r]);
+        }
+        return nullptr;
+    };
 
     for (int i = 0; i < t.shopItemCount; ++i) {
         ShopItem& it = mShopItems[i];
-        const float roll = randomRange(0.0f, 100.0f);
 
-        // 权重：武器 32% / 属性 45% / 机制 20% / 消耗品 3%（池子抽空时兜底给消耗品）
-        const bool wantWeapon = roll < t.weightWeapon && !weaponPool.empty();
-        if (wantWeapon) {
-            const int wid = takeRandomWeapon();
-            if (wid >= 0) {
-                const WeaponDef def = weaponDef(static_cast<WeaponId>(wid), mParams);
-                it.kind = ShopItemKind::Weapon;
-                it.weaponId = wid;
-                it.name = def.name;
-                it.rarity = def.area ? 2 : 1;
-                it.price = priceOfWeapon(static_cast<WeaponId>(wid));
-                char buf[160];
-                std::snprintf(buf, sizeof(buf), "基础 DPS %.0f（%s）", def.baseDps, def.area ? "群战" : "单体");
-                it.desc = buf;
-                continue;
+        // 货架构成（GDD v0.8 §4.5）：道具 50 / 武器 24 / 机制 8 / 消耗 18
+        float kindRoll = randomRange(0.0f, 100.0f);
+        auto fillWeapon = [&]() -> bool {
+            CardChoice c;
+            if (!takeWeapon(c)) return false;
+            const WeaponDef def = weaponDef(static_cast<WeaponId>(c.weaponId), mParams);
+            it.kind = ShopItemKind::Weapon;
+            it.weaponId = c.weaponId;
+            it.name = c.name;
+            it.rarity = c.rarity;
+            it.action = c.action;
+            it.targetSlot = c.targetSlot;
+            it.price = priceOfWeapon(passed, mMods.shopDiscount);
+            char buf[192];
+            const int slot = c.targetSlot;
+            if (c.action == 1 && slot >= 0 && slot < kMaxSlots) {
+                // 角标写明动作：装填空槽 / 升阶 / 需替换（GDD v0.8 §1.3）
+                std::snprintf(buf, sizeof(buf), "升阶 T%d → T%d：基础 DPS %.0f（%s）",
+                              mWeapons.slots[slot].tier + 1, std::min(kMaxTier, mWeapons.slots[slot].tier + 2),
+                              def.baseDps, def.area ? "群战" : "单体");
+            } else if (c.action == 0) {
+                std::snprintf(buf, sizeof(buf), "装填空槽：基础 DPS %.0f（%s）", def.baseDps, def.area ? "群战" : "单体");
+            } else {
+                std::snprintf(buf, sizeof(buf), "需选替换：基础 DPS %.0f（%s）", def.baseDps, def.area ? "群战" : "单体");
             }
-        }
-
-        if (roll < t.weightWeapon + t.weightAttr && !attrPool.empty()) {
-            const CardDef* def = takeRandomDef(attrPool);
-            it.kind = ShopItemKind::Attr;
-            it.def = def;
-            it.name = def->name;
-            it.desc = def->desc;
-            it.rarity = def->rarity;
-            it.price = priceOfCard(*def);
-        } else if (roll < t.weightWeapon + t.weightAttr + t.weightMech && !mechPool.empty()) {
-            const CardDef* def = takeRandomDef(mechPool);
+            it.desc = buf;
+            return true;
+        };
+        auto fillMech = [&]() -> bool {
+            const CardDef* def = takeIndex(mechPool);
+            if (!def) return false;
             it.kind = ShopItemKind::Mech;
             it.def = def;
             it.name = def->name;
             it.desc = def->desc;
             it.rarity = def->rarity;
-            it.price = priceOfCard(*def);
-        } else {
+            it.price = priceOfRarity(def->rarity, passed, mMods.shopDiscount);
+            return true;
+        };
+        auto fillItem = [&]() -> bool {
+            const CardDef* def = takeItem();
+            if (!def) return false;
+            const int idx = itemIndex(*def);
+            const int stack = (idx >= 0 && idx < static_cast<int>(mItemStacks.size()))
+                                  ? mItemStacks[static_cast<size_t>(idx)]
+                                  : 0;
+            it.kind = ShopItemKind::Item;
+            it.def = def;
+            it.name = def->name;
+            it.rarity = def->rarity;
+            it.price = priceOfRarity(def->rarity, passed, mMods.shopDiscount);
+            char buf[192];
+            std::snprintf(buf, sizeof(buf), "%s（%s · %d/%d 层）", def->desc, itemCategoryName(def->cat), stack,
+                          def->stackMax);
+            it.desc = buf;
+            return true;
+        };
+        auto fillSupply = [&]() {
             it.kind = ShopItemKind::Supply;
             it.name = "应急修复";
             char buf[160];
-            std::snprintf(buf, sizeof(buf), "回复 %d 生命", t.supplyHeal);
+            std::snprintf(buf, sizeof(buf), "立刻回复 %d 生命（每次进节点已回满，房内急救用）", t.supplyHeal);
             it.desc = buf;
-            it.price = t.supplyPrice;
+            it.price = costOfSupply(passed, mMods.shopDiscount);
             it.rarity = 1;
-        }
+        };
+
+        bool filled = false;
+        if (kindRoll < t.shopMixItem) filled = fillItem();
+        else if (kindRoll < t.shopMixItem + t.shopMixWeapon) filled = fillWeapon();
+        else if (kindRoll < t.shopMixItem + t.shopMixWeapon + t.shopMixMech) filled = fillMech();
+        // 兜底：品类池抽空时依次尝试其它品类，最后落到消耗品
+        if (!filled) filled = fillItem();
+        if (!filled) filled = fillWeapon();
+        if (!filled) filled = fillMech();
+        if (!filled) fillSupply();
     }
 }
 
@@ -1503,8 +1619,21 @@ bool Game::buyShopItem(int index) {
     if (it.sold || mCurrency < it.price) return false;
 
     if (it.kind == ShopItemKind::Weapon) {
+        // 已持有且未满阶 → 直接升阶；有空槽 → 直接装；满槽 → 自选替换
+        int ownedSlot = -1;
+        for (int s = 0; s < kMaxSlots; ++s) {
+            if (mWeapons.slots[s].weaponId == it.weaponId) {
+                ownedSlot = s;
+                break;
+            }
+        }
+        if (ownedSlot >= 0) {
+            mWeapons.slots[ownedSlot].tier = std::min(kMaxTier - 1, mWeapons.slots[ownedSlot].tier + 1);
+            finalizePurchase(index);
+            return true;
+        }
         int freeSlot = -1;
-        for (int i = 0; i < mWeapons.unlocked; ++i) {
+        for (int i = 0; i < kMaxSlots; ++i) {
             if (!mWeapons.slots[i].occupied()) {
                 freeSlot = i;
                 break;
@@ -1524,7 +1653,7 @@ bool Game::buyShopItem(int index) {
         healPlayer(static_cast<float>(economyTuning().supplyHeal));
     } else {
         CardChoice c;
-        c.kind = (it.kind == ShopItemKind::Mech) ? CardKind::Mech : CardKind::Attr;
+        c.kind = (it.kind == ShopItemKind::Mech) ? CardKind::Mech : CardKind::Item;
         c.def = it.def;
         c.name = it.name;
         c.desc = it.desc;
@@ -1545,10 +1674,14 @@ void Game::finalizePurchase(int index) {
 
 bool Game::rerollShop() {
     if (!mShopOpen) return false;
-    if (mCurrency < mShopRerollPrice) return false;
-    mCurrency -= mShopRerollPrice;
+    if (mShopFreeRerolls > 0) {
+        --mShopFreeRerolls;   // 免费刷新：不扣钱
+    } else {
+        if (mCurrency < mShopRerollPrice) return false;
+        mCurrency -= mShopRerollPrice;
+    }
     ++mShopRerolls;
-    mShopRerollPrice = rerollPriceFor(mShopRerolls);
+    mShopRerollPrice = mShopFreeRerolls > 0 ? 0 : rerollPriceFor(mShopRerolls, mMods.rerollDiscount);
     buildShopItems();
     if (mAudio) mAudio->play(Sfx::Switch, 0.6f);
     return true;
@@ -1646,14 +1779,19 @@ void Game::updateRoom(float dt) {
 // ============================================================================
 void Game::addXp(float amount) {
     if (amount <= 0.0f) return;
-    mXp += amount * mMods.xpMul;
+    mXp += amount * mMods.xpMul();
 
     while (mXp >= mXpNeed && mLevel < 99) {
         mXp -= mXpNeed;
         ++mLevel;
         mXpNeed = xpNeedForLevel(mLevel, mParams);
         ++mPendingCards;
-        mWeapons.unlocked = maxSlotsForLevel(mLevel, mParams);
+        // GDD v0.8 §2.1：升级上限 +4，直接补满这 4 点，再额外回复「已损失生命」的 15%
+        const float lost = std::max(0.0f, mPlayer.maxHp - mPlayer.hp);
+        mPlayer.maxHp += mParams.hpPerLevel;
+        mPlayer.hp = std::min(mPlayer.maxHp, mPlayer.hp + mParams.hpPerLevel);
+        mPlayer.hp = std::min(mPlayer.maxHp, mPlayer.hp + lost * mParams.levelHealFrac);
+        mWeapons.unlocked = kMaxSlots;
         if (mAudio) mAudio->play(Sfx::LevelUp, 0.7f);
     }
 
@@ -1720,21 +1858,21 @@ std::vector<CardChoice> Game::buildWeaponCards() const {
             c.rarity = 2;
             c.name += std::string(" ") + tierLabel(nextTier);
             char buf[160];
-            std::snprintf(buf, sizeof(buf), "阶数 %s → %s：DPS ×%.2f", tierLabel(nextTier - 1), tierLabel(nextTier),
+            std::snprintf(buf, sizeof(buf), "升阶 %s → %s：DPS ×%.2f", tierLabel(nextTier - 1), tierLabel(nextTier),
                           kTierMul[nextTier] / kTierMul[nextTier - 1]);
             c.desc = buf;
         } else if (mWeapons.equipped < mWeapons.unlocked) {
             c.action = 0;
             c.rarity = 1;
             char buf[160];
-            std::snprintf(buf, sizeof(buf), "占用空槽：基础 DPS %.0f（%s）", def.baseDps,
+            std::snprintf(buf, sizeof(buf), "装填空槽：基础 DPS %.0f（%s）", def.baseDps,
                           def.area ? "群战" : "单体");
             c.desc = buf;
         } else {
             c.action = 2;
             c.rarity = 1;
             char buf[160];
-            std::snprintf(buf, sizeof(buf), "替换当前最弱武器：基础 DPS %.0f（%s）", def.baseDps,
+            std::snprintf(buf, sizeof(buf), "需选替换：基础 DPS %.0f（%s）", def.baseDps,
                           def.area ? "群战" : "单体");
             c.desc = buf;
         }
@@ -1744,30 +1882,45 @@ std::vector<CardChoice> Game::buildWeaponCards() const {
 }
 
 std::vector<CardChoice> Game::rollCards() {
-    std::vector<CardChoice> attrPool;
+    std::vector<CardChoice> itemPool;
     std::vector<CardChoice> mechPool;
     std::vector<CardChoice> weaponPool = buildWeaponCards();
-    for (const CardDef& d : attrCards()) attrPool.push_back(debugMakeCard(d));
-    for (const CardDef& d : mechCards()) mechPool.push_back(debugMakeCard(d));
+
+    const auto& items = passiveItems();
+    for (size_t i = 0; i < items.size(); ++i) {
+        const CardDef& d = items[i];
+        const int stack = i < mItemStacks.size() ? mItemStacks[i] : 0;
+        if (stack >= d.stackMax) continue;   // 满层不再进池
+        CardChoice c = debugMakeCard(d);
+        c.stackCount = stack;
+        c.stackMax = d.stackMax;
+        itemPool.push_back(c);
+    }
+    for (const CardDef& d : mechCards()) {
+        const bool owned = std::any_of(mOwnedMech.begin(), mOwnedMech.end(),
+                                       [&](const std::string& id) { return id == d.id; });
+        if (!owned) mechPool.push_back(debugMakeCard(d));
+    }
 
     auto drawFrom = [this](std::vector<CardChoice>& pool) -> CardChoice {
-        const int idx = static_cast<int>(randomRange(0.0f, static_cast<float>(pool.size()) - 0.001f));
-        CardChoice c = pool[static_cast<size_t>(std::clamp(idx, 0, static_cast<int>(pool.size()) - 1))];
-        pool.erase(pool.begin() + std::clamp(idx, 0, static_cast<int>(pool.size()) - 1));
+        const int idx = std::clamp(static_cast<int>(randomRange(0.0f, static_cast<float>(pool.size()) - 0.001f)), 0,
+                                   static_cast<int>(pool.size()) - 1);
+        CardChoice c = pool[static_cast<size_t>(idx)];
+        pool.erase(pool.begin() + idx);
         return c;
     };
-    auto drawFallback = [&](std::vector<CardChoice>& pool) -> bool { return !pool.empty(); };
 
+    const EconomyTuning& t = economyTuning();
     std::vector<CardChoice> out;
     for (int i = 0; i < 3; ++i) {
-        // 权重：属性 50% / 武器 30% / 机制 20%
+        // GDD v0.8 §10：道具 55 / 武器 25 / 机制 20
         const float roll = randomRange(0.0f, 100.0f);
-        std::vector<CardChoice>* pool = &attrPool;
-        if (roll >= 50.0f && roll < 80.0f) pool = &weaponPool;
-        else if (roll >= 80.0f) pool = &mechPool;
+        std::vector<CardChoice>* pool = &itemPool;
+        if (roll >= t.rollItem && roll < t.rollItem + t.rollWeapon) pool = &weaponPool;
+        else if (roll >= t.rollItem + t.rollWeapon) pool = &mechPool;
 
-        if (!drawFallback(*pool)) {
-            if (!attrPool.empty()) pool = &attrPool;
+        if (pool->empty()) {
+            if (!itemPool.empty()) pool = &itemPool;
             else if (!weaponPool.empty()) pool = &weaponPool;
             else if (!mechPool.empty()) pool = &mechPool;
             else break;
@@ -1775,45 +1928,72 @@ std::vector<CardChoice> Game::rollCards() {
         out.push_back(drawFrom(*pool));
     }
 
-    // 保底 1：有未解锁的空槽却没抽到武器卡 → 补一张
-    const bool hasWeapon = std::any_of(out.begin(), out.end(),
-                                       [](const CardChoice& c) { return c.kind == CardKind::Weapon; });
-    if (!hasWeapon && mWeapons.equipped < mWeapons.unlocked && !weaponPool.empty()) {
-        CardChoice c = drawFrom(weaponPool);
-        if (out.empty()) out.push_back(c);
-        else out.back() = c;
+    bool hasWeapon = std::any_of(out.begin(), out.end(),
+                                 [](const CardChoice& c) { return c.kind == CardKind::Weapon; });
+    // 保底 1：每层至少给 1 张武器卡（GDD v0.8 §6-6 备选，抬随机流通关率）
+    if (!hasWeapon && !mZoneWeaponOffered && !weaponPool.empty() && !out.empty()) {
+        out.back() = drawFrom(weaponPool);
+        hasWeapon = true;
     }
-
-    // 保底 2：三张全是属性 → 换一张机制，保证选择有类型差异
-    const bool allAttr = std::all_of(out.begin(), out.end(),
-                                     [](const CardChoice& c) { return c.kind == CardKind::Attr; });
-    if (allAttr && !mechPool.empty() && !out.empty()) out.back() = drawFrom(mechPool);
+    // 保底 2：前 4 级且武器 < 3 把 → 至少 1 张武器卡
+    if (!hasWeapon && mLevel <= 4 && mWeapons.equipped < 3 && !weaponPool.empty() && !out.empty()) {
+        out.back() = drawFrom(weaponPool);
+        hasWeapon = true;
+    }
+    if (hasWeapon) mZoneWeaponOffered = true;
 
     return out;
 }
 
-void Game::applyCard(const CardChoice& card) {
-    if (card.kind == CardKind::Weapon) return;   // 武器卡走 beginWeaponAcquire
-    if (!card.def) return;
-    const CardEffect& e = card.def->effect;
-    mMods.dmgMul *= e.dmgMul;
-    mMods.rateMul *= e.rateMul;
-    mMods.critAdd += e.critAdd;
-    mMods.critMul += e.critMul;
-    mMods.accuracyMul *= e.accuracyMul;
-    if (e.maxHp > 0.0f) {
-        mPlayer.maxHp += e.maxHp;
-        healPlayer(e.maxHp);
+bool Game::tryApplyCard(const CardChoice& card) {
+    if (card.kind == CardKind::Weapon) return false;   // 武器卡走 beginWeaponAcquire
+    if (!card.def) return false;
+
+    if (card.kind == CardKind::Mech) {
+        const bool owned = std::any_of(mOwnedMech.begin(), mOwnedMech.end(),
+                                       [&](const std::string& id) { return id == card.def->id; });
+        if (owned) return false;   // 机制卡唯一
+        mOwnedMech.push_back(card.def->id);
+        applyItemEffect(*card.def, 1);
+        return true;
     }
-    mMods.healPerRoom += e.healPerRoom;
+
+    const int idx = itemIndex(*card.def);
+    if (idx < 0) return false;
+    if (idx >= static_cast<int>(mItemStacks.size())) mItemStacks.resize(passiveItems().size(), 0);
+    if (mItemStacks[static_cast<size_t>(idx)] >= card.def->stackMax) return false;
+    ++mItemStacks[static_cast<size_t>(idx)];
+    applyItemEffect(*card.def, mItemStacks[static_cast<size_t>(idx)]);
+    return true;
+}
+
+void Game::applyCard(const CardChoice& card) { (void)tryApplyCard(card); }
+
+void Game::applyItemEffect(const CardDef& def, int totalStacks) {
+    (void)totalStacks;   // 每层加的增量都相同，直接按层累加（GDD v0.8 §4.3）
+    const CardEffect& e = def.effect;
+    mMods.dmgAdd += e.dmgAdd;
+    mMods.rateAdd += e.rateAdd;
+    mMods.critAdd += e.critAdd;
+    mMods.critMul += e.critMulAdd;
+    mMods.accuracyAdd += e.accuracyAdd;
+    if (e.maxHp > 0.0f) mPlayer.maxHp += e.maxHp;
+    if (e.healNow > 0.0f) healPlayer(e.healNow);
     mMods.shieldMax += e.shieldMax;
-    mMods.dmgReduce = std::min(0.85f, mMods.dmgReduce + e.dmgReduce);
-    mMods.windowAdd += e.window;
-    mMods.xpMul *= e.xpMul;
-    if (e.lowHpDmg > 1.0f) mMods.lowHpDmg = std::max(mMods.lowHpDmg, e.lowHpDmg);
-    mMods.areaMul *= e.areaMul;
-    mMods.eliteMul *= e.eliteMul;
+    mMods.dmgReduce = std::min(0.50f, mMods.dmgReduce + e.dmgReduce);
+    mMods.windowAdd += e.windowAdd;
+    mMods.xpAdd += e.xpAdd;
+    mMods.currencyAdd += e.currencyAdd;
+    mMods.areaAdd += e.areaAdd;
+    mMods.eliteAdd += e.eliteAdd;
     mMods.pickupRangeAdd += e.pickupRange;
+    mMods.shopDiscount = std::min(0.32f, mMods.shopDiscount + e.shopDiscount);
+    mMods.rerollDiscount = std::min(0.45f, mMods.rerollDiscount + e.rerollDiscount);
+    mMods.shopLuck += e.shopLuck;
+    mMods.interest += e.interest;
+    mMods.freeShopRerolls += e.freeReroll;
+    if (e.goldNow > 0) mCurrency += e.goldNow;
+    if (e.lowHpDmg > 1.0f) mMods.lowHpDmg = std::max(mMods.lowHpDmg, e.lowHpDmg);
 }
 
 void Game::finishCurrentCard() {

@@ -19,7 +19,9 @@ struct GameParams {
     int   magSize        = 24;
     float reloadTime     = 1.1f;
     float spreadDeg      = 0.9f;
-    float playerMaxHp    = 190.0f;   // GDD v0.5：三层生命 ×4.40 的基准
+    float playerMaxHp    = 120.0f;   // GDD v0.8：开局最大生命 120
+    float hpPerLevel     = 4.0f;     // 每级上限 +4，并直接补满这 4 点
+    float levelHealFrac  = 0.15f;    // 升级时额外回复「已损失生命」的 15%
     float dashCooldown   = 1.0f;
     float dashInvuln     = 0.25f;
     float dashDuration   = 0.16f;
@@ -66,13 +68,12 @@ struct GameParams {
     float laserRange         = 45.0f;
 
     // —— 成长循环（GDD v0.5 B 方案）——
-    int   startSlots      = 2;      // LV1 起手槽数；每 3 级 +1，LV13 满 6
+    int   startSlots      = 6;      // GDD v0.8：6 槽开局全开，起手 rifle + pistol
     int   tierCap         = 3;      // T1–T3 封顶
-    float xpBase          = 140.0f; // 升级所需经验 = xpBase + xpPerLevel × (等级-1)（GDD v0.6）
+    float xpBase          = 140.0f; // 升级所需经验 = xpBase + xpPerLevel × (等级-1)
     float xpPerLevel      = 14.0f;
     float reinforceXpMul  = 0.60f;  // 增援经验只给 60%
-    float layerSupply     = 0.32f;  // 精英房通关后层间补给（生命上限比例）
-    float bossSupply      = 0.40f;  // 首领房前补给
+    // GDD v0.8 §2.2：删除每房回血 / 层间补给 / 首领前补给，改为进节点回满
     float waveGap         = 1.5f;   // 精英房两波之间的缓冲
     int   maxReinforce    = 2;      // 单房最多补刷次数
     float reinforceRatio  = 0.5f;   // 补刷编制比例

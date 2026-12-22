@@ -398,16 +398,19 @@ void testXpUpgradeCards() {
 
     const RunMods modsBefore = f.game->mods();
     const int equippedBefore = f.game->weapons().equipped;
+    const float modsMaxHpBefore = f.game->player().maxHp;
     f.game->chooseCard(0);
     const bool closed = !f.game->cardOpen() && f.game->cardsTaken() == 1;
-    const bool applied = f.game->mods().dmgMul != modsBefore.dmgMul ||
+    const bool applied = f.game->mods().dmgAdd != modsBefore.dmgAdd ||
                          f.game->mods().critAdd != modsBefore.critAdd ||
-                         f.game->mods().rateMul != modsBefore.rateMul ||
+                         f.game->mods().rateAdd != modsBefore.rateAdd ||
                          f.game->weapons().equipped != equippedBefore ||
                          f.game->weapons().slots[0].tier != 1 ||
-                         f.game->mods().areaMul != modsBefore.areaMul ||
-                         f.game->mods().eliteMul != modsBefore.eliteMul ||
-                         f.game->mods().xpMul != modsBefore.xpMul;
+                         f.game->mods().areaAdd != modsBefore.areaAdd ||
+                         f.game->mods().eliteAdd != modsBefore.eliteAdd ||
+                         f.game->mods().xpAdd != modsBefore.xpAdd ||
+                         f.game->mods().pickupRangeAdd != modsBefore.pickupRangeAdd ||
+                         f.game->player().maxHp != modsMaxHpBefore;
 
     const bool ok = xpGained && opened && cardCount == 3 && levelAfter == 2 && paused && closed && applied;
     check("掉落→拾取→升级→三选一", ok,
@@ -495,21 +498,44 @@ void testWeaponSlots() {
           cycleOk ? "是" : "否");
 }
 
-// 13. 槽位解锁：LV1 2 槽，每 3 级 +1，LV13 满 6
+// 13. 6 槽开局全开：起手 rifle + pistol + 4 空槽；空槽直接装；槽位不随等级变化
 void testSlotUnlock() {
-    GameParams p;
-    const int lv[7] = {1, 3, 4, 7, 10, 13, 20};
-    const int expect[7] = {2, 2, 3, 4, 5, 6, 6};
-    bool ok = true;
-    char detail[256] = {0};
-    size_t off = 0;
-    for (int i = 0; i < 7; ++i) {
-        const int got = maxSlotsForLevel(lv[i], p);
-        if (got != expect[i]) ok = false;
-        off += static_cast<size_t>(
-            std::snprintf(detail + off, sizeof(detail) - off, "LV%d→%d%s", lv[i], got, i == 6 ? "" : " "));
+    Fixture f;
+    bool six = f.game->unlockedSlots() == kMaxSlots;
+    const bool starters = f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
+                          f.game->weapons().slots[1].weaponId == static_cast<int>(WeaponId::Pistol);
+    int empty = 0;
+    for (int i = 0; i < kMaxSlots; ++i) {
+        if (!f.game->weapons().slots[i].occupied()) ++empty;
     }
-    check("槽位随等级解锁", ok, "%s（要求 LV1=2, LV4=3, LV7=4, LV10=5, LV13=6）", detail);
+    bool levelFree = true;
+    const int lv[4] = {1, 4, 7, 13};
+    for (int i = 0; i < 4; ++i) levelFree = levelFree && maxSlotsForLevel(lv[i], f.params) == kMaxSlots;
+
+    // 空槽直接装：商店买武器（有空槽位）不弹替换面板，直接落进槽 3
+    f.game->debugAddCurrency(600);
+    f.game->debugOpenShop();
+    int wi = -1;
+    for (int tries = 0; tries < 80 && wi < 0; ++tries) {
+        for (int i = 0; i < 4; ++i) {
+            const ShopItem& it = f.game->shopItems()[i];
+            if (it.kind == ShopItemKind::Weapon && !it.sold && it.action == 0) {
+                wi = i;
+                break;
+            }
+        }
+        if (wi < 0) f.game->debugOpenShop();
+    }
+    const int incoming = wi >= 0 ? f.game->shopItems()[wi].weaponId : -1;
+    const bool bought = wi >= 0 && f.game->buyShopItem(wi);
+    const bool autoFilled = bought && !f.game->replaceOpen() &&
+                            f.game->weapons().slots[2].weaponId == incoming;
+
+    const bool ok = six && starters && empty == 4 && levelFree && autoFilled;
+    check("6 槽开局全开 / 起手 2 把 / 空槽直接装", ok,
+          "槽位 %d/6=%s，起手 rifle+pistol=%s，空槽 %d 个，LV1/4/7/13 都是 6 槽=%s，空槽购买直接装填=%s",
+          f.game->unlockedSlots(), six ? "是" : "否", starters ? "是" : "否", empty, levelFree ? "是" : "否",
+          autoFilled ? "是" : "否");
 }
 
 // 14. 自动锁敌：未选中的槽自动开火，选中槽只吃左键
@@ -704,16 +730,14 @@ void testAllWeaponsDealDamage() {
           failed[0] ? "，首个失败：" : "", failed);
 }
 
-// 20. 卡池：三张不重复、有空槽必出武器卡、T3 满阶不再出
+// 20. 卡池（GDD v0.8 §1.3 / §4.5）：3 张不重复、每层保底 1 张武器卡、T3 满阶不再出
 void testCardPool() {
-    Fixture f;
-    f.game->debugSetLevel(13);   // 6 槽全解锁，只装了 2 把 → 有空槽
-
-    bool alwaysWeapon = true;
-    bool distinct = true;
+    bool zoneGuarantee = true;
     bool sizeOk = true;
-    for (int i = 0; i < 40; ++i) {
-        const std::vector<CardChoice> cards = f.game->debugRollCardsNow();
+    bool distinct = true;
+    for (int i = 0; i < 20; ++i) {
+        Fixture g;   // 每层首抽：mZoneWeaponOffered = false
+        const std::vector<CardChoice> cards = g.game->debugRollCardsNow();
         if (cards.size() != 3) sizeOk = false;
         bool hasWeapon = false;
         for (size_t a = 0; a < cards.size(); ++a) {
@@ -722,10 +746,11 @@ void testCardPool() {
                 if (cards[a].name == cards[b].name) distinct = false;
             }
         }
-        if (!hasWeapon) alwaysWeapon = false;
+        if (!hasWeapon) zoneGuarantee = false;
     }
 
     // T3 封顶：把步枪升到 T3，卡池里不再出现步枪卡
+    Fixture f;
     f.game->debugEquipWeapon(0, WeaponId::Rifle, 2);
     bool rifleCardSeen = false;
     for (int i = 0; i < 60; ++i) {
@@ -734,9 +759,9 @@ void testCardPool() {
         }
     }
 
-    const bool ok = sizeOk && distinct && alwaysWeapon && !rifleCardSeen;
-    check("卡池：3 张 / 空槽保底 / T3 封顶", ok, "三张齐全=%s，不重复=%s，有空槽必出武器卡=%s，T3 步枪不再出现=%s",
-          sizeOk ? "是" : "否", distinct ? "是" : "否", alwaysWeapon ? "是" : "否", rifleCardSeen ? "否" : "是");
+    const bool ok = sizeOk && distinct && zoneGuarantee && !rifleCardSeen;
+    check("卡池：3 张 / 每层武器保底 / T3 封顶", ok, "三张齐全=%s，不重复=%s，每层首次抽卡必含武器=%s，T3 步枪不再出现=%s",
+          sizeOk ? "是" : "否", distinct ? "是" : "否", zoneGuarantee ? "是" : "否", rifleCardSeen ? "否" : "是");
 }
 
 // 21. 精英房两波：第一波清完 1.5s 后出精英
@@ -839,14 +864,14 @@ void testPickupDrop() {
     const auto& pickups = f.game->pickups();
     const bool one = pickups.size() == 1;
     const float xp = one ? pickups[0].xp : 0.0f;
-    const int cur = one ? pickups[0].currency : 0;
-    const bool notYet = f.game->xp() <= 0.01f && f.game->currency() == 0;
+    const float gold = one ? pickups[0].gold : 0.0f;
+    const bool notYet = f.game->xp() <= 0.01f && f.game->currency() == economyTuning().startGold;
     const bool near = one && glm::distance(glm::vec2(pickups[0].pos.x, pickups[0].pos.z),
                                            glm::vec2(0.0f, -1.0f)) < 1.2f;
 
-    const bool ok = one && std::abs(xp - 16.0f) < 0.01f && cur == 3 && notYet && near;
-    check("击杀掉落经验/货币", ok, "掉落 %d 个，经验 %.0f，货币 %d（GDD v0.6：16/3），拾取前经验 %.0f，落点在 1.2m 内=%s",
-          static_cast<int>(pickups.size()), xp, cur, f.game->xp(), near ? "是" : "否");
+    const bool ok = one && std::abs(xp - 16.0f) < 0.01f && std::abs(gold - 2.4f) < 0.01f && notYet && near;
+    check("击杀掉落经验/货币", ok, "掉落 %d 个，经验 %.0f，货币 %.1f（GDD v0.8：16/2.4），拾取前经验 %.0f，落点在 1.2m 内=%s",
+          static_cast<int>(pickups.size()), xp, static_cast<double>(gold), f.game->xp(), near ? "是" : "否");
 }
 
 // 26. 吸附与拾取：进入磁吸半径后被吸走，经验与货币同时增加
@@ -857,16 +882,17 @@ void testPickupMagnet() {
 
     bool attracted = false;
     int frames = 0;
+    const int startGold = f.game->currency();
     while (f.game->pickupsAlive() > 0 && frames < 180) {
         f.game->update(kDt, GameInput{});
         if (!f.game->pickups().empty() && f.game->pickups()[0].attracted) attracted = true;
         ++frames;
     }
     const bool collected = f.game->pickupsAlive() == 0;
-    const bool ok = attracted && collected && std::abs(f.game->xp() - 30.0f) < 0.01f && f.game->currency() == 15 &&
-                    frames < 90;
-    check("吸附 / 拾取同步加经验货币", ok, "第 %d 帧拾取（<90 帧），吸附=%s，经验 %.0f，货币 %d", frames,
-          attracted ? "是" : "否", f.game->xp(), f.game->currency());
+    const bool ok = attracted && collected && std::abs(f.game->xp() - 30.0f) < 0.01f &&
+                    f.game->currency() - startGold == 15 && frames < 90;
+    check("吸附 / 拾取同步加经验货币", ok, "第 %d 帧拾取（<90 帧），吸附=%s，经验 %.0f，货币 +%d", frames,
+          attracted ? "是" : "否", f.game->xp(), f.game->currency() - startGold);
 }
 
 // 27. 超时消失：远离玩家的掉落物到期清掉，不无限堆积
@@ -903,7 +929,7 @@ void testPickupMagnetRange() {
     }
     const bool collected = f.game->pickupsAlive() == 0;
     const bool closer = zAfterFirst > -1.0f;
-    const bool credited = f.game->currency() == 5;
+    const bool credited = f.game->currency() - economyTuning().startGold == 5;
 
     // 8.0m：范围外，不吸附也不移动
     Fixture g;
@@ -924,25 +950,26 @@ void testPickupMagnetRange() {
 
     const bool ok = inRange && pulled && closer && collected && credited && stayed && ranged && frames < 180;
     check("磁吸范围 6.5m / 范围外不动", ok,
-          "半径 %.1fm，6m 处首帧吸附=%s 第 %d 帧收入=%s 货币 %d，8m 处静止=%s，+1m 后 7m 吸附=%s", radius,
-          pulled ? "是" : "否", frames, collected ? "是" : "否", f.game->currency(), stayed ? "是" : "否",
-          ranged ? "是" : "否");
+          "半径 %.1fm，6m 处首帧吸附=%s 第 %d 帧收入=%s 货币 +%d，8m 处静止=%s，+1m 后 7m 吸附=%s", radius,
+          pulled ? "是" : "否", frames, collected ? "是" : "否",
+          f.game->currency() - economyTuning().startGold, stayed ? "是" : "否", ranged ? "是" : "否");
 }
 
-// 27c. 货币获取属性：拾取货币按 currencyMul 结算（属性面板展示的就是这个值）
+// 27c. 货币获取属性：拾取货币按 (1 + currencyAdd) 结算（属性面板展示的就是这个值）
 void testCurrencyMul() {
     Fixture f;
     f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
-    f.game->debugMods().currencyMul = 2.0f;
+    const int start = f.game->currency();
+    f.game->debugMods().currencyAdd = 1.0f;
     f.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, 4.2f), 0.0f, 3);   // 0.8m，已在收入半径内
     int frames = 0;
     while (f.game->pickupsAlive() > 0 && frames < 60) {
         f.game->update(kDt, GameInput{});
         ++frames;
     }
-    const bool ok = f.game->currency() == 6 && frames <= 2;
-    check("货币获取属性 x2", ok, "核心 3 货币 ×%.1f → 实得 %d（%d 帧）", f.game->mods().currencyMul,
-          f.game->currency(), frames);
+    const bool ok = f.game->currency() - start == 6 && frames <= 2;
+    check("货币获取属性 +100%", ok, "核心 3 货币 ×%.1f → 实得 %d（%d 帧）", f.game->mods().currencyMul(),
+          f.game->currency() - start, frames);
 }
 
 // 27d. 升级三选一刷新：4/6 递增、每次升级最多 2 次、每次升级重置、货币不足拒绝
@@ -975,62 +1002,67 @@ void testCardReroll() {
     const int priceReset = f.game->cardRerollPrice();
     const int rerollsReset = f.game->cardRerolls();
 
-    // 货币不足（3 < 4）→ 拒绝且不扣钱
-    f.game->debugAddCurrency(-f.game->currency() + 3);
+    // 货币不足（2 < 3）→ 拒绝且不扣钱
+    f.game->debugAddCurrency(-f.game->currency() + 2);
     const int poorBefore = f.game->currency();
     const bool denied = !f.game->rerollCards();
     const bool notDebited = f.game->currency() == poorBefore;
 
-    const bool ok = opened && price0 == 4 && rerolls0 == 0 && r1 && p1 == 6 && c1 == currency0 - 4 && r2 && p2 == 9 &&
-                    c2 == currency0 - 10 && threeCards && rerollsNow == 2 && limited && closed && reopened &&
-                    priceReset == 4 && rerollsReset == 0 && denied && notDebited;
-    check("升级刷新 4/6 上限 2 次与重置", ok,
-          "价格 %d→%d→%d（GDD v0.7：4/6/9/13/20/28），共扣 %d，3 张=%s，第 3 次被上限拦住=%s，新升级重置=%s，不足 3<4 拒绝=%s",
+    const bool ok = opened && price0 == 3 && rerolls0 == 0 && r1 && p1 == 5 && c1 == currency0 - 3 && r2 && p2 == 8 &&
+                    c2 == currency0 - 8 && threeCards && rerollsNow == 2 && limited && closed && reopened &&
+                    priceReset == 3 && rerollsReset == 0 && denied && notDebited;
+    check("升级刷新 3/5 上限 2 次与重置", ok,
+          "价格 %d→%d→%d（GDD v0.8：3/5/8/12/18/26），共扣 %d，3 张=%s，第 3 次被上限拦住=%s，新升级重置=%s，不足 2<3 拒绝=%s",
           price0, p1, p2, currency0 - c2, threeCards ? "是" : "否", limited ? "是" : "否",
-          (priceReset == 4 && rerollsReset == 0) ? "是" : "否", (denied && notDebited) ? "是" : "否");
+          (priceReset == 3 && rerollsReset == 0) ? "是" : "否", (denied && notDebited) ? "是" : "否");
 }
 
-// 27d2. 拾取范围卡（GDD v0.7 §1.4）：磁力线圈 +1.5m、引力场 +2.5m 且经验 +5%
+// 27d2. 拾取范围道具（GDD v0.8 §4.2）：磁力线圈 +0.8m、磁吸核心 +1m 且命中 +3%
 void testPickupRangeCards() {
     Fixture f;
     f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
     const float base = f.game->pickupMagnetRadius();
-    const bool m = f.game->debugApplyAttrCard("magnet");
+    const bool m = f.game->debugApplyItem("i_magnet");
     const float afterMagnet = f.game->pickupMagnetRadius();
-    const bool g = f.game->debugApplyAttrCard("gravity");
-    const float afterGravity = f.game->pickupMagnetRadius();
-    const float xpMul = f.game->mods().xpMul;
+    const bool g = f.game->debugApplyItem("i_magnetcore");
+    const float afterCore = f.game->pickupMagnetRadius();
+    const float accAdd = f.game->mods().accuracyAdd;
 
-    // 10.5m 处不吸（超出 +4m），10.0m 处吸
+    // 8.2m 处：只叠磁力线圈吸不到，再叠磁吸核心才吸得到
     Fixture h;
     h.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
-    h.game->debugApplyAttrCard("magnet");
-    h.game->debugApplyAttrCard("gravity");
-    h.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, -5.0f), 0.0f, 1);   // 10.0m
+    h.game->debugApplyItem("i_magnet");
+    h.game->debugApplyItem("i_magnetcore");
+    h.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, -3.2f), 0.0f, 1);   // 8.2m
     h.game->update(kDt, GameInput{});
     const bool pulledFar = !h.game->pickups().empty() && h.game->pickups()[0].attracted;
 
-    const bool ok = m && g && std::abs(base - 6.5f) < 0.01f && std::abs(afterMagnet - 8.0f) < 0.01f &&
-                    std::abs(afterGravity - 10.5f) < 0.01f && std::abs(xpMul - 1.05f) < 0.001f && pulledFar;
-    check("拾取范围卡 +1.5 / +2.5m", ok, "基准 %.1fm → 磁力线圈 %.1fm → 引力场 %.1fm（经验 ×%.2f），10m 处首帧吸附=%s", base,
-          afterMagnet, afterGravity, xpMul, pulledFar ? "是" : "否");
+    const bool ok = m && g && std::abs(base - 6.5f) < 0.01f && std::abs(afterMagnet - 7.3f) < 0.01f &&
+                    std::abs(afterCore - 8.3f) < 0.01f && std::abs(accAdd - 0.03f) < 0.001f && pulledFar;
+    check("拾取范围道具 +0.8 / +1.0m", ok, "基准 %.1fm → 磁力线圈 %.1fm → 磁吸核心 %.1fm（命中 +%.0f%%），8.2m 处首帧吸附=%s",
+          base, afterMagnet, afterCore, accAdd * 100.0f, pulledFar ? "是" : "否");
 }
 
-// 27e. 默认输入：指针默认锁定（vncMouseMode 关）、磁吸/收入/寿命/刷新价集中配置
+// 27e. 默认输入与数值表：指针默认锁定、开局 20 货币、2.4/核心、刷新价 6 起
 void testInputDefaults() {
     GameParams p;
     const EconomyTuning& t = economyTuning();
-    const int expect[6] = {4, 6, 9, 13, 20, 28};
+    const int expect[6] = {3, 5, 8, 12, 18, 26};
     bool prices = true;
     for (int i = 0; i < 6; ++i) prices = prices && t.cardRerollPrices[i] == expect[i] && cardRerollPriceFor(i) == expect[i];
-    const bool ok = !p.vncMouseMode && t.magnetRadius >= 6.0f && t.magnetRadius <= 8.0f &&
-                    std::abs(t.collectRadius - 1.8f) < 0.01f && std::abs(t.lifetime - 45.0f) < 0.01f && prices &&
-                    t.cardRerollMaxPerLevel == 2 && std::abs(t.attractSpeed - 14.0f) < 0.01f &&
-                    t.cardRerollPrices[0] < t.rerollPrices[0];
+    const int shopExpect[6] = {6, 10, 15, 22, 32, 46};
+    bool shopPrices = true;
+    for (int i = 0; i < 6; ++i) shopPrices = shopPrices && rerollPriceFor(i) == shopExpect[i];
+    const bool ok = !p.vncMouseMode && std::abs(p.playerMaxHp - 120.0f) < 0.01f && t.magnetRadius >= 6.0f &&
+                    t.magnetRadius <= 8.0f && std::abs(t.collectRadius - 1.8f) < 0.01f &&
+                    std::abs(t.lifetime - 45.0f) < 0.01f && prices && shopPrices && t.startGold == 20 &&
+                    std::abs(t.currencyPerCore - 2.4f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
+                    std::abs(t.attractSpeed - 14.0f) < 0.01f && t.cardRerollPrices[0] < t.rerollPrices[0];
     check("默认锁定鼠标 / 数值表", ok,
-          "VNC 模式默认=%s，磁吸 %.1fm 初速 %.0fm/s，收入 %.1fm，寿命 %.0fs，刷新 4/6/9/13/20/28 上限 %d，4 < 商店 8=%s",
-          p.vncMouseMode ? "开" : "关", t.magnetRadius, t.attractSpeed, t.collectRadius, t.lifetime,
-          t.cardRerollMaxPerLevel, (t.cardRerollPrices[0] < t.rerollPrices[0]) ? "是" : "否");
+          "VNC 模式默认=%s，开局生命 120=%s，货币 %d，每核心 %.1f，磁吸 %.1fm，寿命 %.0fs，商店刷新 6/10/15/22/32/46=%s，三选一 3/5/8/12/18/26=%s",
+          p.vncMouseMode ? "开" : "关", std::abs(p.playerMaxHp - 120.0f) < 0.01f ? "是" : "否", t.startGold,
+          static_cast<double>(t.currencyPerCore), t.magnetRadius, t.lifetime, shopPrices ? "是" : "否",
+          prices ? "是" : "否");
 }
 
 // 28. 清房弹商店：4 件商品、购买扣钱生效、售罄后不可重复购买
@@ -1050,29 +1082,36 @@ void testShopBuy() {
     f.game->debugAddCurrency(600);
     const int currencyBefore = f.game->currency();
 
-    // 找一件买得起的属性/机制卡，验证效果立即生效
+    // 找一件买得起的道具/机制/消耗品，验证效果立即生效
     int attrIndex = -1;
     for (int i = 0; i < 4; ++i) {
-        if (f.game->shopItems()[i].kind == ShopItemKind::Attr ||
-            f.game->shopItems()[i].kind == ShopItemKind::Mech) {
+        if (f.game->shopItems()[i].kind == ShopItemKind::Item ||
+            f.game->shopItems()[i].kind == ShopItemKind::Mech ||
+            f.game->shopItems()[i].kind == ShopItemKind::Supply) {
             attrIndex = i;
             break;
         }
     }
     const RunMods before = f.game->mods();
+    const float maxHpBefore = f.game->player().maxHp;
+    const float hpBeforeBuy = f.game->player().hp;
     int price = 0;
     bool changed = false;
     if (attrIndex >= 0) {
         price = f.game->shopItems()[attrIndex].price;
         changed = f.game->buyShopItem(attrIndex);
         const RunMods& after = f.game->mods();
-        changed = changed && (after.dmgMul != before.dmgMul || after.rateMul != before.rateMul ||
+        changed = changed && (after.dmgAdd != before.dmgAdd || after.rateAdd != before.rateAdd ||
                               after.critAdd != before.critAdd || after.critMul != before.critMul ||
-                              after.accuracyMul != before.accuracyMul || after.xpMul != before.xpMul ||
-                              after.areaMul != before.areaMul || after.eliteMul != before.eliteMul ||
-                              after.shieldMax != before.shieldMax || after.dmgReduce != before.dmgReduce ||
-                              after.healPerRoom != before.healPerRoom || after.windowAdd != before.windowAdd ||
-                              after.lowHpDmg != before.lowHpDmg || f.game->player().maxHp != 190.0f);
+                              after.accuracyAdd != before.accuracyAdd || after.xpAdd != before.xpAdd ||
+                              after.currencyAdd != before.currencyAdd || after.areaAdd != before.areaAdd ||
+                              after.eliteAdd != before.eliteAdd || after.shieldMax != before.shieldMax ||
+                              after.dmgReduce != before.dmgReduce || after.windowAdd != before.windowAdd ||
+                              after.pickupRangeAdd != before.pickupRangeAdd || after.shopDiscount != before.shopDiscount ||
+                              after.rerollDiscount != before.rerollDiscount || after.interest != before.interest ||
+                              after.shopLuck != before.shopLuck || after.freeShopRerolls != before.freeShopRerolls ||
+                              after.lowHpDmg != before.lowHpDmg ||
+                              f.game->player().maxHp != maxHpBefore || f.game->player().hp != hpBeforeBuy);
     }
     const bool soldOut = attrIndex >= 0 && f.game->shopItems()[attrIndex].sold;
     const bool debited = f.game->currency() == currencyBefore - price;
@@ -1102,9 +1141,9 @@ void testShopReroll() {
         if (f.game->shopItems()[i].sold) soldReset = false;
     }
 
-    const bool ok = ok1 && ok2 && firstPrice == 8 && secondPrice == 12 && thirdPrice == 18 &&
+    const bool ok = ok1 && ok2 && firstPrice == 6 && secondPrice == 10 && thirdPrice == 15 &&
                     afterFirst == before - firstPrice && soldReset;
-    check("商店刷新 / 涨价", ok, "刷新价 %d→%d→%d（GDD v0.6：8/12/18/27/40/60），第一次扣 %d 货币，刷新后重新上架=%s",
+    check("商店刷新 / 涨价", ok, "刷新价 %d→%d→%d（GDD v0.8：6/10/15/22/32/46），第一次扣 %d 货币，刷新后重新上架=%s",
           firstPrice, secondPrice, thirdPrice, before - afterFirst, soldReset ? "是" : "否");
 }
 
@@ -1114,7 +1153,8 @@ void testWeaponReplace() {
     auto findWeaponItem = [](Fixture& fx) -> int {
         for (int tries = 0; tries < 60; ++tries) {
             for (int i = 0; i < 4; ++i) {
-                if (fx.game->shopItems()[i].kind == ShopItemKind::Weapon && !fx.game->shopItems()[i].sold) return i;
+                const ShopItem& it = fx.game->shopItems()[i];
+                if (it.kind == ShopItemKind::Weapon && !it.sold && it.action == 2) return i;
             }
             fx.game->debugOpenShop();
         }
@@ -1166,13 +1206,23 @@ void testWeaponReplace() {
     g.game->debugEquipWeapon(0, WeaponId::Rifle, 0);
     g.game->debugAddCurrency(600);
     g.game->debugOpenShop();
-    const int gIndex = findWeaponItem(g);
+    int gIndex = -1;
+    for (int tries = 0; tries < 80 && gIndex < 0; ++tries) {
+        for (int i = 0; i < 4; ++i) {
+            const ShopItem& it = g.game->shopItems()[i];
+            if (it.kind == ShopItemKind::Weapon && !it.sold && it.action == 0) {
+                gIndex = i;
+                break;
+            }
+        }
+        if (gIndex < 0) g.game->debugOpenShop();
+    }
     const int gIncoming = gIndex >= 0 ? g.game->shopItems()[gIndex].weaponId : -1;
     const int gCurrency = g.game->currency();
     const int gPrice = gIndex >= 0 ? g.game->shopItems()[gIndex].price : 0;
     const bool bought = gIndex >= 0 && g.game->buyShopItem(gIndex);
-    const bool autoEquipped = g.game->weapons().slots[1].weaponId == gIncoming && !g.game->replaceOpen();
-    const bool autoCharged = g.game->currency() == gCurrency - gPrice;
+    const bool autoEquipped = bought && g.game->weapons().slots[1].weaponId == gIncoming && !g.game->replaceOpen();
+    const bool autoCharged = bought && g.game->currency() == gCurrency - gPrice;
 
     const bool ok = started && panel && notChargedYet && installed && charged && sold && closed && started2 &&
                     panel2 && refunded && stillBuyable && bought && autoEquipped && autoCharged;
@@ -1193,9 +1243,10 @@ void testReplaceInputPriority() {
     f.game->debugOpenShop();
 
     int weaponIndex = -1;
-    for (int tries = 0; tries < 60 && weaponIndex < 0; ++tries) {
+    for (int tries = 0; tries < 80 && weaponIndex < 0; ++tries) {
         for (int i = 0; i < 4; ++i) {
-            if (f.game->shopItems()[i].kind == ShopItemKind::Weapon && !f.game->shopItems()[i].sold) {
+            const ShopItem& it = f.game->shopItems()[i];
+            if (it.kind == ShopItemKind::Weapon && !it.sold && it.action == 2) {
                 weaponIndex = i;
                 break;
             }
@@ -1247,10 +1298,190 @@ void testEnemyPathing() {
           f.game->stats().damageTaken);
 }
 
+// 32. 血量成长（GDD v0.8 §2）：开局 120、升级 +4 并补血、进节点回满、房内不自动回血
+void testHealthGrowth() {
+    Fixture f;
+    const float startMax = f.game->player().maxHp;
+    const float startHp = f.game->player().hp;
+
+    // 掉到 60 再升一级：上限 +4，先补 4 点，再回已损失（60）的 15% → 60+4+9 = 73
+    f.game->debugSetHp(60.0f);
+    f.game->debugAddXp(f.game->xpNeed());
+    const float lv2Max = f.game->player().maxHp;
+    const float lv2Hp = f.game->player().hp;
+    const bool grown = std::abs(lv2Max - startMax - 4.0f) < 0.01f && std::abs(lv2Hp - 73.0f) < 0.01f;
+
+    // 进入下一个节点：生命回满、护盾重置
+    f.game->debugEnableRooms(true);
+    f.game->debugSetHp(37.0f);
+    f.game->debugStartRoom(1);
+    const bool refilled = std::abs(f.game->player().hp - f.game->player().maxHp) < 0.01f;
+    const bool shieldReset = std::abs(f.game->player().shield - f.game->mods().shieldMax) < 0.01f;
+
+    // 房内不再有「每房回复」：跑 5 秒（无敌人）血量不变
+    f.game->debugEnableRooms(false);
+    f.game->debugSetHp(50.0f);
+    for (int i = 0; i < 300; ++i) f.game->update(kDt, GameInput{});
+    const bool noRegen = std::abs(f.game->player().hp - 50.0f) < 0.01f;
+
+    const bool ok = std::abs(startMax - 120.0f) < 0.01f && std::abs(startHp - 120.0f) < 0.01f && grown &&
+                    refilled && shieldReset && noRegen;
+    check("血量成长 120/LV+4/进节点回满", ok,
+          "开局 %.0f，LV2 上限 %.0f（+%.0f）残血 60→%.0f（应为 73），进节点回满=%s，护盾重置=%s，房内 5s 不掉不涨=%s",
+          startMax, lv2Max, lv2Max - startMax, lv2Hp, refilled ? "是" : "否", shieldReset ? "是" : "否",
+          noRegen ? "是" : "否");
+}
+
+// 33. 敌人伤害表（GDD v0.8 §2.3）：基础伤害 × 层伤害倍率
+void testEnemyDamageTable() {
+    const EnemyArchetype& grunt = enemyArchetype(EnemyType::Grunt);
+    const EnemyArchetype& shooter = enemyArchetype(EnemyType::Shooter);
+    const EnemyArchetype& bomber = enemyArchetype(EnemyType::Bomber);
+    const EnemyArchetype& shield = enemyArchetype(EnemyType::Shield);
+    const EnemyArchetype& elite = enemyArchetype(EnemyType::Elite);
+    const EnemyArchetype& boss = enemyArchetype(EnemyType::Boss);
+    const bool table = std::abs(grunt.damage - 9.0f) < 0.01f && std::abs(shooter.damage - 7.5f) < 0.01f &&
+                       std::abs(bomber.damage - 16.0f) < 0.01f && std::abs(shield.damage - 10.5f) < 0.01f &&
+                       std::abs(elite.damage - 11.0f) < 0.01f && std::abs(boss.damage - 6.4f) < 0.01f &&
+                       std::abs(boss.hp - 27000.0f) < 0.01f;
+    const bool zones = std::abs(zoneDef(0).hpMul - 1.45f) < 0.001f && std::abs(zoneDef(1).hpMul - 2.90f) < 0.001f &&
+                       std::abs(zoneDef(2).hpMul - 5.40f) < 0.001f && std::abs(zoneDef(1).dmgMul - 1.26f) < 0.001f &&
+                       std::abs(zoneDef(2).dmgMul - 1.46f) < 0.001f;
+
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(6);   // 第二层
+    f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(2.0f, 0.0f, -4.0f));
+    const float spawned = f.game->enemies().empty() ? 0.0f : f.game->enemies().back().damage;
+    const bool applied = std::abs(spawned - 9.0f * 1.26f) < 0.01f;
+
+    const bool ok = table && zones && applied;
+    check("敌人伤害表 / 三层血量", ok,
+          "突袭 %.1f 狙击 %.1f 自爆 %.0f 盾卫 %.1f 精英 %.0f 首领 %.1f（hp %.0f），层 hp %.2f/%.2f/%.2f，二层突袭实伤 %.2f",
+          static_cast<double>(grunt.damage), static_cast<double>(shooter.damage), static_cast<double>(bomber.damage),
+          static_cast<double>(shield.damage), static_cast<double>(elite.damage), static_cast<double>(boss.damage),
+          static_cast<double>(boss.hp), static_cast<double>(zoneDef(0).hpMul), static_cast<double>(zoneDef(1).hpMul),
+          static_cast<double>(zoneDef(2).hpMul), static_cast<double>(spawned));
+}
+
+// 34. 成长型商店：价格随节点、品质随层与刷新、首店购买力
+void testShopGrowth() {
+    const EconomyTuning& t = economyTuning();
+    const int p1Common = priceOfRarity(1, 1, 0.0f);
+    const int p18Common = priceOfRarity(1, 18, 0.0f);
+    const int p1Epic = priceOfRarity(3, 1, 0.0f);
+    const bool priceOk = p1Common <= 20 && p18Common >= 35 && p1Epic > p1Common;
+
+    const QualityWeights w1 = shopQualityWeights(0, 0, 0.0f);
+    const QualityWeights w1r3 = shopQualityWeights(0, 3, 0.0f);
+    const QualityWeights w1r4 = shopQualityWeights(0, 4, 0.0f);
+    const QualityWeights w2 = shopQualityWeights(1, 0, 0.0f);
+    const QualityWeights w3 = shopQualityWeights(2, 0, 0.0f);
+    const bool qualityOk = std::abs(w1.normal - 62.0f) < 0.01f && std::abs(w1.rare - 32.0f) < 0.01f &&
+                           std::abs(w1.epic - 6.0f) < 0.01f && std::abs(w1r3.normal - 41.0f) < 0.01f &&
+                           std::abs(w1r3.rare - 47.0f) < 0.01f && std::abs(w1r3.epic - 12.0f) < 0.01f &&
+                           std::abs(w1r4.epic - w1r3.epic) < 0.01f && w2.normal < w1.normal && w3.normal < w2.normal &&
+                           w3.epic > w2.epic;
+
+    // 首店购买力：跑真实第一房（清怪 → 增援 → 商店），统计可买件数
+    int samples = 300;
+    int atLeastOne = 0;
+    int totalBought = 0;
+    for (int s = 0; s < samples; ++s) {
+        Fixture f;
+        f.game->debugEnableRooms(true);
+        f.game->reset();
+        f.game->debugSetRng(0x1234567u + static_cast<unsigned>(s) * 2654435761u);
+        int guard = 0;
+        while (!f.game->shopOpen() && guard++ < 900) {
+            f.game->debugAutoResolve();
+            f.game->debugKillAll();
+            f.game->debugCollectPickups();
+            f.game->update(kDt, GameInput{});
+        }
+        if (!f.game->shopOpen()) continue;
+        int budget = f.game->currency();
+        int prices[4] = {0, 0, 0, 0};
+        for (int i = 0; i < 4; ++i) prices[i] = f.game->shopItems()[i].price;
+        std::sort(prices, prices + 4);
+        int bought = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (prices[i] <= budget) {
+                budget -= prices[i];
+                ++bought;
+            }
+        }
+        if (bought >= 1) ++atLeastOne;
+        totalBought += bought;
+    }
+    const float rate = static_cast<float>(atLeastOne) / static_cast<float>(samples);
+    const float avg = static_cast<float>(totalBought) / static_cast<float>(samples);
+
+    const bool ok = priceOk && qualityOk && rate >= 0.90f && avg >= 1.2f;
+    check("成长型商店：价格/品质/首店购买力", ok,
+          "第1店普通 %d（≤20），第18店普通 %d（≥35），史诗 %d；品质 62/32/6 → 刷新3次 41/47/12（第4次不再提）→ 二层 %.0f/%.0f/%.0f；首店 %.0f%% 能买≥1 件，平均 %.2f 件",
+          p1Common, p18Common, p1Epic, static_cast<double>(w2.normal), static_cast<double>(w2.rare),
+          static_cast<double>(w2.epic), static_cast<double>(rate * 100.0f), static_cast<double>(avg));
+}
+
+// 35. 被动道具：25 件分类 / 加法叠加 / 层数上限后不再进池
+void testItemStacks() {
+    const auto& items = passiveItems();
+    int byCat[4] = {0, 0, 0, 0};
+    for (const CardDef& d : items) {
+        const int c = static_cast<int>(d.cat);
+        if (c >= 0 && c < 4) ++byCat[c];
+    }
+    const bool counts = items.size() == 25 && byCat[0] == 8 && byCat[1] == 6 && byCat[2] == 6 && byCat[3] == 5;
+
+    Fixture f;
+    for (int i = 0; i < 4; ++i) f.game->debugApplyItem("i_dmg");
+    const float add4 = f.game->mods().dmgAdd;
+    const bool additive = std::abs(add4 - 0.28f) < 0.001f;   // 加法 4×7%，不是 1.07^4
+    // 叠到上限 10 层后再加不生效
+    for (int i = 0; i < 10; ++i) f.game->debugApplyItem("i_dmg");
+    const int stacks = f.game->itemStackCount("i_dmg");
+    const float addCap = f.game->mods().dmgAdd;
+    const bool capped = stacks == 10 && std::abs(addCap - 0.70f) < 0.001f;
+    // 满层不再进池
+    bool sawCapped = false;
+    for (int i = 0; i < 200; ++i) {
+        for (const CardChoice& c : f.game->debugRollCardsNow()) {
+            if (c.def && std::string(c.def->id) == "i_dmg") sawCapped = true;
+        }
+    }
+    // 不同道具叠加仍是加法（弹头镀层 10 层 + 燃烧涂层 1 层）
+    f.game->debugApplyItem("i_burn");
+    const bool crossAdd = std::abs(f.game->mods().areaAdd - 0.08f) < 0.001f;
+
+    const bool ok = counts && additive && capped && !sawCapped && crossAdd;
+    check("25 件道具 / 加法叠加 / 层数上限", ok,
+          "道具 %zu 件（攻击 %d / 防御 %d / 功能 %d / 经济 %d），4 层弹头镀层伤害 +%.0f%%（加法），10 层封顶=%s，满层不再进池=%s",
+          items.size(), byCat[0], byCat[1], byCat[2], byCat[3], static_cast<double>(add4 * 100.0f), capped ? "是" : "否",
+          sawCapped ? "否" : "是");
+}
+
+// 36. 机制卡唯一：同一张不会重复出现在卡池 / 商店
+void testMechUnique() {
+    Fixture f;
+    bool applied = f.game->debugApplyItem("m_ap");
+    const bool again = f.game->debugApplyItem("m_ap");   // 第二次应被唯一性拒绝
+    f.game->debugOpenShop();
+    bool seenOwned = false;
+    for (int i = 0; i < 4; ++i) {
+        const ShopItem& it = f.game->shopItems()[i];
+        if (it.kind == ShopItemKind::Mech && it.def && std::string(it.def->id) == "m_ap") seenOwned = true;
+    }
+    const bool owned = f.game->mechTaken().size() == 1;
+    const bool ok = applied && !again && owned && !seenOwned;
+    check("机制卡唯一 / 不再进池", ok, "获得 m_ap=%s，重复获得被拒=%s，已持有 %zu 张，商店不再出现=%s",
+          applied ? "是" : "否", !again ? "是" : "否", f.game->mechTaken().size(), seenOwned ? "否" : "是");
+}
+
 } // namespace
 
 int runVerify() {
-    std::printf("\n=========== V1.2 循环 · 逻辑层验收自检 ===========\n");
+    std::printf("\n=========== V1.3 循环 · 逻辑层验收自检 ===========\n");
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
     testTtk();
@@ -1289,6 +1520,11 @@ int runVerify() {
     testCardReroll();
     testPickupRangeCards();
     testInputDefaults();
+    testHealthGrowth();
+    testEnemyDamageTable();
+    testShopGrowth();
+    testItemStacks();
+    testMechUnique();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

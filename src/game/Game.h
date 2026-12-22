@@ -1,5 +1,6 @@
 #pragma once
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "core/Params.h"
@@ -37,8 +38,8 @@ struct PlayerState {
     glm::vec3 pos{0.0f};
     float yawDeg = 0.0f;
     float pitchDeg = 0.0f;
-    float hp = 190.0f;
-    float maxHp = 190.0f;
+    float hp = 120.0f;
+    float maxHp = 120.0f;
     float shield = 0.0f;
     float dashTimer = 0.0f;
     float dashCooldown = 0.0f;
@@ -69,7 +70,7 @@ struct WeaponSlot {
 
 struct WeaponState {
     WeaponSlot slots[kMaxSlots];
-    int unlocked = 2;   // 随等级解锁的槽数
+    int unlocked = kMaxSlots;   // GDD v0.8：槽位恒 6，不再随等级解锁
     int equipped = 0;   // 已装备武器数
     int selected = 0;   // 手动槽（左键瞄准/开火），其余槽自动锁敌
     float recoilPitch = 0.0f;
@@ -146,7 +147,7 @@ struct ExplosionFx {
 struct Pickup {
     glm::vec3 pos{0.0f};
     float xp = 0.0f;
-    int currency = 0;
+    float gold = 0.0f;      // GDD v0.8：每个核心 2.4 货币，浮点累计后取整
     float age = 0.0f;
     float bob = 0.0f;
     bool attracted = false;
@@ -176,14 +177,16 @@ struct GameStats {
 
 // 三选一卡（属性/机制直接引用卡池定义，武器卡按当前槽位状态动态生成）
 struct CardChoice {
-    CardKind kind = CardKind::Attr;
+    CardKind kind = CardKind::Item;
     std::string name;
     std::string desc;
     int rarity = 1;
-    const CardDef* def = nullptr;   // 属性 / 机制
+    const CardDef* def = nullptr;   // 道具 / 机制
     int weaponId = -1;              // 武器卡：目标武器
     int action = 0;                 // 0 装填空槽 / 1 升阶 / 2 替换最弱
     int targetSlot = -1;            // 升阶/替换时的槽位提示
+    int stackCount = 0;             // 道具：当前层数
+    int stackMax = 0;               // 道具：层数上限
 };
 
 class Game {
@@ -211,6 +214,12 @@ public:
     float pickupMagnetRadius() const;
     const std::vector<BeamFx>& beams() const { return mBeams; }
     const RunMods& mods() const { return mMods; }
+
+    // —— 被动道具（GDD v0.8 §4.4：HUD 图标格 + 层数角标）——
+    const std::vector<int>& itemStacks() const { return mItemStacks; }
+    int itemStackCount(const char* id) const;
+    int itemStackCountAt(int index) const;
+    const std::vector<std::string>& mechTaken() const { return mOwnedMech; }
 
     float hitmarkerTime() const { return mHitmarkerTime; }
     bool hitmarkerKill() const { return mHitmarkerKill; }
@@ -295,8 +304,14 @@ public:
     void debugAutoResolve();
     void debugOpenShop() { openShop(); }
     void debugClearPickups() { mPickups.clear(); }
-    // 测试用：按卡 id 直接施加一张属性卡（验证拾取范围等新卡）
-    bool debugApplyAttrCard(const char* id);
+    // 测试用：按道具 id 直接施加一层（验证拾取范围 / 叠加等）
+    bool debugApplyItem(const char* id);
+    // 测试用：改生命值（验证升级补血 / 进节点回满）
+    void debugSetHp(float hp) { mPlayer.hp = std::max(0.0f, std::min(mPlayer.maxHp, hp)); }
+    // 测试用：换随机种子（商店抽样验证用）
+    void debugSetRng(unsigned int seed) { mRng = seed; }
+    // 测试用：清空道具层数（对照测试用）
+    void debugResetItems() { mItemStacks.assign(passiveItems().size(), 0); mOwnedMech.clear(); }
     RunMods& debugMods() { return mMods; }
     int debugEnemiesAlive() const { return enemiesAlive(); }
     glm::vec3 debugEyePosition() const;
@@ -356,8 +371,10 @@ private:
     void completeRoom();
 
     // 掉落物
-    void spawnPickup(const glm::vec3& pos, float xp, int currency);
+    void spawnPickup(const glm::vec3& pos, float xp, float gold);
     void updatePickups(float dt);
+    // 货币浮点累计（GDD v0.8：每核心 2.4）→ 取整入账
+    void addGold(float amount);
 
     // 商店 / 替换
     void openShop();
@@ -365,6 +382,7 @@ private:
     void buildShopItems();
     void finishCurrentCard();
     void beginWeaponAcquire(int weaponId, int source, int shopIndex);
+    int shopNodesPassed() const;
 
     // 成长
     void addXp(float amount);
@@ -373,6 +391,9 @@ private:
     std::vector<CardChoice> buildWeaponCards() const;
     static CardChoice debugMakeCard(const CardDef& def);
     void applyCard(const CardChoice& card);
+    bool tryApplyCard(const CardChoice& card);
+    void applyItemEffect(const CardDef& def, int totalStacks);
+    int itemIndex(const CardDef& def) const;
     void healPlayer(float amount);
 
     // 杂项
@@ -410,12 +431,17 @@ private:
     int mCardRerolls = 0;        // 本次升级已刷新次数（每次升级重置）
     int mCardRerollPrice = 0;    // 下次刷新价格
     int mCurrency = 0;
+    float mGoldCarry = 0.0f;               // 核心货币的浮点余数（2.4/个）
+    std::vector<int> mItemStacks;          // 与 passiveItems() 同序的层数
+    std::vector<std::string> mOwnedMech;   // 已获得的机制卡（唯一）
+    bool mZoneWeaponOffered = false;       // 本层是否已给过武器卡（每层保底 1 张）
 
     // 商店
     bool mShopOpen = false;
     ShopItem mShopItems[4];
     int mShopRerolls = 0;
     int mShopRerollPrice = 0;
+    int mShopFreeRerolls = 0;   // 本次进店剩余免费刷新次数
     int mShopNextRoom = -1;
     bool mShopNextIsBoss = false;
 
