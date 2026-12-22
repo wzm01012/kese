@@ -5,6 +5,7 @@
 #include "core/Params.h"
 #include "game/Room.h"
 #include "game/Run.h"
+#include "game/Shop.h"
 #include "game/Weapon.h"
 #include "gfx/Camera.h"
 #include "gfx/Scene.h"
@@ -24,6 +25,11 @@ struct GameInput {
     int weaponSwitch = -1;  // 数字键 1-6 → 槽位 0-5，-1 = 无
     int weaponCycle = 0;    // 滚轮：+1 下一槽 / -1 上一槽
     int cardChoice = -1;    // 三选一：0-2，-1 = 无
+    int shopBuy = -1;       // 商店购买：0-3，-1 = 无
+    bool shopReroll = false;
+    bool shopContinue = false;
+    int replaceSlot = -1;   // 槽满替换：0-5 选中要换掉的槽
+    bool replaceCancel = false;
 };
 
 struct PlayerState {
@@ -135,6 +141,17 @@ struct ExplosionFx {
     float life = 0.45f;
 };
 
+// 击杀掉落的经验/货币拾取物（两者共用资源）
+struct Pickup {
+    glm::vec3 pos{0.0f};
+    float xp = 0.0f;
+    int currency = 0;
+    float age = 0.0f;
+    float bob = 0.0f;
+    bool attracted = false;
+    bool alive = true;
+};
+
 // 每帧重建的光束（手动槽 + 自动槽的激光都会进这个列表）
 struct BeamFx {
     glm::vec3 a{0.0f};
@@ -185,6 +202,9 @@ public:
     const std::vector<Enemy>& enemies() const { return mEnemies; }
     const std::vector<ShotRecord>& shots() const { return mShotRecords; }
     const std::vector<ExplosionFx>& explosions() const { return mExplosions; }
+    const std::vector<Pickup>& pickups() const { return mPickups; }
+    int currency() const { return mCurrency; }
+    int pickupsAlive() const;
     const std::vector<BeamFx>& beams() const { return mBeams; }
     const RunMods& mods() const { return mMods; }
 
@@ -205,6 +225,21 @@ public:
     int cardsTaken() const { return mCardsTaken; }
     float cardFlash() const { return mCardFlash; }
     void chooseCard(int index);
+
+    // —— 商店 ——（清房后弹出，购买即生效，关闭后进下一节点）
+    bool shopOpen() const { return mShopOpen; }
+    const ShopItem* shopItems() const { return mShopItems; }
+    int shopRerolls() const { return mShopRerolls; }
+    int shopRerollPrice() const { return mShopRerollPrice; }
+    bool buyShopItem(int index);
+    bool rerollShop();
+    void continueAfterShop();
+
+    // —— 槽满时的武器替换选择 ——
+    bool replaceOpen() const { return mReplaceOpen; }
+    int pendingWeaponId() const { return mPendingWeapon.id; }
+    void chooseReplacement(int slot);
+    void cancelReplacement();
 
     // —— 房间 / 节点 ——
     int roomIndex() const { return mRoomIndex; }
@@ -245,6 +280,13 @@ public:
     void debugStartRoom(int index);
     void debugKillAll();
     std::vector<CardChoice> debugRollCardsNow() { return rollCards(); }
+    void debugSpawnPickup(const glm::vec3& pos, float xp, int currency);
+    void debugCollectPickups();
+    void debugAddCurrency(int amount) { mCurrency += amount; }
+    // 测试用：自动处理卡牌/商店/替换弹窗，保证房间循环能推进
+    void debugAutoResolve();
+    void debugOpenShop() { openShop(); }
+    void debugClearPickups() { mPickups.clear(); }
     RunMods& debugMods() { return mMods; }
     int debugEnemiesAlive() const { return enemiesAlive(); }
     glm::vec3 debugEyePosition() const;
@@ -303,6 +345,17 @@ private:
     void spawnReinforce();
     void completeRoom();
 
+    // 掉落物
+    void spawnPickup(const glm::vec3& pos, float xp, int currency);
+    void updatePickups(float dt);
+
+    // 商店 / 替换
+    void openShop();
+    void finalizePurchase(int index);
+    void buildShopItems();
+    void finishCurrentCard();
+    void beginWeaponAcquire(int weaponId, int source, int shopIndex);
+
     // 成长
     void addXp(float amount);
     void openCards();
@@ -331,6 +384,7 @@ private:
     std::vector<ImpactFx> mImpacts;
     std::vector<ExplosionFx> mExplosions;
     std::vector<BeamFx> mBeams;
+    std::vector<Pickup> mPickups;
     GameStats mStats;
     AudioSystem* mAudio = nullptr;
 
@@ -343,6 +397,25 @@ private:
     std::vector<CardChoice> mCards;
     int mCardsTaken = 0;
     float mCardFlash = 0.0f;
+    int mCurrency = 0;
+
+    // 商店
+    bool mShopOpen = false;
+    ShopItem mShopItems[4];
+    int mShopRerolls = 0;
+    int mShopRerollPrice = 0;
+    int mShopNextRoom = -1;
+    bool mShopNextIsBoss = false;
+
+    // 槽满替换
+    struct PendingWeapon {
+        bool active = false;
+        int id = -1;
+        int tier = 0;
+        int source = 0;    // 0 = 升级卡 / 1 = 商店
+        int shopIndex = -1;
+    } mPendingWeapon;
+    bool mReplaceOpen = false;
 
     // 房间
     int mRoomIndex = 0;

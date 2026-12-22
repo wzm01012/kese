@@ -48,15 +48,27 @@ public:
 
     bool wantsMouse() const;
 
-    // 三选一面板里点击卡片的返回值（-1 = 没点）
+    // 覆盖层面板里点击的返回值
     int cardChoice() const { return mCardChoice; }
-    void clearCardChoice() { mCardChoice = -1; }
+    int shopBuy() const { return mShopBuy; }
+    bool shopReroll() const { return mShopReroll; }
+    bool shopContinue() const { return mShopContinue; }
+    int replaceSlot() const { return mReplaceSlot; }
+    bool replaceCancel() const { return mReplaceCancel; }
+    void clearOverlayRequests();
 
 private:
     void drawCardPanel(Game& game, const UiContext& ctx);
+    void drawShopPanel(Game& game, const UiContext& ctx);
+    void drawReplacePanel(Game& game, const UiContext& ctx);
 
     float mScale = 1.0f;
     int mCardChoice = -1;
+    int mShopBuy = -1;
+    bool mShopReroll = false;
+    bool mShopContinue = false;
+    int mReplaceSlot = -1;
+    bool mReplaceCancel = false;
 };
 
 } // namespace kese

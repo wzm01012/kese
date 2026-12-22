@@ -32,6 +32,8 @@ enum class Action {
     Weapon5,
     Weapon6,
     SafeToggle,
+    Continue,
+    Zero,
     Count
 };
 

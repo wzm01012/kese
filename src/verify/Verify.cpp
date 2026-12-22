@@ -370,8 +370,14 @@ void testXpUpgradeCards() {
 
     const float xpBefore = f.game->xp();
     f.game->debugKillAll();
+    const int dropped = f.game->pickupsAlive();
+    const float xpBeforePickup = f.game->xp();
+    const int currencyBefore = f.game->currency();
+    f.game->debugCollectPickups();
     const float xpAfter = f.game->xp();
-    const bool xpGained = xpAfter > xpBefore;
+    const int currencyAfter = f.game->currency();
+    const bool xpGained = xpAfter > xpBefore && dropped == 1 && xpBeforePickup == xpBefore &&
+                          currencyAfter > currencyBefore;
 
     f.game->debugAddXp(f.game->xpNeed());
     const bool opened = f.game->cardOpen();
@@ -404,8 +410,10 @@ void testXpUpgradeCards() {
                          f.game->mods().xpMul != modsBefore.xpMul;
 
     const bool ok = xpGained && opened && cardCount == 3 && levelAfter == 2 && paused && closed && applied;
-    check("经验→升级→三选一", ok, "击杀得经验 %.0f→%.0f，需求 %.0f，弹卡 %d 张，暂停=%s，选卡后生效=%s",
-          xpBefore, xpAfter, f.game->xpNeed(), cardCount, paused ? "是" : "否", applied ? "是" : "否");
+    check("掉落→拾取→升级→三选一", ok,
+          "掉落 %d 个，拾取后经验 %.0f→%.0f、货币 %d→%d，需求 %.0f，弹卡 %d 张，暂停=%s，生效=%s", dropped,
+          xpBefore, xpAfter, currencyBefore, currencyAfter, f.game->xpNeed(), cardCount, paused ? "是" : "否",
+          applied ? "是" : "否");
 }
 
 // 11. 冲刺冷却 1.0s
@@ -768,8 +776,9 @@ void testReinforce() {
 
     int guard = 0;
     while (f.game->reinforceCount() < 1 && guard++ < 200) {
-        if (f.game->cardOpen()) f.game->chooseCard(0);
+        f.game->debugAutoResolve();
         f.game->debugKillAll();
+        f.game->debugCollectPickups();
         f.game->update(kDt, GameInput{});
     }
     const int afterFirst = f.game->enemiesAlive();
@@ -777,8 +786,9 @@ void testReinforce() {
 
     guard = 0;
     while (f.game->roomIndex() == 0 && guard++ < 400) {
-        if (f.game->cardOpen()) f.game->chooseCard(0);
+        f.game->debugAutoResolve();
         f.game->debugKillAll();
+        f.game->debugCollectPickups();
         f.game->update(kDt, GameInput{});
     }
     const bool advanced = f.game->roomIndex() == 1;
@@ -789,12 +799,13 @@ void testReinforce() {
     g.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, -1.0f), false);
     g.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(1.5f, 0.0f, -1.0f), true);
     g.game->debugKillAll();
+    g.game->debugCollectPickups();
     const float xp = g.game->xp();
-    const bool xpOk = std::abs(xp - 38.4f) < 0.2f;
+    const bool xpOk = std::abs(xp - 25.6f) < 0.2f;   // 16 + 16×0.6
 
     const bool ok = initial >= 4 && reinforceFirst == 1 && afterFirst >= 1 && advanced && xpOk &&
                     f.game->reinforceCount() <= 2;
-    check("最短时长 → 增援", ok, "首波 %d 只，清完补刷 %d 只（第 %d 次），推进到节点 %d，增援经验 %.1f/24（要求 14.4）",
+    check("最短时长 → 增援", ok, "首波 %d 只，清完补刷 %d 只（第 %d 次），推进到节点 %d，普通+增援核心经验 %.1f（要求 25.6）",
           initial, afterFirst, reinforceFirst, f.game->roomIndex() + 1, xp);
 }
 
@@ -806,18 +817,265 @@ void testFullRoomRun() {
     int guard = 0;
     int roomsVisited = 0;
     while (!f.game->victory() && !f.game->runOver() && guard++ < 6000) {
-        if (f.game->cardOpen()) {
-            f.game->chooseCard(0);
-            continue;
-        }
+        f.game->debugAutoResolve();
         roomsVisited = std::max(roomsVisited, f.game->roomIndex() + 1);
         f.game->debugKillAll();
+        f.game->debugCollectPickups();
         f.game->update(kDt, GameInput{});
     }
     const bool ok = f.game->victory() && f.game->roomIndex() == f.game->roomTotal() - 1 &&
                     f.game->level() > 1 && f.game->cardsTaken() > 0;
     check("19 节点全流程 / 首领通关", ok, "到达节点 %d/%d，LV %d，强化 %d 次，通关=%s", f.game->roomIndex() + 1,
           f.game->roomTotal(), f.game->level(), f.game->cardsTaken(), f.game->victory() ? "是" : "否");
+}
+
+// 25. 击杀掉落：1 个拾取物，经验/货币按公式折算，未拾取前经验不涨
+void testPickupDrop() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, -1.0f));
+    f.game->debugKillAll();
+
+    const auto& pickups = f.game->pickups();
+    const bool one = pickups.size() == 1;
+    const float xp = one ? pickups[0].xp : 0.0f;
+    const int cur = one ? pickups[0].currency : 0;
+    const bool notYet = f.game->xp() <= 0.01f && f.game->currency() == 0;
+    const bool near = one && glm::distance(glm::vec2(pickups[0].pos.x, pickups[0].pos.z),
+                                           glm::vec2(0.0f, -1.0f)) < 1.2f;
+
+    const bool ok = one && std::abs(xp - 16.0f) < 0.01f && cur == 3 && notYet && near;
+    check("击杀掉落经验/货币", ok, "掉落 %d 个，经验 %.0f，货币 %d（GDD v0.6：16/3），拾取前经验 %.0f，落点在 1.2m 内=%s",
+          static_cast<int>(pickups.size()), xp, cur, f.game->xp(), near ? "是" : "否");
+}
+
+// 26. 吸附与拾取：进入磁吸半径后被吸走，经验与货币同时增加
+void testPickupMagnet() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    f.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, 2.4f), 30.0f, 15);   // 距离 2.6m，在磁吸半径内
+
+    bool attracted = false;
+    int frames = 0;
+    while (f.game->pickupsAlive() > 0 && frames < 180) {
+        f.game->update(kDt, GameInput{});
+        if (!f.game->pickups().empty() && f.game->pickups()[0].attracted) attracted = true;
+        ++frames;
+    }
+    const bool collected = f.game->pickupsAlive() == 0;
+    const bool ok = attracted && collected && std::abs(f.game->xp() - 30.0f) < 0.01f && f.game->currency() == 15 &&
+                    frames < 90;
+    check("吸附 / 拾取同步加经验货币", ok, "第 %d 帧拾取（<90 帧），吸附=%s，经验 %.0f，货币 %d", frames,
+          attracted ? "是" : "否", f.game->xp(), f.game->currency());
+}
+
+// 27. 超时消失：远离玩家的掉落物到期清掉，不无限堆积
+void testPickupExpire() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f);
+    f.game->debugSpawnPickup(f.room.enemySpawn(0), 24.0f, 12);
+
+    const int startCount = f.game->pickupsAlive();
+    for (int i = 0; i < static_cast<int>(47.0f * 60.0f); ++i) {
+        f.game->update(kDt, GameInput{});
+    }
+    const bool ok = startCount == 1 && f.game->pickupsAlive() == 0 && f.game->xp() <= 0.01f;
+    check("掉落物超时消失", ok, "起始 %d 个，47s（寿命 45s）后剩 %d 个，经验未被误加（%.0f）", startCount,
+          f.game->pickupsAlive(), f.game->xp());
+}
+
+// 28. 清房弹商店：4 件商品、购买扣钱生效、售罄后不可重复购买
+void testShopBuy() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    int guard = 0;
+    while (!f.game->shopOpen() && guard++ < 600) {
+        f.game->debugAutoResolve();
+        f.game->debugKillAll();
+        f.game->debugCollectPickups();
+        f.game->update(kDt, GameInput{});
+    }
+    const bool opened = f.game->shopOpen();
+
+    f.game->debugAddCurrency(600);
+    const int currencyBefore = f.game->currency();
+
+    // 找一件买得起的属性/机制卡，验证效果立即生效
+    int attrIndex = -1;
+    for (int i = 0; i < 4; ++i) {
+        if (f.game->shopItems()[i].kind == ShopItemKind::Attr ||
+            f.game->shopItems()[i].kind == ShopItemKind::Mech) {
+            attrIndex = i;
+            break;
+        }
+    }
+    const RunMods before = f.game->mods();
+    int price = 0;
+    bool changed = false;
+    if (attrIndex >= 0) {
+        price = f.game->shopItems()[attrIndex].price;
+        changed = f.game->buyShopItem(attrIndex);
+        const RunMods& after = f.game->mods();
+        changed = changed && (after.dmgMul != before.dmgMul || after.rateMul != before.rateMul ||
+                              after.critAdd != before.critAdd || after.critMul != before.critMul ||
+                              after.accuracyMul != before.accuracyMul || after.xpMul != before.xpMul ||
+                              after.areaMul != before.areaMul || after.eliteMul != before.eliteMul ||
+                              after.shieldMax != before.shieldMax || after.dmgReduce != before.dmgReduce ||
+                              after.healPerRoom != before.healPerRoom || after.windowAdd != before.windowAdd ||
+                              after.lowHpDmg != before.lowHpDmg || f.game->player().maxHp != 190.0f);
+    }
+    const bool soldOut = attrIndex >= 0 && f.game->shopItems()[attrIndex].sold;
+    const bool debited = f.game->currency() == currencyBefore - price;
+    const bool cannotRebuy = attrIndex >= 0 && !f.game->buyShopItem(attrIndex);
+
+    const bool ok = opened && attrIndex >= 0 && changed && soldOut && debited && cannotRebuy;
+    check("清房弹商店 / 购买 / 售罄", ok, "商店开启=%s，4 件商品，买第 %d 件（%d 货币）扣钱=%s，效果生效=%s，售罄=%s，不能重买=%s",
+          opened ? "是" : "否", attrIndex + 1, price, debited ? "是" : "否", changed ? "是" : "否",
+          soldOut ? "是" : "否", cannotRebuy ? "是" : "否");
+}
+
+// 29. 刷新：价格递增、商品重新上架
+void testShopReroll() {
+    Fixture f;
+    f.game->debugOpenShop();
+    f.game->debugAddCurrency(600);
+
+    const int firstPrice = f.game->shopRerollPrice();
+    const int before = f.game->currency();
+    const bool ok1 = f.game->rerollShop();
+    const int afterFirst = f.game->currency();
+    const int secondPrice = f.game->shopRerollPrice();
+    const bool ok2 = f.game->rerollShop();
+    const int thirdPrice = f.game->shopRerollPrice();
+    bool soldReset = true;
+    for (int i = 0; i < 4; ++i) {
+        if (f.game->shopItems()[i].sold) soldReset = false;
+    }
+
+    const bool ok = ok1 && ok2 && firstPrice == 8 && secondPrice == 12 && thirdPrice == 18 &&
+                    afterFirst == before - firstPrice && soldReset;
+    check("商店刷新 / 涨价", ok, "刷新价 %d→%d→%d（GDD v0.6：8/12/18/27/40/60），第一次扣 %d 货币，刷新后重新上架=%s",
+          firstPrice, secondPrice, thirdPrice, before - afterFirst, soldReset ? "是" : "否");
+}
+
+// 30. 槽满替换：满槽买武器弹替换，选槽生效并扣钱；取消不扣钱
+void testWeaponReplace() {
+    // 商品池按 GDD v0.6 权重抽取，不保证第一件是武器 → 先找出武器商品
+    auto findWeaponItem = [](Fixture& fx) -> int {
+        for (int tries = 0; tries < 60; ++tries) {
+            for (int i = 0; i < 4; ++i) {
+                if (fx.game->shopItems()[i].kind == ShopItemKind::Weapon && !fx.game->shopItems()[i].sold) return i;
+            }
+            fx.game->debugOpenShop();
+        }
+        return -1;
+    };
+
+    // —— 满槽：需要替换 ——
+    Fixture f;
+    f.game->debugSetLevel(13);
+    f.game->debugClearSlots();
+    const WeaponId kit[6] = {WeaponId::Rifle,  WeaponId::Pistol, WeaponId::Shotgun,
+                             WeaponId::Laser,  WeaponId::Blade,  WeaponId::Tesla};
+    for (int i = 0; i < 6; ++i) f.game->debugEquipWeapon(i, kit[i], 0);
+    f.game->debugAddCurrency(600);
+    f.game->debugOpenShop();
+
+    const int weaponIndex = findWeaponItem(f);
+    if (weaponIndex < 0) {
+        check("槽满替换 / 空槽直接装", false, "60 次重抽都没出武器商品");
+        return;
+    }
+    const int price = f.game->shopItems()[weaponIndex].price;
+    const int incoming = f.game->shopItems()[weaponIndex].weaponId;
+    const int currencyBefore = f.game->currency();
+    const bool started = f.game->buyShopItem(weaponIndex);
+    const bool panel = f.game->replaceOpen();
+    const bool notChargedYet = f.game->currency() == currencyBefore;
+
+    f.game->chooseReplacement(2);
+    const bool installed = f.game->weapons().slots[2].weaponId == incoming;
+    const bool charged = f.game->currency() == currencyBefore - price;
+    const bool sold = f.game->shopItems()[weaponIndex].sold;
+    const bool closed = !f.game->replaceOpen();
+
+    // —— 取消：不扣钱、不上架 ——
+    f.game->debugOpenShop();
+    const int currency2 = f.game->currency();
+    const int idx2 = findWeaponItem(f);
+    const bool started2 = idx2 >= 0 && f.game->buyShopItem(idx2);
+    const bool panel2 = f.game->replaceOpen();
+    f.game->cancelReplacement();
+    const bool refunded = idx2 >= 0 && f.game->currency() == currency2;
+    const bool stillBuyable = idx2 >= 0 && !f.game->shopItems()[idx2].sold;
+
+    // —— 空槽：直接装 ——
+    Fixture g;
+    g.game->debugSetLevel(13);
+    g.game->debugClearSlots();
+    g.game->debugEquipWeapon(0, WeaponId::Rifle, 0);
+    g.game->debugAddCurrency(600);
+    g.game->debugOpenShop();
+    const int gIndex = findWeaponItem(g);
+    const int gIncoming = gIndex >= 0 ? g.game->shopItems()[gIndex].weaponId : -1;
+    const int gCurrency = g.game->currency();
+    const int gPrice = gIndex >= 0 ? g.game->shopItems()[gIndex].price : 0;
+    const bool bought = gIndex >= 0 && g.game->buyShopItem(gIndex);
+    const bool autoEquipped = g.game->weapons().slots[1].weaponId == gIncoming && !g.game->replaceOpen();
+    const bool autoCharged = g.game->currency() == gCurrency - gPrice;
+
+    const bool ok = started && panel && notChargedYet && installed && charged && sold && closed && started2 &&
+                    panel2 && refunded && stillBuyable && bought && autoEquipped && autoCharged;
+    check("槽满替换 / 空槽直接装", ok,
+          "满槽：弹面板=%s、选槽 3 换上=%s、扣 %d、售罄=%s；取消不扣钱=%s；空槽直接装=%s", panel ? "是" : "否",
+          installed ? "是" : "否", price, sold ? "是" : "否", refunded ? "是" : "否", autoEquipped ? "是" : "否");
+}
+
+// 31. 替换面板的输入优先级：商店买武器后商店仍开着，替换面板必须先吃输入
+void testReplaceInputPriority() {
+    Fixture f;
+    f.game->debugSetLevel(13);
+    f.game->debugClearSlots();
+    const WeaponId kit[6] = {WeaponId::Rifle,  WeaponId::Pistol, WeaponId::Shotgun,
+                             WeaponId::Laser,  WeaponId::Blade,  WeaponId::Tesla};
+    for (int i = 0; i < 6; ++i) f.game->debugEquipWeapon(i, kit[i], 0);
+    f.game->debugAddCurrency(600);
+    f.game->debugOpenShop();
+
+    int weaponIndex = -1;
+    for (int tries = 0; tries < 60 && weaponIndex < 0; ++tries) {
+        for (int i = 0; i < 4; ++i) {
+            if (f.game->shopItems()[i].kind == ShopItemKind::Weapon && !f.game->shopItems()[i].sold) {
+                weaponIndex = i;
+                break;
+            }
+        }
+        if (weaponIndex < 0) f.game->debugOpenShop();
+    }
+    const int incoming = weaponIndex >= 0 ? f.game->shopItems()[weaponIndex].weaponId : -1;
+    const int price = weaponIndex >= 0 ? f.game->shopItems()[weaponIndex].price : 0;
+    const int before = f.game->currency();
+    const int otherIndex = (weaponIndex == 0) ? 1 : 0;
+    if (weaponIndex >= 0) f.game->buyShopItem(weaponIndex);
+    const bool opened = f.game->replaceOpen();
+    const bool shopStillOpen = f.game->shopOpen();
+
+    // 真实按键路径：update 收到 replaceSlot（而不是被商店吞掉变成再买一件）
+    GameInput gi;
+    gi.replaceSlot = 2;
+    gi.shopBuy = otherIndex;   // 同时给一个商店输入，验证优先级
+    f.game->update(kDt, gi);
+
+    const bool installed = f.game->weapons().slots[2].weaponId == incoming;
+    const bool charged = f.game->currency() == before - price;
+    const bool closed = !f.game->replaceOpen();
+    const bool shopItem1Untouched = !f.game->shopItems()[otherIndex].sold;
+
+    const bool ok = opened && shopStillOpen && installed && charged && closed && shopItem1Untouched;
+    check("替换面板输入优先级", ok,
+          "买武器后商店仍开=%s，按 3 换上=%s，扣 %d，未误买其他商品=%s", shopStillOpen ? "是" : "否",
+          installed ? "是" : "否", price, shopItem1Untouched ? "是" : "否");
 }
 
 // 24. 寻路：从出怪点出发能绕过掩体接近玩家（防卡墙 soft-lock）
@@ -870,6 +1128,13 @@ int runVerify() {
     testReinforce();
     testFullRoomRun();
     testEnemyPathing();
+    testPickupDrop();
+    testPickupMagnet();
+    testPickupExpire();
+    testShopBuy();
+    testShopReroll();
+    testWeaponReplace();
+    testReplaceInputPriority();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

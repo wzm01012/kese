@@ -36,6 +36,8 @@ constexpr KeyPair kKeys[] = {
     {GLFW_KEY_5, GLFW_KEY_UNKNOWN},           // Weapon5
     {GLFW_KEY_6, GLFW_KEY_UNKNOWN},           // Weapon6
     {GLFW_KEY_F9, GLFW_KEY_UNKNOWN},          // SafeToggle（兼容渲染）
+    {GLFW_KEY_SPACE, GLFW_KEY_ENTER},         // Continue（商店/确认）
+    {GLFW_KEY_0, GLFW_KEY_UNKNOWN},           // Zero（槽满替换时取消）
 };
 
 } // namespace

@@ -68,8 +68,8 @@ struct GameParams {
     // —— 成长循环（GDD v0.5 B 方案）——
     int   startSlots      = 2;      // LV1 起手槽数；每 3 级 +1，LV13 满 6
     int   tierCap         = 3;      // T1–T3 封顶
-    float xpBase          = 70.0f;  // 升级所需经验 = xpBase + xpPerLevel × (等级-1)
-    float xpPerLevel      = 12.0f;
+    float xpBase          = 140.0f; // 升级所需经验 = xpBase + xpPerLevel × (等级-1)（GDD v0.6）
+    float xpPerLevel      = 14.0f;
     float reinforceXpMul  = 0.60f;  // 增援经验只给 60%
     float layerSupply     = 0.32f;  // 精英房通关后层间补给（生命上限比例）
     float bossSupply      = 0.40f;  // 首领房前补给

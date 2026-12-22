@@ -180,6 +180,20 @@ std::vector<float> makeChime() {
     return out;
 }
 
+// 拾取：上行两音（880 → 1320 Hz），短促清脆
+std::vector<float> makePickup() {
+    const int n = static_cast<int>(0.12f * kSampleRate);
+    std::vector<float> out(static_cast<size_t>(n), 0.0f);
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float freq = (t < 0.045f) ? 880.0f : 1320.0f;
+        const float env = std::exp(-26.0f * t) * std::min(1.0f, t * 900.0f);
+        out[static_cast<size_t>(i)] = std::sin(2.0f * kPi * freq * t) * env * 0.30f;
+    }
+    fadeEdges(out);
+    return out;
+}
+
 // 增援警报：两声下行方波
 std::vector<float> makeAlarm() {
     const int n = static_cast<int>(0.55f * kSampleRate);
@@ -275,6 +289,7 @@ bool AudioSystem::init() {
     impl->samples[static_cast<size_t>(Sfx::Drone)] = makeImpact(0.07f, 88.0f, 420.0f, 0.30f, 0x1357u);
     impl->samples[static_cast<size_t>(Sfx::LevelUp)] = makeChime();
     impl->samples[static_cast<size_t>(Sfx::Alarm)] = makeAlarm();
+    impl->samples[static_cast<size_t>(Sfx::Pickup)] = makePickup();
 
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_f32;

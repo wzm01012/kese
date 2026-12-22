@@ -399,7 +399,8 @@ int App::runDemo() {
         dt = std::clamp(dt, 0.0f, 0.1f);
         updateFps(dt);
 
-        const bool uiMode = mPanelOpen || mCompareMode;
+        const bool overlayOpen = mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen();
+        const bool uiMode = mPanelOpen || mCompareMode || overlayOpen;
         mInput.setVncMouseMode(mParams.vncMouseMode);
         mInput.newFrame(uiMode);
 
@@ -471,12 +472,28 @@ int App::runDemo() {
                         (mInput.down(Action::Left) ? 1.0f : 0.0f);
             gi.move.y = (mInput.down(Action::Forward) ? 1.0f : 0.0f) -
                         (mInput.down(Action::Back) ? 1.0f : 0.0f);
-            gi.fire = mInput.down(Action::Fire) && !mGame->cardOpen();
-            gi.dash = mInput.pressed(Action::Dash);
-            gi.reload = mInput.pressed(Action::Reload);
+            const bool blocking = mGame->cardOpen() || mGame->shopOpen() || mGame->replaceOpen();
+            gi.fire = mInput.down(Action::Fire) && !blocking;
+            gi.dash = mInput.pressed(Action::Dash) && !blocking;
+            gi.reload = mInput.pressed(Action::Reload) && !blocking;
             gi.restart = mInput.pressed(Action::Restart);
 
-            if (mGame->cardOpen()) {
+            if (mGame->replaceOpen()) {
+                // 槽满替换：1-6 选槽，0 取消（优先于商店，商店买武器时商店仍开着）
+                for (int i = 0; i < kMaxSlots; ++i) {
+                    const Action key = static_cast<Action>(static_cast<int>(Action::Weapon1) + i);
+                    if (mInput.pressed(key)) gi.replaceSlot = i;
+                }
+                gi.replaceCancel = mInput.pressed(Action::Zero);
+            } else if (mGame->shopOpen()) {
+                // 商店：1-4 购买，R 刷新，空格继续
+                for (int i = 0; i < 4; ++i) {
+                    const Action key = static_cast<Action>(static_cast<int>(Action::Weapon1) + i);
+                    if (mInput.pressed(key)) gi.shopBuy = i;
+                }
+                gi.shopReroll = mInput.pressed(Action::Reload);
+                gi.shopContinue = mInput.pressed(Action::Continue);
+            } else if (mGame->cardOpen()) {
                 // 三选一：1/2/3 选卡，不吃武器切换
                 if (mInput.pressed(Action::Weapon1)) gi.cardChoice = 0;
                 else if (mInput.pressed(Action::Weapon2)) gi.cardChoice = 1;
@@ -530,12 +547,15 @@ int App::runDemo() {
         if (actions.requestCompareDistance > 0) setCompareMode(true, actions.requestCompareDistance);
         if (actions.requestExitCompare) setCompareMode(false, mCompareDistance);
         if (actions.requestWeapon >= 0) mGame->debugSwitchWeapon(actions.requestWeapon);
-        // 三选一：面板按钮或 HUD 上的卡片点击
+        // 覆盖层（商店 / 槽满替换 / 三选一）的键盘与鼠标请求
         if (actions.requestCardChoice >= 0) mGame->chooseCard(actions.requestCardChoice);
-        if (mUi.cardChoice() >= 0) {
-            mGame->chooseCard(mUi.cardChoice());
-            mUi.clearCardChoice();
-        }
+        if (mUi.cardChoice() >= 0) mGame->chooseCard(mUi.cardChoice());
+        if (mUi.shopBuy() >= 0) mGame->buyShopItem(mUi.shopBuy());
+        if (mUi.shopReroll()) mGame->rerollShop();
+        if (mUi.shopContinue()) mGame->continueAfterShop();
+        if (mUi.replaceSlot() >= 0) mGame->chooseReplacement(mUi.replaceSlot());
+        if (mUi.replaceCancel()) mGame->cancelReplacement();
+        mUi.clearOverlayRequests();
 
         renderFrame(fbW, fbH);
 

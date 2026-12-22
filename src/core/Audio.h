@@ -17,6 +17,7 @@ enum class Sfx {
     Drone,      // 无人机
     LevelUp,    // 升级
     Alarm,      // 增援警报
+    Pickup,     // 拾取经验/货币
     Count
 };
 

@@ -242,6 +242,8 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         std::snprintf(buf, sizeof(buf), "%.0f / %.0f", game.xp(), game.xpNeed());
         textWithShadow(dl, ImVec2(pos.x + barW + 12.0f, pos.y - 5.0f), IM_COL32(200, 215, 228, 220), buf);
         // 槽位解锁提示：下一条槽在 LV4/7/10/13
+        std::snprintf(buf, sizeof(buf), "货币 %d", game.currency());
+        textWithShadow(dl, ImVec2(pos.x + barW + 12.0f, pos.y + 14.0f), IM_COL32(255, 214, 120, 240), buf);
         std::snprintf(buf, sizeof(buf), "武器槽 %d / 6", game.unlockedSlots());
         textWithShadow(dl, ImVec2(pos.x + barW - ImGui::CalcTextSize(buf).x, pos.y - 24.0f),
                        IM_COL32(185, 198, 212, 215), buf);
@@ -456,7 +458,9 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         textWithShadow(dl, barPos, IM_COL32(225, 235, 245, 245), buf);
     }
 
-    // —— 三选一面板（战斗中暂停）——
+    // —— 覆盖层：商店 / 槽满替换 / 三选一（都暂停战斗）——
+    drawShopPanel(game, ctx);
+    drawReplacePanel(game, ctx);
     drawCardPanel(game, ctx);
 
     // —— 阵亡 / 通关 ——
@@ -480,6 +484,189 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         textCentered(dl, ImVec2(center.x, center.y + 10.0f), IM_COL32(195, 205, 218, 235), line);
         textCentered(dl, ImVec2(center.x, center.y + 62.0f), IM_COL32(180, 195, 210, 230), "按 Enter 重新开始");
     }
+}
+
+void Ui::clearOverlayRequests() {
+    mCardChoice = -1;
+    mShopBuy = -1;
+    mShopReroll = false;
+    mShopContinue = false;
+    mReplaceSlot = -1;
+    mReplaceCancel = false;
+}
+
+// 商店：4 件商品 + 刷新 + 继续；鼠标点击或 1-4 / R / 空格
+void Ui::drawShopPanel(Game& game, const UiContext& ctx) {
+    (void)ctx;
+    if (!game.shopOpen() || game.replaceOpen()) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(6, 8, 12, 215));
+
+    const float cardW = 262.0f;
+    const float cardH = 196.0f;
+    const float gap = 20.0f;
+    const int n = 4;
+    const float totalW = cardW * static_cast<float>(n) + gap * static_cast<float>(n - 1);
+    const float x0 = screen.x * 0.5f - totalW * 0.5f;
+    const float y0 = screen.y * 0.5f - cardH * 0.5f - 20.0f;
+
+    char title[160];
+    std::snprintf(title, sizeof(title), "补给站 · 货币 %d    1-4 购买 · R 刷新（%d）· 空格 继续", game.currency(),
+                  game.shopRerollPrice());
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 40.0f), IM_COL32(240, 246, 252, 250), title);
+
+    const ShopItem* items = game.shopItems();
+    for (int i = 0; i < n; ++i) {
+        const ShopItem& it = items[i];
+        const ImVec2 a(x0 + static_cast<float>(i) * (cardW + gap), y0);
+        const ImVec2 b(a.x + cardW, a.y + cardH);
+
+        ImU32 accent = IM_COL32(110, 175, 235, 255);
+        const char* kindName = "属性";
+        if (it.kind == ShopItemKind::Weapon) {
+            accent = IM_COL32(240, 168, 82, 255);
+            kindName = "武器";
+        } else if (it.kind == ShopItemKind::Mech) {
+            accent = IM_COL32(186, 138, 240, 255);
+            kindName = "机制";
+        } else if (it.kind == ShopItemKind::Supply) {
+            accent = IM_COL32(120, 220, 160, 255);
+            kindName = "补给";
+        }
+
+        const bool affordable = game.currency() >= it.price;
+        const bool hovered = !it.sold && affordable && ImGui::IsMouseHoveringRect(a, b, false);
+        if (hovered && ImGui::IsMouseClicked(0)) mShopBuy = i;
+
+        dl->AddRectFilled(a, b, it.sold ? IM_COL32(16, 18, 20, 220)
+                                        : (hovered ? IM_COL32(32, 38, 48, 248) : IM_COL32(20, 23, 28, 240)),
+                          6.0f);
+        dl->AddRect(a, b, it.sold ? IM_COL32(70, 74, 80, 180) : accent, 6.0f, 0, hovered ? 3.0f : 2.0f);
+        if (!it.sold) dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f), accent, 4.0f);
+
+        char head[80];
+        std::snprintf(head, sizeof(head), "%s · %s", kindName,
+                      it.rarity >= 3 ? "稀有" : (it.rarity == 2 ? "进阶" : "普通"));
+        dl->AddText(ImVec2(a.x + 16.0f, a.y + 16.0f), it.sold ? IM_COL32(110, 114, 120, 220) : accent, head);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.06f, ImVec2(a.x + 16.0f, a.y + 44.0f),
+                    it.sold ? IM_COL32(120, 124, 130, 220) : IM_COL32(240, 246, 252, 250), it.name.c_str());
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.90f, ImVec2(a.x + 16.0f, a.y + 84.0f),
+                    IM_COL32(196, 208, 222, 235), it.desc.c_str(), nullptr, cardW - 32.0f);
+
+        char price[48];
+        if (it.sold) {
+            std::snprintf(price, sizeof(price), "已售罄");
+        } else {
+            std::snprintf(price, sizeof(price), "%d 货币", it.price);
+        }
+        const ImU32 priceColor = it.sold ? IM_COL32(120, 124, 130, 220)
+                                         : (affordable ? IM_COL32(255, 214, 120, 245) : IM_COL32(230, 110, 100, 235));
+        dl->AddText(ImVec2(a.x + 16.0f, b.y - 34.0f), priceColor, price);
+
+        char key[16];
+        std::snprintf(key, sizeof(key), "[%d]", i + 1);
+        dl->AddText(ImVec2(b.x - 44.0f, b.y - 34.0f), IM_COL32(160, 172, 186, 220), key);
+    }
+
+    // 底部按钮：刷新 / 继续
+    const float btnW = 190.0f;
+    const float btnH = 40.0f;
+    const ImVec2 rerollA(screen.x * 0.5f - btnW - 12.0f, y0 + cardH + 26.0f);
+    const ImVec2 rerollB(rerollA.x + btnW, rerollA.y + btnH);
+    const bool canReroll = game.currency() >= game.shopRerollPrice();
+    const bool rerollHover = canReroll && ImGui::IsMouseHoveringRect(rerollA, rerollB, false);
+    if (rerollHover && ImGui::IsMouseClicked(0)) mShopReroll = true;
+    dl->AddRectFilled(rerollA, rerollB,
+                      canReroll ? (rerollHover ? IM_COL32(40, 48, 60, 245) : IM_COL32(24, 28, 34, 230))
+                                : IM_COL32(18, 20, 24, 200),
+                      4.0f);
+    dl->AddRect(rerollA, rerollB, canReroll ? IM_COL32(120, 200, 245, 220) : IM_COL32(70, 74, 80, 160), 4.0f);
+    char rlabel[64];
+    std::snprintf(rlabel, sizeof(rlabel), "刷新商品  R（%d）", game.shopRerollPrice());
+    const ImVec2 rsz = ImGui::CalcTextSize(rlabel);
+    dl->AddText(ImVec2(rerollA.x + (btnW - rsz.x) * 0.5f, rerollA.y + 11.0f),
+                canReroll ? IM_COL32(232, 242, 250, 245) : IM_COL32(120, 124, 130, 220), rlabel);
+
+    const ImVec2 contA(screen.x * 0.5f + 12.0f, rerollA.y);
+    const ImVec2 contB(contA.x + btnW, contA.y + btnH);
+    const bool contHover = ImGui::IsMouseHoveringRect(contA, contB, false);
+    if (contHover && ImGui::IsMouseClicked(0)) mShopContinue = true;
+    dl->AddRectFilled(contA, contB, contHover ? IM_COL32(30, 60, 46, 245) : IM_COL32(22, 40, 32, 230), 4.0f);
+    dl->AddRect(contA, contB, IM_COL32(120, 220, 160, 220), 4.0f);
+    const char* clabel = "继续（空格）";
+    const ImVec2 csz = ImGui::CalcTextSize(clabel);
+    dl->AddText(ImVec2(contA.x + (btnW - csz.x) * 0.5f, contA.y + 11.0f), IM_COL32(222, 244, 232, 245), clabel);
+
+    textCentered(dl, ImVec2(screen.x * 0.5f, contB.y + 26.0f), IM_COL32(170, 180, 192, 210),
+                 "购买的强化立即生效；清房后的补给站每房只开一次");
+}
+
+// 槽满替换：选一个槽换掉新武器，或取消
+void Ui::drawReplacePanel(Game& game, const UiContext& ctx) {
+    (void)ctx;
+    if (!game.replaceOpen()) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(6, 8, 12, 215));
+
+    const int wid = game.pendingWeaponId();
+    const WeaponDef incoming = wid >= 0 ? weaponDef(static_cast<WeaponId>(wid), GameParams{}) : WeaponDef{};
+
+    char title[160];
+    std::snprintf(title, sizeof(title), "槽位已满：%s 放不下了", incoming.name);
+    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 130.0f), IM_COL32(240, 246, 252, 250), title);
+    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 100.0f), IM_COL32(180, 192, 206, 225),
+                 "选择要替换掉的槽位（1-6），或按 0 取消");
+
+    const float cardW = 156.0f;
+    const float cardH = 96.0f;
+    const float gap = 14.0f;
+    const float totalW = cardW * static_cast<float>(kMaxSlots) + gap * static_cast<float>(kMaxSlots - 1);
+    const float x0 = screen.x * 0.5f - totalW * 0.5f;
+    const float y0 = screen.y * 0.5f - cardH * 0.5f - 20.0f;
+
+    for (int i = 0; i < kMaxSlots; ++i) {
+        const WeaponSlot& slot = game.weapons().slots[i];
+        const ImVec2 a(x0 + static_cast<float>(i) * (cardW + gap), y0);
+        const ImVec2 b(a.x + cardW, a.y + cardH);
+        const bool usable = slot.occupied() && i < game.unlockedSlots();
+        const bool hovered = usable && ImGui::IsMouseHoveringRect(a, b, false);
+        if (hovered && ImGui::IsMouseClicked(0)) mReplaceSlot = i;
+
+        dl->AddRectFilled(a, b, hovered ? IM_COL32(48, 30, 30, 248) : IM_COL32(22, 24, 28, 235), 5.0f);
+        dl->AddRect(a, b, usable ? IM_COL32(226, 120, 96, 220) : IM_COL32(64, 68, 74, 150), 5.0f, 0,
+                    hovered ? 3.0f : 1.0f);
+
+        char label[64];
+        char sub[64];
+        if (!slot.occupied()) {
+            std::snprintf(label, sizeof(label), "%d 空槽", i + 1);
+            std::snprintf(sub, sizeof(sub), "不可替换");
+        } else {
+            const WeaponDef d = weaponDef(static_cast<WeaponId>(slot.weaponId), GameParams{});
+            std::snprintf(label, sizeof(label), "%d %s", i + 1, d.name);
+            std::snprintf(sub, sizeof(sub), "T%d · %.0f DPS", slot.tier + 1, d.baseDps);
+        }
+        dl->AddText(ImVec2(a.x + 12.0f, a.y + 26.0f),
+                    usable ? IM_COL32(238, 244, 250, 250) : IM_COL32(120, 124, 130, 200), label);
+        dl->AddText(ImVec2(a.x + 12.0f, a.y + 52.0f), IM_COL32(150, 162, 176, 220), sub);
+    }
+
+    char hint[128];
+    std::snprintf(hint, sizeof(hint), "新武器：%s · 基础 DPS %.0f", incoming.name, incoming.baseDps);
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 30.0f), IM_COL32(255, 200, 140, 235), hint);
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 58.0f), IM_COL32(160, 172, 186, 210),
+                 "按 0 或点击这里取消");
+    const ImVec2 cancelA(screen.x * 0.5f - 80.0f, y0 + cardH + 76.0f);
+    const ImVec2 cancelB(cancelA.x + 160.0f, cancelA.y + 32.0f);
+    const bool cancelHover = ImGui::IsMouseHoveringRect(cancelA, cancelB, false);
+    if (cancelHover && ImGui::IsMouseClicked(0)) mReplaceCancel = true;
+    dl->AddRectFilled(cancelA, cancelB, cancelHover ? IM_COL32(44, 30, 30, 245) : IM_COL32(24, 20, 20, 230), 4.0f);
+    dl->AddRect(cancelA, cancelB, IM_COL32(220, 140, 120, 220), 4.0f);
+    const char* ctext = "取消";
+    const ImVec2 tsz = ImGui::CalcTextSize(ctext);
+    dl->AddText(ImVec2(cancelA.x + (160.0f - tsz.x) * 0.5f, cancelA.y + 8.0f), IM_COL32(240, 226, 222, 240), ctext);
 }
 
 // 三选一面板：战斗中暂停，鼠标点击或按 1/2/3
