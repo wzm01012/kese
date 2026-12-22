@@ -37,7 +37,7 @@ struct GameParams {
     float mouseSensitivity = 0.115f;   // 度/像素
     bool  invertLookY      = false;
     float keyLookSpeed     = 130.0f;   // 键盘转视角速度（度/秒）
-    bool  vncMouseMode     = true;     // 开：不锁定指针，右键拖拽/键盘转视角（Xvnc/noVNC 必需）
+    bool  vncMouseMode     = false;    // 默认锁定指针、移动鼠标直接转视角；仅远程桌面（Xvnc/noVNC）需要打开
     float roomHeight     = 5.0f;
     float demoLength     = 60.0f;
     int   aliveEnemyTarget = 3;

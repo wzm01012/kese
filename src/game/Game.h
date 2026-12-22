@@ -25,6 +25,7 @@ struct GameInput {
     int weaponSwitch = -1;  // 数字键 1-6 → 槽位 0-5，-1 = 无
     int weaponCycle = 0;    // 滚轮：+1 下一槽 / -1 上一槽
     int cardChoice = -1;    // 三选一：0-2，-1 = 无
+    bool cardReroll = false;   // 三选一刷新（扣货币重抽 3 张）
     int shopBuy = -1;       // 商店购买：0-3，-1 = 无
     bool shopReroll = false;
     bool shopContinue = false;
@@ -149,6 +150,7 @@ struct Pickup {
     float age = 0.0f;
     float bob = 0.0f;
     bool attracted = false;
+    float attractTime = 0.0f;   // 已被吸附的时长（0 = 静止），用于加速与视觉拖尾
     bool alive = true;
 };
 
@@ -205,6 +207,8 @@ public:
     const std::vector<Pickup>& pickups() const { return mPickups; }
     int currency() const { return mCurrency; }
     int pickupsAlive() const;
+    // 当前磁吸半径（基础值 + 拾取范围属性加成）
+    float pickupMagnetRadius() const;
     const std::vector<BeamFx>& beams() const { return mBeams; }
     const RunMods& mods() const { return mMods; }
 
@@ -225,6 +229,10 @@ public:
     int cardsTaken() const { return mCardsTaken; }
     float cardFlash() const { return mCardFlash; }
     void chooseCard(int index);
+    // 升级三选一刷新：比商店便宜、同样递增、每次升级重置
+    int cardRerolls() const { return mCardRerolls; }
+    int cardRerollPrice() const { return mCardRerollPrice; }
+    bool rerollCards();
 
     // —— 商店 ——（清房后弹出，购买即生效，关闭后进下一节点）
     bool shopOpen() const { return mShopOpen; }
@@ -397,6 +405,8 @@ private:
     std::vector<CardChoice> mCards;
     int mCardsTaken = 0;
     float mCardFlash = 0.0f;
+    int mCardRerolls = 0;        // 本次升级已刷新次数（每次升级重置）
+    int mCardRerollPrice = 0;    // 下次刷新价格
     int mCurrency = 0;
 
     // 商店

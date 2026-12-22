@@ -477,9 +477,15 @@ int Game::pickupsAlive() const {
     return n;
 }
 
+float Game::pickupMagnetRadius() const {
+    const EconomyTuning& t = economyTuning();
+    return glm::max(t.magnetRadius + mMods.pickupRangeAdd, t.collectRadius);
+}
+
 void Game::updatePickups(float dt) {
     const EconomyTuning& t = economyTuning();
     const glm::vec3 playerPos = mPlayer.pos;
+    const float magnet = pickupMagnetRadius();
 
     for (Pickup& p : mPickups) {
         if (!p.alive) continue;
@@ -494,18 +500,24 @@ void Game::updatePickups(float dt) {
 
         const glm::vec3 delta = playerPos - p.pos;
         const float dist = glm::length(glm::vec2(delta.x, delta.z));
-        if (!p.attracted && dist <= t.magnetRadius) p.attracted = true;
+        // 进入磁吸范围立即被吸住，之后就算玩家后退也不脱钩
+        if (!p.attracted && dist <= magnet) p.attracted = true;
 
-        if (p.attracted && dist > 1.0e-4f) {
-            const float closeness = 1.0f - glm::clamp(dist / glm::max(t.magnetRadius, 0.01f), 0.0f, 1.0f);
-            const float speed = t.attractSpeed * (1.0f + closeness * 1.8f);
-            p.pos += glm::vec3(delta.x, 0.0f, delta.z) / dist * (speed * dt);
+        if (p.attracted) {
+            p.attractTime += dt;
+            if (dist > 1.0e-4f) {
+                const float closeness = 1.0f - glm::clamp(dist / glm::max(magnet, 0.01f), 0.0f, 1.0f);
+                // 入轨 0.3s 内把速度从 55% 拉到 100%，近距离再额外加速，手感上“越吸越快”
+                const float ramp = glm::clamp(p.attractTime / 0.30f, 0.0f, 1.0f);
+                const float speed = t.attractSpeed * (1.0f + closeness * 1.8f) * (0.55f + 0.45f * ramp);
+                p.pos += glm::vec3(delta.x, 0.0f, delta.z) / dist * (speed * dt);
+            }
         }
 
         const float now = glm::length(glm::vec2(playerPos.x - p.pos.x, playerPos.z - p.pos.z));
         if (now <= t.collectRadius) {
             p.alive = false;
-            mCurrency += p.currency;
+            mCurrency += static_cast<int>(std::lround(static_cast<float>(p.currency) * mMods.currencyMul));
             addXp(p.xp);
             if (mAudio) mAudio->play(Sfx::Pickup, 0.32f);
 
@@ -552,7 +564,7 @@ void Game::debugCollectPickups() {
     for (Pickup& p : mPickups) {
         if (!p.alive) continue;
         p.alive = false;
-        mCurrency += p.currency;
+        mCurrency += static_cast<int>(std::lround(static_cast<float>(p.currency) * mMods.currencyMul));
         addXp(p.xp);
     }
     mPickups.erase(std::remove_if(mPickups.begin(), mPickups.end(),
@@ -1155,8 +1167,9 @@ void Game::update(float dt, const GameInput& input) {
         return;
     }
 
-    // 三选一打开时战斗完全暂停，只接受选卡输入
+    // 三选一打开时战斗完全暂停，只接受选卡 / 刷新输入
     if (mCardOpen) {
+        if (input.cardReroll) rerollCards();
         if (input.cardChoice >= 0) chooseCard(input.cardChoice);
         updateCamera();
         return;
@@ -1632,7 +1645,21 @@ void Game::addXp(float amount) {
 void Game::openCards() {
     if (mPendingCards <= 0) return;
     mCards = rollCards();
+    // 每次升级重置刷新次数与价格（GDD v0.7 占位：4 起，逐次递增）
+    mCardRerolls = 0;
+    mCardRerollPrice = cardRerollPriceFor(0);
     mCardOpen = true;
+}
+
+bool Game::rerollCards() {
+    if (!mCardOpen) return false;
+    if (mCurrency < mCardRerollPrice) return false;
+    mCurrency -= mCardRerollPrice;
+    ++mCardRerolls;
+    mCardRerollPrice = cardRerollPriceFor(mCardRerolls);
+    mCards = rollCards();
+    if (mAudio) mAudio->play(Sfx::Switch, 0.6f);
+    return true;
 }
 
 CardChoice Game::debugMakeCard(const CardDef& def) {
@@ -1928,15 +1955,40 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 alpha = 0.30f + 0.70f * (0.5f + 0.5f * std::sin(p.age * 24.0f));
             }
             const float bobY = p.pos.y + 0.10f * std::sin(p.bob);
+            // 已被吸附：球体更亮更大 + 朝玩家方向拖尾，明确“正在被拉过去”
+            const float pull = p.attracted ? glm::clamp(p.attractTime / 0.30f, 0.0f, 1.0f) : 0.0f;
+            const float orbSize = 0.20f + 0.06f * pull;
 
             RenderObject orb;
             orb.mesh = &prims::cube();
-            orb.color = glm::vec4(0.35f, 0.95f, 0.72f, alpha);
+            orb.color = glm::vec4(0.35f + 0.25f * pull, 0.95f, 0.72f, alpha);
             orb.alpha = alpha;
-            orb.emissive = 1.3f;
+            orb.emissive = 1.3f + 0.9f * pull;
             orb.castShadow = false;
-            orb.model = boxMatrix(glm::vec3(p.pos.x, bobY, p.pos.z), glm::vec3(0.20f, 0.20f, 0.20f));
+            orb.model = boxMatrix(glm::vec3(p.pos.x, bobY, p.pos.z), glm::vec3(orbSize));
             out.transparent.push_back(orb);
+
+            if (p.attracted) {
+                glm::vec3 toPlayer = mPlayer.pos - p.pos;
+                toPlayer.y = 0.0f;
+                const float len = glm::length(toPlayer);
+                if (len > 1.0e-3f) {
+                    const glm::vec3 dir = toPlayer / len;   // 拖尾朝玩家反方向飘
+                    for (int i = 1; i <= 3; ++i) {
+                        const float t = static_cast<float>(i) * 0.22f * pull;
+                        RenderObject trail;
+                        trail.mesh = &prims::cube();
+                        const float fade = 0.45f / static_cast<float>(i);
+                        trail.color = glm::vec4(0.35f, 0.95f, 0.72f, fade * alpha);
+                        trail.alpha = fade * alpha;
+                        trail.emissive = 1.1f;
+                        trail.castShadow = false;
+                        trail.model = boxMatrix(p.pos - dir * t + glm::vec3(0.0f, 0.10f, 0.0f),
+                                                glm::vec3(orbSize * (1.0f - 0.22f * static_cast<float>(i))));
+                        out.transparent.push_back(trail);
+                    }
+                }
+            }
 
             RenderObject pillar;
             pillar.mesh = &prims::cube();

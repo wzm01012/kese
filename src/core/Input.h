@@ -17,7 +17,6 @@ enum class Action {
     LookRight,
     LookUp,
     LookDown,
-    LookDrag,
     PanelToggle,
     ToonToggle,
     CompareCycle,
@@ -48,10 +47,8 @@ public:
     bool pressed(Action a) const { return mPressed[static_cast<int>(a)]; }
     bool released(Action a) const { return mReleased[static_cast<int>(a)]; }
 
-    // 右键拖拽转视角（VNC / 无指针锁定环境可用）
-    bool lookDragging() const { return mKeys[static_cast<int>(Action::LookDrag)]; }
-
-    // VNC 兼容鼠标模式：不锁定指针，只靠右键拖拽 / 键盘转视角
+    // 右键拖拽转视角已移除：默认锁定指针、鼠标移动直接转视角
+    // VNC 兼容鼠标模式：不锁定指针，靠方向键 / IJKL 转视角（远程桌面用）
     void setVncMouseMode(bool vnc);
     bool vncMouseMode() const { return mVncMode; }
 
@@ -95,7 +92,7 @@ private:
     double mScrollAccum = 0.0;
     int mScrollSteps = 0;
     bool mCaptured = false;
-    bool mVncMode = true;
+    bool mVncMode = false;
     bool mIgnoreNextDelta = false;
 };
 

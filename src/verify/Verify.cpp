@@ -884,6 +884,124 @@ void testPickupExpire() {
           f.game->pickupsAlive(), f.game->xp());
 }
 
+// 27b. 磁吸范围：6.5m 内被吸走 / 8m 外原地不动 / 拾取范围属性可扩大
+void testPickupMagnetRange() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    const float radius = f.game->pickupMagnetRadius();
+    const bool inRange = radius >= 6.0f && radius <= 8.0f;
+
+    // 6.0m：第一帧就被吸住，朝玩家移动，最终收进背包
+    f.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, -1.0f), 10.0f, 5);
+    f.game->update(kDt, GameInput{});
+    const bool pulled = !f.game->pickups().empty() && f.game->pickups()[0].attracted;
+    const float zAfterFirst = f.game->pickups().empty() ? -1.0f : f.game->pickups()[0].pos.z;
+    int frames = 0;
+    while (f.game->pickupsAlive() > 0 && frames < 240) {
+        f.game->update(kDt, GameInput{});
+        ++frames;
+    }
+    const bool collected = f.game->pickupsAlive() == 0;
+    const bool closer = zAfterFirst > -1.0f;
+    const bool credited = f.game->currency() == 5;
+
+    // 8.0m：范围外，不吸附也不移动
+    Fixture g;
+    g.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    g.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, -3.0f), 10.0f, 5);
+    for (int i = 0; i < 30; ++i) g.game->update(kDt, GameInput{});
+    const bool stayed = g.game->pickupsAlive() == 1 && !g.game->pickups()[0].attracted &&
+                        std::abs(g.game->pickups()[0].pos.z + 3.0f) < 0.01f;
+
+    // 拾取范围 +1m → 7m 处也进范围
+    Fixture h;
+    h.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    h.game->debugMods().pickupRangeAdd = 1.0f;
+    h.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, -2.0f), 10.0f, 5);   // 7.0m
+    h.game->update(kDt, GameInput{});
+    const bool ranged = h.game->pickupMagnetRadius() > 7.4f && !h.game->pickups().empty() &&
+                        h.game->pickups()[0].attracted;
+
+    const bool ok = inRange && pulled && closer && collected && credited && stayed && ranged && frames < 180;
+    check("磁吸范围 6.5m / 范围外不动", ok,
+          "半径 %.1fm，6m 处首帧吸附=%s 第 %d 帧收入=%s 货币 %d，8m 处静止=%s，+1m 后 7m 吸附=%s", radius,
+          pulled ? "是" : "否", frames, collected ? "是" : "否", f.game->currency(), stayed ? "是" : "否",
+          ranged ? "是" : "否");
+}
+
+// 27c. 货币获取属性：拾取货币按 currencyMul 结算（属性面板展示的就是这个值）
+void testCurrencyMul() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    f.game->debugMods().currencyMul = 2.0f;
+    f.game->debugSpawnPickup(glm::vec3(0.0f, 0.55f, 4.2f), 0.0f, 3);   // 0.8m，已在收入半径内
+    int frames = 0;
+    while (f.game->pickupsAlive() > 0 && frames < 60) {
+        f.game->update(kDt, GameInput{});
+        ++frames;
+    }
+    const bool ok = f.game->currency() == 6 && frames <= 2;
+    check("货币获取属性 x2", ok, "核心 3 货币 ×%.1f → 实得 %d（%d 帧）", f.game->mods().currencyMul,
+          f.game->currency(), frames);
+}
+
+// 27d. 升级三选一刷新：4/6/9 递增、每次升级重置、货币不足拒绝
+void testCardReroll() {
+    Fixture f;
+    f.game->debugAddCurrency(200);
+    f.game->debugAddXp(f.game->xpNeed());
+    const bool opened = f.game->cardOpen();
+    const int price0 = f.game->cardRerollPrice();
+    const int currency0 = f.game->currency();
+    const int rerolls0 = f.game->cardRerolls();
+
+    const bool r1 = f.game->rerollCards();
+    const int p1 = f.game->cardRerollPrice();
+    const int c1 = f.game->currency();
+    const bool r2 = f.game->rerollCards();
+    const int p2 = f.game->cardRerollPrice();
+    const int c2 = f.game->currency();
+    const bool threeCards = f.game->cards().size() == 3;
+    const int rerollsNow = f.game->cardRerolls();
+
+    // 选一张 → 本批结束；再升一级 → 刷新次数与价格重置
+    f.game->chooseCard(0);
+    const bool closed = !f.game->cardOpen();
+    f.game->debugAddXp(f.game->xpNeed());
+    const bool reopened = f.game->cardOpen();
+    const int priceReset = f.game->cardRerollPrice();
+    const int rerollsReset = f.game->cardRerolls();
+
+    // 货币不足（3 < 4）→ 拒绝且不扣钱
+    f.game->debugAddCurrency(-f.game->currency() + 3);
+    const int poorBefore = f.game->currency();
+    const bool denied = !f.game->rerollCards();
+    const bool notDebited = f.game->currency() == poorBefore;
+
+    const bool ok = opened && price0 == 4 && rerolls0 == 0 && r1 && p1 == 6 && c1 == currency0 - 4 && r2 && p2 == 9 &&
+                    c2 == currency0 - 10 && threeCards && rerollsNow == 2 && closed && reopened && priceReset == 4 &&
+                    rerollsReset == 0 && denied && notDebited;
+    check("升级刷新 4/6/9 扣费与重置", ok,
+          "价格 %d→%d→%d（占位 4/6/9/13/20），共扣 %d 货币，3 张=%s，新升级重置=%s，不足 3<4 拒绝=%s 未扣钱=%s",
+          price0, p1, p2, currency0 - c2, threeCards ? "是" : "否",
+          (priceReset == 4 && rerollsReset == 0) ? "是" : "否", denied ? "是" : "否", notDebited ? "是" : "否");
+}
+
+// 27e. 默认输入：指针默认锁定（vncMouseMode 关）、磁吸/收入/寿命/刷新价集中配置
+void testInputDefaults() {
+    GameParams p;
+    const EconomyTuning& t = economyTuning();
+    const int expect[5] = {4, 6, 9, 13, 20};
+    bool prices = true;
+    for (int i = 0; i < 5; ++i) prices = prices && t.cardRerollPrices[i] == expect[i] && cardRerollPriceFor(i) == expect[i];
+    const bool ok = !p.vncMouseMode && t.magnetRadius >= 6.0f && t.magnetRadius <= 8.0f &&
+                    std::abs(t.collectRadius - 1.8f) < 0.01f && std::abs(t.lifetime - 45.0f) < 0.01f && prices &&
+                    t.cardRerollPrices[0] < t.rerollPrices[0];
+    check("默认锁定鼠标 / 数值表", ok, "VNC 模式默认=%s，磁吸 %.1fm，收入 %.1fm，寿命 %.0fs，刷新 4 < 商店 8=%s",
+          p.vncMouseMode ? "开" : "关", t.magnetRadius, t.collectRadius, t.lifetime,
+          (t.cardRerollPrices[0] < t.rerollPrices[0]) ? "是" : "否");
+}
+
 // 28. 清房弹商店：4 件商品、购买扣钱生效、售罄后不可重复购买
 void testShopBuy() {
     Fixture f;
@@ -1101,7 +1219,7 @@ void testEnemyPathing() {
 } // namespace
 
 int runVerify() {
-    std::printf("\n=========== V1 循环 · 逻辑层验收自检 ===========\n");
+    std::printf("\n=========== V1.2 循环 · 逻辑层验收自检 ===========\n");
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
     testTtk();
@@ -1130,11 +1248,15 @@ int runVerify() {
     testEnemyPathing();
     testPickupDrop();
     testPickupMagnet();
+    testPickupMagnetRange();
+    testCurrencyMul();
     testPickupExpire();
     testShopBuy();
     testShopReroll();
     testWeaponReplace();
     testReplaceInputPriority();
+    testCardReroll();
+    testInputDefaults();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

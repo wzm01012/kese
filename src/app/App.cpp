@@ -384,6 +384,10 @@ bool App::saveScreenshot(const std::string& path) {
 
 int App::runDemo() {
     logInfo("操作：WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · F9 兼容渲染 · Enter 重开 · Esc 释放鼠标 · F10 退出");
+    logInfo("鼠标：默认锁定指针，移动直接转视角；Esc 释放，点击画面重新锁定；远程桌面请按 F1 打开「VNC 鼠标模式」");
+
+    // 默认锁定指针（用户要求：启动即锁定，不再需要右键拖拽）
+    if (!mParams.vncMouseMode) mInput.setMouseCaptured(true);
 
     int frameNo = 0;
     int probeCount = 0;
@@ -434,13 +438,18 @@ int App::runDemo() {
         const bool hotkeyScreenshot = mInput.pressed(Action::Screenshot);
 
         if (!uiMode) {
-            // VNC 鼠标模式下永不锁定指针，只认右键拖拽
+            // 默认锁定指针：点击画面即锁定（Esc 主动释放后不会自动抢回来）
             if (!mParams.vncMouseMode && !mInput.mouseCaptured() && mInput.mouseJustPressed(0)) {
+                mInput.setMouseCaptured(true);
+            }
+            // 从 UI（商店/三选一/替换/参数面板）返回战斗时自动重新锁定，省一次点击
+            if (!mParams.vncMouseMode && mUiModePrev && !mInput.mouseCaptured()) {
                 mInput.setMouseCaptured(true);
             }
         } else if (mInput.mouseCaptured()) {
             mInput.setMouseCaptured(false);
         }
+        mUiModePrev = uiMode;
         if (mInput.mouseCaptured() && glfwGetWindowAttrib(mWindow, GLFW_FOCUSED) == 0) {
             mInput.setMouseCaptured(false);
         }
@@ -449,12 +458,11 @@ int App::runDemo() {
 
         GameInput gi;
         if (!mCompareMode) {
-            // 视角三通道：指针锁定自由视角 / 右键拖拽（VNC 友好）/ 方向键或 IJKL
+            // 视角两通道：指针锁定后鼠标移动直接转 / 方向键与 IJKL
             const float sens = mParams.mouseSensitivity;
             float lookX = 0.0f;
             float lookY = 0.0f;
-            const bool dragging = mInput.lookDragging();
-            if (mInput.mouseCaptured() || dragging) {
+            if (mInput.mouseCaptured()) {
                 lookX = mInput.mouseDx() * sens;
                 lookY = -mInput.mouseDy() * sens;
             }
@@ -494,10 +502,11 @@ int App::runDemo() {
                 gi.shopReroll = mInput.pressed(Action::Reload);
                 gi.shopContinue = mInput.pressed(Action::Continue);
             } else if (mGame->cardOpen()) {
-                // 三选一：1/2/3 选卡，不吃武器切换
+                // 三选一：1/2/3 选卡，R 刷新（扣货币），不吃武器切换
                 if (mInput.pressed(Action::Weapon1)) gi.cardChoice = 0;
                 else if (mInput.pressed(Action::Weapon2)) gi.cardChoice = 1;
                 else if (mInput.pressed(Action::Weapon3)) gi.cardChoice = 2;
+                gi.cardReroll = mInput.pressed(Action::Reload);
             } else {
                 // 武器槽：1-6 直选，滚轮在已装备槽之间循环（滚轮上 = 上一槽）
                 for (int i = 0; i < kMaxSlots; ++i) {
@@ -550,6 +559,7 @@ int App::runDemo() {
         // 覆盖层（商店 / 槽满替换 / 三选一）的键盘与鼠标请求
         if (actions.requestCardChoice >= 0) mGame->chooseCard(actions.requestCardChoice);
         if (mUi.cardChoice() >= 0) mGame->chooseCard(mUi.cardChoice());
+        if (mUi.cardReroll()) mGame->rerollCards();
         if (mUi.shopBuy() >= 0) mGame->buyShopItem(mUi.shopBuy());
         if (mUi.shopReroll()) mGame->rerollShop();
         if (mUi.shopContinue()) mGame->continueAfterShop();

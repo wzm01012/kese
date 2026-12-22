@@ -21,7 +21,6 @@ constexpr KeyPair kKeys[] = {
     {GLFW_KEY_RIGHT, GLFW_KEY_L},             // LookRight
     {GLFW_KEY_UP, GLFW_KEY_I},                // LookUp
     {GLFW_KEY_DOWN, GLFW_KEY_K},              // LookDown
-    {GLFW_KEY_UNKNOWN, GLFW_KEY_UNKNOWN},     // LookDrag（鼠标右键）
     {GLFW_KEY_F1, GLFW_KEY_UNKNOWN},          // PanelToggle
     {GLFW_KEY_F2, GLFW_KEY_UNKNOWN},          // ToonToggle
     {GLFW_KEY_F3, GLFW_KEY_UNKNOWN},          // CompareCycle
@@ -137,7 +136,6 @@ void Input::newFrame(bool blockMouseButtons) {
         mPendingMousePress[b] = false;
     }
     mKeys[static_cast<int>(Action::Fire)] = mMouseDown[0] && !blockMouseButtons;
-    mKeys[static_cast<int>(Action::LookDrag)] = mMouseDown[1];   // GLFW: 1 = 右键
 
     for (int i = 0; i < static_cast<int>(Action::Count); ++i) {
         mPressed[i] = (mKeys[i] && !mPrevKeys[i]) || mPendingPress[i];
@@ -186,18 +184,6 @@ void Input::newFrame(bool blockMouseButtons) {
         if (winW > 0 && winH > 0 && (x < 0.0 || y < 0.0 || x > winW || y > winH)) {
             dx = 0.0f;
             dy = 0.0f;
-        }
-        // 拖拽接近边缘时尝试回中；warp 不生效则最多丢一帧，不会持续转
-        if (mKeys[static_cast<int>(Action::LookDrag)] && winW > 0 && winH > 0) {
-            constexpr double kEdgeMargin = 48.0;
-            if (x < kEdgeMargin || y < kEdgeMargin || x > winW - kEdgeMargin || y > winH - kEdgeMargin) {
-                const double cx = winW * 0.5;
-                const double cy = winH * 0.5;
-                glfwSetCursorPos(mWindow, cx, cy);
-                mLastX = cx;
-                mLastY = cy;
-                mIgnoreNextDelta = true;
-            }
         }
     }
 

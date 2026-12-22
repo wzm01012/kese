@@ -68,6 +68,8 @@ struct RunMods {
     float dmgReduce = 0.0f;     // 减伤
     float windowAdd = 0.0f;     // 敌人前摇加时（闪避窗口）
     float xpMul = 1.0f;         // 经验获取
+    float currencyMul = 1.0f;   // 货币获取（V1.2 属性面板展示）
+    float pickupRangeAdd = 0.0f;   // 拾取范围加成（m，叠加到磁吸半径）
     float lowHpDmg = 1.0f;      // 低血伤害倍率
     float areaMul = 1.0f;       // 群战武器对普通敌人
     float eliteMul = 1.0f;      // 对精英/首领

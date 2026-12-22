@@ -69,6 +69,7 @@ private:
     bool mCompareMode = false;
     int mCompareDistance = 5;
     bool mPanelOpen = false;
+    bool mUiModePrev = false;   // 上一帧是否有 UI 占用鼠标（用于关闭后自动重新锁定指针）
     bool mQuitRequested = false;
     bool mUiReady = false;
     bool mGlInfoOnly = false;

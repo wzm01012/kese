@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <imgui.h>
 #include "core/Params.h"
 #include "game/Game.h"
 
@@ -18,7 +19,7 @@ struct UiContext {
     int compareDistance = 5;
     bool automation = false;
     bool mouseCaptured = true;
-    bool vncMouseMode = true;
+    bool vncMouseMode = false;
     bool safeRender = false;
 };
 
@@ -50,6 +51,7 @@ public:
 
     // 覆盖层面板里点击的返回值
     int cardChoice() const { return mCardChoice; }
+    bool cardReroll() const { return mCardReroll; }
     int shopBuy() const { return mShopBuy; }
     bool shopReroll() const { return mShopReroll; }
     bool shopContinue() const { return mShopContinue; }
@@ -59,16 +61,19 @@ public:
 
 private:
     void drawCardPanel(Game& game, const UiContext& ctx);
-    void drawShopPanel(Game& game, const UiContext& ctx);
+    void drawShopPanel(Game& game, const GameParams& params, const UiContext& ctx);
+    void drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, const ImVec2& b);
     void drawReplacePanel(Game& game, const UiContext& ctx);
 
     float mScale = 1.0f;
     int mCardChoice = -1;
+    bool mCardReroll = false;
     int mShopBuy = -1;
     bool mShopReroll = false;
     bool mShopContinue = false;
     int mReplaceSlot = -1;
     bool mReplaceCancel = false;
+    float mAttrScroll = 0.0f;   // 属性面板滚动位置
 };
 
 } // namespace kese

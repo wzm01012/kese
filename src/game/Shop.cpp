@@ -14,6 +14,12 @@ int rerollPriceFor(int rerolls) {
     return t.rerollPrices[idx];
 }
 
+int cardRerollPriceFor(int rerolls) {
+    const EconomyTuning& t = economyTuning();
+    const int idx = std::clamp(rerolls, 0, t.cardRerollPricesCount - 1);
+    return t.cardRerollPrices[idx];
+}
+
 int priceOfWeapon(WeaponId id) {
     (void)id;
     return economyTuning().weaponPrice;
