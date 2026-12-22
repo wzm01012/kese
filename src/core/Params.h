@@ -40,6 +40,7 @@ struct GameParams {
     bool  invertLookY      = false;
     float keyLookSpeed     = 130.0f;   // 键盘转视角速度（度/秒）
     bool  vncMouseMode     = false;    // 默认锁定指针、移动鼠标直接转视角；仅远程桌面（Xvnc/noVNC）需要打开
+    bool  rawMouseMotion   = true;     // 非 VNC 模式锁定指针时启用 GLFW_RAW_MOUSE_MOTION（V1.4.2 修复"锁定后画面不动"）
     float roomHeight     = 5.0f;
     float demoLength     = 60.0f;
     int   aliveEnemyTarget = 3;

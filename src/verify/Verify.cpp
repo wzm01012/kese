@@ -1129,14 +1129,16 @@ void testInputDefaults() {
     const int shopExpect[6] = {5, 8, 12, 18, 26, 38};
     bool shopPrices = true;
     for (int i = 0; i < 6; ++i) shopPrices = shopPrices && rerollPriceFor(i) == shopExpect[i];
-    const bool ok = !p.vncMouseMode && std::abs(p.playerMaxHp - 120.0f) < 0.01f && t.magnetRadius >= 6.0f &&
+    const bool ok = !p.vncMouseMode && p.rawMouseMotion && std::abs(p.playerMaxHp - 120.0f) < 0.01f &&
+                    t.magnetRadius >= 6.0f &&
                     t.magnetRadius <= 8.0f && std::abs(t.collectRadius - 1.8f) < 0.01f &&
                     std::abs(t.lifetime - 45.0f) < 0.01f && prices && shopPrices && t.startGold == 29 &&
                     t.xpPerCore == 24 && std::abs(t.currencyPerCore - 3.4f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
                     std::abs(t.attractSpeed - 14.0f) < 0.01f && t.cardRerollPrices[0] < t.rerollPrices[0];
-    check("默认锁定鼠标 / 数值表", ok,
-          "VNC 模式默认=%s，开局生命 120=%s，货币 %d，每核心 %d 经验 / %.1f 货币，磁吸 %.1fm，寿命 %.0fs，商店刷新 5/8/12/18/26/38=%s，三选一 3/4/7/10/15/22=%s",
-          p.vncMouseMode ? "开" : "关", std::abs(p.playerMaxHp - 120.0f) < 0.01f ? "是" : "否", t.startGold,
+    check("默认锁定鼠标 + raw motion / 数值表", ok,
+          "VNC 模式默认=%s，raw motion=%s，开局生命 120=%s，货币 %d，每核心 %d 经验 / %.1f 货币，磁吸 %.1fm，寿命 %.0fs，商店刷新 5/8/12/18/26/38=%s，三选一 3/4/7/10/15/22=%s",
+          p.vncMouseMode ? "开" : "关", p.rawMouseMotion ? "开" : "关",
+          std::abs(p.playerMaxHp - 120.0f) < 0.01f ? "是" : "否", t.startGold,
           t.xpPerCore, static_cast<double>(t.currencyPerCore), t.magnetRadius, t.lifetime,
           shopPrices ? "是" : "否", prices ? "是" : "否");
 }

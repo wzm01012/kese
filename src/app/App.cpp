@@ -404,7 +404,7 @@ bool App::saveScreenshot(const std::string& path) {
 
 int App::runDemo() {
     logInfo("操作：WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · F9 兼容渲染 · Enter 重开 · Esc 释放鼠标 · F10 退出");
-    logInfo("鼠标：默认锁定指针，移动直接转视角；Esc 释放，点击画面重新锁定；远程桌面请按 F1 打开「VNC 鼠标模式」");
+    logInfo("鼠标：默认锁定指针 + raw motion，移动直接转视角；Esc 释放，点击画面重新锁定；远程桌面请按 F1 打开「VNC 鼠标模式」");
 
     // 默认锁定指针（用户要求：启动即锁定，不再需要右键拖拽）
     if (!mParams.vncMouseMode) mInput.setMouseCaptured(true);
@@ -427,6 +427,7 @@ int App::runDemo() {
         const bool overlayOpen = mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen();
         const bool uiMode = mPanelOpen || mCompareMode || overlayOpen;
         mInput.setVncMouseMode(mParams.vncMouseMode);
+        mInput.setRawMouseAllowed(mParams.rawMouseMotion);
         mInput.newFrame(uiMode);
 
         if (mInput.pressed(Action::PanelToggle)) {

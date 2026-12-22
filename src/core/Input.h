@@ -65,6 +65,10 @@ public:
 
     void setMouseCaptured(bool captured);
     bool mouseCaptured() const { return mCaptured; }
+    // 非 VNC 模式允许使用 GLFW_RAW_MOUSE_MOTION（V1.2 曾为兼容 Xvnc 全局关闭，
+    // 导致部分环境锁定指针后 glfwGetCursorPos 增量恒为 0 → 视角不动）
+    void setRawMouseAllowed(bool allowed);
+    bool rawMouseMotion() const { return mRawMotion; }
 
     // 供 GLFW 回调置位：即使帧率很低也不会漏掉一次按下
     void latchPress(int key);
@@ -94,6 +98,12 @@ private:
     bool mCaptured = false;
     bool mVncMode = false;
     bool mIgnoreNextDelta = false;
+    bool mRawAllowed = true;
+    bool mRawMotion = false;
+    int mSkipFrames = 0;        // 锁定后前几帧丢弃（禁用光标可能带来一次大跳变）
+    int mZeroDeltaFrames = 0;   // raw 模式连续零增量计数（自动回退兜底）
+    void applyRawMouseMotion();
+    void recenterCursor(int winW, int winH);
 };
 
 } // namespace kese

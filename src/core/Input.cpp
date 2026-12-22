@@ -1,4 +1,5 @@
 #include "core/Input.h"
+#include "core/Log.h"
 #include "gfx/GLCommon.h"
 #include <algorithm>
 #include <cmath>
@@ -102,9 +103,42 @@ void Input::setMouseCaptured(bool captured) {
     if (captured == mCaptured) return;
     mCaptured = captured;
     mHasLast = false;
+    mSkipFrames = 2;   // 禁用/恢复光标的那一帧可能出现一次大跳变，先丢两帧
+    mZeroDeltaFrames = 0;
     glfwSetInputMode(mWindow, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
-    // 注意：不启用 GLFW_RAW_MOUSE_MOTION。Xvnc/noVNC 下 raw motion 会给出恒定的伪增量，
-    // 导致视角持续低头（已实测复现）；改用虚拟光标增量在各环境都稳定。
+    applyRawMouseMotion();
+}
+
+void Input::setRawMouseAllowed(bool allowed) {
+    if (allowed == mRawAllowed) return;
+    mRawAllowed = allowed;
+    applyRawMouseMotion();
+}
+
+// V1.4.2：非 VNC 模式启用 raw mouse motion。
+// V1.2 曾为兼容 Xvnc 把它全局关掉，结果是锁定指针后只能依赖虚拟光标增量；
+// 而部分平台（Xvfb / 远程桌面 / 某些窗口管理器）在 GLFW_CURSOR_DISABLED 下不会自动回中，
+// 增量恒为 0 —— 表现就是「点击锁定后画面不动」。VNC 模式（不锁定指针）保持关闭。
+void Input::applyRawMouseMotion() {
+    const bool wantRaw = mCaptured && !mVncMode && mRawAllowed && glfwRawMouseMotionSupported() != 0;
+    // 即使状态没变也重申一次：窗口重新聚焦后 GLFW 的 raw 开关可能被重置
+    if (wantRaw) glfwSetInputMode(mWindow, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+    else if (mRawMotion) glfwSetInputMode(mWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+    if (wantRaw != mRawMotion) {
+        logInfo("鼠标：raw motion %s（锁定=%s / VNC=%s）", wantRaw ? "开" : "关", mCaptured ? "是" : "否",
+                mVncMode ? "是" : "否");
+    }
+    mRawMotion = wantRaw;
+}
+
+void Input::recenterCursor(int winW, int winH) {
+    if (winW <= 0 || winH <= 0) return;
+    const double cx = static_cast<double>(winW) * 0.5;
+    const double cy = static_cast<double>(winH) * 0.5;
+    glfwSetCursorPos(mWindow, cx, cy);
+    mLastX = cx;
+    mLastY = cy;
+    mHasLast = true;
 }
 
 void Input::setVncMouseMode(bool vnc) {
@@ -113,6 +147,7 @@ void Input::setVncMouseMode(bool vnc) {
     // VNC 模式下不允许锁定指针：Xvnc 不支持 GLFW_CURSOR_DISABLED，
     // 锁定后光标仍是绝对坐标，每帧增量 = 光标相对窗口中心的偏移，会变成持续转圈
     if (vnc && mCaptured) setMouseCaptured(false);
+    applyRawMouseMotion();
 }
 
 void Input::newFrame(bool blockMouseButtons) {
@@ -189,8 +224,38 @@ void Input::newFrame(bool blockMouseButtons) {
 
     // 限幅而不是丢弃：既防切换锁定/回中产生的超大增量瞬间翻转，也保留快速甩动
     constexpr float kMaxDelta = 150.0f;
-    mMouseDx = std::clamp(dx, -kMaxDelta, kMaxDelta);
-    mMouseDy = std::clamp(dy, -kMaxDelta, kMaxDelta);
+    dx = std::clamp(dx, -kMaxDelta, kMaxDelta);
+    dy = std::clamp(dy, -kMaxDelta, kMaxDelta);
+
+    // 锁定后前两帧：清掉禁用光标 / 首次回中带来的跳变
+    if (mSkipFrames > 0) {
+        --mSkipFrames;
+        dx = 0.0f;
+        dy = 0.0f;
+    }
+
+    if (mCaptured) {
+        // ① 没有 raw motion：每帧主动回中（经典 FPS 做法），保证增量来自真实移动而不是光标位置
+        // ② 有 raw motion：光标虚拟坐标接近屏幕边缘时也回中，避免边缘裁剪导致转向卡住
+        const bool nearEdge = winW > 0 && winH > 0 &&
+                              (std::abs(x - winW * 0.5) > winW * 0.35 || std::abs(y - winH * 0.5) > winH * 0.35);
+        if (!mRawMotion || nearEdge) recenterCursor(winW, winH);
+
+        // raw 模式连续 2 秒零增量 → 该环境 raw 事件可能不可用，自动回退到虚拟光标（自愈）
+        if (mRawMotion && dx == 0.0f && dy == 0.0f) {
+            if (++mZeroDeltaFrames > 120) {
+                mRawMotion = false;
+                mZeroDeltaFrames = 0;
+                glfwSetInputMode(mWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+                logInfo("鼠标：raw motion 连续 2 秒无增量，回退虚拟光标模式");
+            }
+        } else {
+            mZeroDeltaFrames = 0;
+        }
+    }
+
+    mMouseDx = dx;
+    mMouseDy = dy;
 }
 
 } // namespace kese
