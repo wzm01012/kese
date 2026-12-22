@@ -36,6 +36,14 @@ enum class Action {
     Count
 };
 
+// V1.4.8：raw mouse motion 回退策略（纯函数，便于 --verify 断言）
+// 只有「本次锁定后从未收到过 raw 增量」且「零增量持续 ≥2 秒」才判定环境不支持 raw；
+// 健康鼠标只是静置（瞄准停顿、看怪堆）绝不能被切到虚拟光标模式，
+// 否则会退化到每帧 SetCursorPos 回中，Windows 上高帧率时容易丢增量、视角直接卡死。
+inline bool mouseRawFallbackNeeded(bool rawMotionOn, bool sawRawDelta, double idleSeconds) {
+    return rawMotionOn && !sawRawDelta && idleSeconds >= 2.0;
+}
+
 // 键鼠输入：每帧轮询，帧首计算按下/抬起边沿
 class Input {
 public:
@@ -69,6 +77,8 @@ public:
     // 导致部分环境锁定指针后 glfwGetCursorPos 增量恒为 0 → 视角不动）
     void setRawMouseAllowed(bool allowed);
     bool rawMouseMotion() const { return mRawMotion; }
+    // 是否已回退到虚拟光标兼容模式（环境不支持 raw 时为 true，用于 HUD/日志诊断）
+    bool virtualCursorFallback() const { return mRawFallback; }
 
     // 供 GLFW 回调置位：即使帧率很低也不会漏掉一次按下
     void latchPress(int key);
@@ -100,6 +110,10 @@ private:
     bool mIgnoreNextDelta = false;
     bool mRawAllowed = true;
     bool mRawMotion = false;
+    bool mRawFallback = false;     // 已回退虚拟光标（环境不支持 raw）
+    bool mSawRawDelta = false;     // 本次锁定后是否真的收到过 raw 增量
+    double mRawIdleSeconds = 0.0;  // raw 模式零增量累计秒数
+    double mLastPollTime = 0.0;    // 上一帧 glfwGetTime，用于按真实时间累计静置
     int mSkipFrames = 0;        // 锁定后前几帧丢弃（禁用光标可能带来一次大跳变）
     int mZeroDeltaFrames = 0;   // raw 模式连续零增量计数（自动回退兜底）
     void applyRawMouseMotion();

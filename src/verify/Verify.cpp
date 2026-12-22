@@ -1,6 +1,7 @@
 #include "verify/Verify.h"
 #include "core/Log.h"
 #include "core/Params.h"
+#include "core/Input.h"
 #include "core/Profiler.h"
 #include "core/Version.h"
 #include "game/Game.h"
@@ -2174,6 +2175,20 @@ void testSpawnSoak() {
           peak, f.game->spawnCap(), peakEntries, f.game->spawnCap() + 12, earlyAvg, lateAvg);
 }
 
+// 50. 鼠标 raw 回退策略（V1.4.8）：健康鼠标静置不会被切到虚拟光标模式
+void testMouseFallbackPolicy() {
+    // 本次锁定后收到过 raw 增量 → 静置再久也不回退（旧实现 120 帧 ≈ 240Hz 下 0.5s 就误切）
+    const bool keepRaw = !mouseRawFallbackNeeded(true, true, 0.5) && !mouseRawFallbackNeeded(true, true, 1.0) &&
+                         !mouseRawFallbackNeeded(true, true, 999.0);
+    // 从未收到 raw 增量 → 不足 2s 不回退，满 2s 才回退（VNC / Xvfb 自愈）
+    const bool threshold = !mouseRawFallbackNeeded(true, false, 1.99) && mouseRawFallbackNeeded(true, false, 2.0);
+    // 已经不在 raw 模式：不重复回退
+    const bool off = !mouseRawFallbackNeeded(false, false, 99.0) && !mouseRawFallbackNeeded(false, true, 99.0);
+    const bool ok = keepRaw && threshold && off;
+    check("鼠标 raw 回退策略", ok, "有 raw 增量静置不回退=%s，零增量 2s 阈值=%s，非 raw 不处理=%s（240Hz 下 0.5s 不再误切）",
+          keepRaw ? "是" : "否", threshold ? "是" : "否", off ? "是" : "否");
+}
+
 // 49. 帧成本驱动的伤害数字上限（V1.4.3）：成本高降到 24，恢复后回到 48
 void testFrameCostDamageCap() {
     Fixture f;
@@ -2440,6 +2455,7 @@ int runVerify() {
     testSpawnSpread();
     testZoneScreenCap();
     testSpawnSoak();
+    testMouseFallbackPolicy();
     testFrameCostDamageCap();
     testHitchProfiler();
     testStashTierKeepsTier();

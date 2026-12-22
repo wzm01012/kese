@@ -104,7 +104,10 @@ void Input::setMouseCaptured(bool captured) {
     mCaptured = captured;
     mHasLast = false;
     mSkipFrames = 2;   // 禁用/恢复光标的那一帧可能出现一次大跳变，先丢两帧
-    mZeroDeltaFrames = 0;
+    mSawRawDelta = false;
+    mRawIdleSeconds = 0.0;
+    mLastPollTime = 0.0;
+    if (!captured) mRawFallback = false;
     glfwSetInputMode(mWindow, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
     applyRawMouseMotion();
 }
@@ -129,6 +132,11 @@ void Input::applyRawMouseMotion() {
                 mVncMode ? "是" : "否");
     }
     mRawMotion = wantRaw;
+    if (wantRaw) {
+        mRawFallback = false;
+        mSawRawDelta = false;
+        mRawIdleSeconds = 0.0;
+    }
 }
 
 void Input::recenterCursor(int winW, int winH) {
@@ -151,6 +159,11 @@ void Input::setVncMouseMode(bool vnc) {
 }
 
 void Input::newFrame(bool blockMouseButtons) {
+    const double now = glfwGetTime();
+    float frameDt = (mLastPollTime > 0.0) ? static_cast<float>(now - mLastPollTime) : 0.0f;
+    mLastPollTime = now;
+    frameDt = std::clamp(frameDt, 0.0f, 0.25f);
+
     mPrevKeys = mKeys;
     mMousePrev = mMouseDown;
 
@@ -235,22 +248,37 @@ void Input::newFrame(bool blockMouseButtons) {
     }
 
     if (mCaptured) {
-        // ① 没有 raw motion：每帧主动回中（经典 FPS 做法），保证增量来自真实移动而不是光标位置
-        // ② 有 raw motion：光标虚拟坐标接近屏幕边缘时也回中，避免边缘裁剪导致转向卡住
-        const bool nearEdge = winW > 0 && winH > 0 &&
-                              (std::abs(x - winW * 0.5) > winW * 0.35 || std::abs(y - winH * 0.5) > winH * 0.35);
-        if (!mRawMotion || nearEdge) recenterCursor(winW, winH);
-
-        // raw 模式连续 2 秒零增量 → 该环境 raw 事件可能不可用，自动回退到虚拟光标（自愈）
-        if (mRawMotion && dx == 0.0f && dy == 0.0f) {
-            if (++mZeroDeltaFrames > 120) {
-                mRawMotion = false;
-                mZeroDeltaFrames = 0;
-                glfwSetInputMode(mWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
-                logInfo("鼠标：raw motion 连续 2 秒无增量，回退虚拟光标模式");
+        // V1.4.8：回中交给 GLFW（CURSOR_DISABLED 下它每次 poll 都会把系统光标拉回中心）。
+        // 应用层以前在 raw 模式贴近边缘、以及非 raw 模式每一帧都调 glfwSetCursorPos，
+        // 高帧率下会和 GLFW 自己的回中相互覆盖、丢鼠标增量（表现就是视角突然卡死）。
+        // 现在只在兼容模式真正贴边时补一次，并丢弃回中带来的跳变。
+        if (!mRawMotion) {
+            const bool nearEdge = winW > 0 && winH > 0 &&
+                                  (std::abs(x - winW * 0.5) > winW * 0.35 || std::abs(y - winH * 0.5) > winH * 0.35);
+            if (nearEdge) {
+                mIgnoreNextDelta = true;
+                recenterCursor(winW, winH);
             }
-        } else {
-            mZeroDeltaFrames = 0;
+        }
+
+        // 健康鼠标静置（瞄准停顿 / 看怪堆）不算异常：只有本次锁定后从未收到 raw 增量、
+        // 且连续 2 秒零增量，才判定环境不支持 raw 并切到虚拟光标（VNC / Xvfb 等）。
+        if (mRawMotion) {
+            if (dx != 0.0f || dy != 0.0f) {
+                mSawRawDelta = true;
+                mRawIdleSeconds = 0.0;
+            } else {
+                mRawIdleSeconds += frameDt;
+                if (mouseRawFallbackNeeded(mRawMotion, mSawRawDelta, mRawIdleSeconds)) {
+                    mRawMotion = false;
+                    mRawFallback = true;
+                    mRawIdleSeconds = 0.0;
+                    glfwSetInputMode(mWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+                    mHasLast = false;
+                    mSkipFrames = 2;
+                    logInfo("鼠标：raw motion 不可用（从未收到增量），切到虚拟光标兼容模式");
+                }
+            }
         }
     }
 
