@@ -8,13 +8,13 @@ namespace kese {
 
 // ============================================================================
 //  经济 / 商店数值
-//  来源：GDD v0.8（docs/gdd-v0.8，a1bcc67）§3 商店随关卡成长 + §10 参数总表
+//  来源：GDD v0.9（docs/GDD_v0.9.md，97d439d）§5 商店降价 + §1.2 掉落份额
 //  所有经济与商店相关数字**只允许**出现在这里，后续调参改这一个文件即可。
 // ============================================================================
 struct EconomyTuning {
     // —— 掉落物「能量核心」 ——
-    int xpPerCore = 16;             // 每个核心经验
-    float currencyPerCore = 2.4f;   // 每个核心货币（v0.8：2 → 2.4，浮点累计取整）
+    int xpPerCore = 26;             // 每个核心经验（v0.9：16 → 26）
+    float currencyPerCore = 3.4f;   // 每个核心货币（v0.9：2.4 → 3.4，浮点累计取整）
     float magnetRadius = 6.5f;      // 进入这个半径自动吸附
     float collectRadius = 1.8f;     // 收进背包的距离
     float attractSpeed = 14.0f;     // 吸附初速（m/s）
@@ -23,28 +23,30 @@ struct EconomyTuning {
     float dropJitter = 0.55f;       // 掉落点随机偏移
     int maxPickups = 40;            // 同屏核心上限，超出收入最早的
 
-    // 每档敌人的核心数（首领不掉，避免通关瞬间满地捡）
-    int coresGrunt = 1;
-    int coresShooter = 1;
-    int coresBomber = 1;
-    int coresShield = 2;
-    int coresElite = 6;
-    int coresBoss = 0;
+    // 每档敌人的单杀掉落份额（GDD v0.9 §1.2）：浮点累计，攒满 1 才掉一个核心
+    // 击杀总数涨到 4–6 倍，所以单杀份额从 1.0 降到 0.045，单核心价值不变
+    float shareGrunt = 0.045f;
+    float shareShooter = 0.045f;
+    float shareBomber = 0.045f;
+    float shareShield = 0.09f;
+    float shareElite = 0.55f;
+    float shareBoss = 0.0f;
 
     // —— 开局 ——
-    int startGold = 20;             // v0.8：40 → 20
+    int startGold = 20;
 
-    // —— 价格（GDD v0.8 §3.1）——
-    // price = 基准价 × (1 + 8.5% × 已过节点数) × (1 - 商店折扣)
+    // —— 价格（GDD v0.9 §5.1）——
+    // price = 基准价 × (1 + 7% × 已过节点数) × (1 - 商店折扣)
     int shopItemCount = 4;
-    int priceCommon = 18;
-    int priceRare = 30;
-    int priceEpic = 48;
-    int priceWeapon = 34;
-    int priceConsumable = 14;
-    float priceGrowthPerNode = 0.085f;
+    int priceCommon = 15;
+    int priceRare = 24;
+    int priceEpic = 40;
+    int priceWeapon = 28;
+    int priceConsumable = 12;
+    float priceGrowthPerNode = 0.07f;
+    float refundFrac = 0.30f;       // 异名替换分解返还 30% 售价（最少 1）
 
-    // —— 品质权重（GDD v0.8 §3.2）：按层 62/32/6 → 45/40/15 → 30/42/28 ——
+    // —— 品质权重（v0.9 沿用 v0.8）：按层 62/32/6 → 45/40/15 → 30/42/28 ——
     float quality[3][3] = {
         {62.0f, 32.0f, 6.0f},
         {45.0f, 40.0f, 15.0f},
@@ -65,10 +67,10 @@ struct EconomyTuning {
     float rollWeapon = 25.0f;
     float rollMech = 20.0f;
 
-    // —— 刷新价（每次进店重置）——
-    int rerollPrices[6] = {6, 10, 15, 22, 32, 46};
+    // —— 刷新价（每次进店重置，v0.9 降价 -20%）——
+    int rerollPrices[6] = {5, 8, 12, 18, 26, 38};
     int rerollPricesCount = 6;
-    int cardRerollPrices[6] = {3, 5, 8, 12, 18, 26};   // 三选一刷新更便宜
+    int cardRerollPrices[6] = {3, 4, 7, 10, 15, 22};   // 三选一刷新更便宜（-15%）
     int cardRerollPricesCount = 6;
     int cardRerollMaxPerLevel = 2;
 

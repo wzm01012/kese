@@ -22,6 +22,7 @@ struct Voice {
     int sample = -1;
     double pos = 0.0;
     float gain = 0.0f;
+    float pitch = 1.0f;   // 播放速率：>1 音高上行（武器三阶音效分层）
     bool loop = false;
     bool active = false;
 };
@@ -249,7 +250,7 @@ struct AudioSystem::Impl {
                 const float a = buf[static_cast<size_t>(idx)];
                 const float b = buf[static_cast<size_t>(idx + 1 < n ? idx + 1 : idx)];
                 out[i] += (a + (b - a) * frac) * v.gain;
-                v.pos += 1.0;
+                v.pos += static_cast<double>(v.pitch);
                 if (v.pos >= static_cast<double>(n - 1)) {
                     if (v.loop) {
                         v.pos = 0.0;
@@ -324,7 +325,7 @@ void AudioSystem::shutdown() {
     mImpl = nullptr;
 }
 
-void AudioSystem::play(Sfx id, float gain) {
+void AudioSystem::play(Sfx id, float gain, float pitch) {
     if (!mImpl || !mImpl->ready || mImpl->muted) return;
     const int si = static_cast<int>(id);
     if (si < 0 || si >= static_cast<int>(Sfx::Count)) return;
@@ -336,6 +337,7 @@ void AudioSystem::play(Sfx id, float gain) {
             v = Voice{};
             v.sample = si;
             v.gain = gain;
+            v.pitch = std::clamp(pitch, 0.5f, 2.0f);
             v.active = true;
             return;
         }
@@ -346,6 +348,7 @@ void AudioSystem::play(Sfx id, float gain) {
             v = Voice{};
             v.sample = si;
             v.gain = gain;
+            v.pitch = std::clamp(pitch, 0.5f, 2.0f);
             v.active = true;
             return;
         }

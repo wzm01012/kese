@@ -30,7 +30,7 @@ struct GameInput {
     int shopBuy = -1;       // 商店购买：0-3，-1 = 无
     bool shopReroll = false;
     bool shopContinue = false;
-    int replaceSlot = -1;   // 槽满替换：0-5 选中要换掉的槽
+    int replaceSlot = -1;   // 异名替换确认框：0 = 取消 / 1 = 确认
     bool replaceCancel = false;
 };
 
@@ -84,18 +84,19 @@ struct WeaponState {
 struct Enemy {
     enum class State { Chase, Windup, Recover, Dead };
     EnemyType type = EnemyType::Grunt;
+    int uid = -1;             // 伤害数字合并 / 血条用的稳定 id
     glm::vec3 pos{0.0f};
     float yawDeg = 0.0f;
-    float hp = 75.0f;
-    float maxHp = 75.0f;
-    float damage = 8.0f;
+    float hp = 20.0f;
+    float maxHp = 20.0f;
+    float damage = 4.3f;
     float speed = 2.9f;
     float radius = 0.34f;
     float attackRange = 1.7f;
-    float xp = 24.0f;
+    float xp = 26.0f;
     float scale = 1.0f;
     bool ranged = false;
-    bool reinforce = false;
+    bool reinforce = false;   // 保留字段：GDD v0.9 起不再补刷增援，恒 false
     glm::vec3 color{0.78f, 0.36f, 0.30f};
     State state = State::Chase;
     float stateTime = 0.0f;
@@ -108,6 +109,10 @@ struct Enemy {
     float slideSign = 1.0f;
     int slot = 0;
     bool alive = true;
+    // —— GDD v0.9 §4 反馈层 ——
+    float hpBarTimer = 0.0f;   // 普通怪：受击后 3s 显血条
+    float stunTimer = 0.0f;    // 电磁枪麻痹
+    float markTimer = 0.0f;    // 无人机 T3 标记弱点
 };
 
 struct ShotRecord {
@@ -143,6 +148,27 @@ struct ExplosionFx {
     float life = 0.45f;
 };
 
+// GDD v0.9 §2：获得武器先进 6 格暂存区，拖拽到槽位才装备/升阶
+struct StashSlot {
+    int weaponId = -1;   // -1 = 空格
+    bool occupied() const { return weaponId >= 0; }
+};
+
+// 拖拽到武器槽的结果
+enum class AttachResult { Ok, Upgraded, NeedsConfirm, MaxTier, Locked, Invalid, Empty };
+
+// GDD v0.9 §4.3：伤害数字（池化，同目标 100ms 合并，上限 48 / 软渲 24）
+struct DamageNumber {
+    glm::vec3 pos{0.0f};
+    float value = 0.0f;
+    bool crit = false;
+    float age = 0.0f;
+    float life = 0.62f;
+    int targetId = -1;
+    float mergeTimer = 0.0f;
+    bool alive = false;
+};
+
 // 击杀掉落的经验/货币拾取物（两者共用资源）
 struct Pickup {
     glm::vec3 pos{0.0f};
@@ -161,6 +187,7 @@ struct BeamFx {
     glm::vec3 b{0.0f};
     glm::vec3 color{0.35f, 0.92f, 1.0f};
     float power = 1.0f;
+    float width = 0.075f;   // 束宽（激光 T1/T2/T3：0.06/0.09/0.13）
 };
 
 struct GameStats {
@@ -205,6 +232,7 @@ public:
     WeaponDef activeWeaponDef() const;
     const GameStats& stats() const { return mStats; }
     const std::vector<Enemy>& enemies() const { return mEnemies; }
+    const std::vector<DamageNumber>& damageNumbers() const { return mDamageNumbers; }
     const std::vector<ShotRecord>& shots() const { return mShotRecords; }
     const std::vector<ExplosionFx>& explosions() const { return mExplosions; }
     const std::vector<Pickup>& pickups() const { return mPickups; }
@@ -252,11 +280,24 @@ public:
     bool rerollShop();
     void continueAfterShop();
 
-    // —— 槽满时的武器替换选择 ——
+    // —— 暂存区 + 拖拽（GDD v0.9 §2）——
+    const StashSlot* stash() const { return mStash; }
+    int stashCount() const;
+    int stashWeaponId(int index) const;
+    bool stashFull() const;
+    // 只有商店 / 三选一 / 结算 / 死亡暂停时才可拖拽，战斗中只读
+    bool stashEditable() const;
+    bool grantWeapon(WeaponId id);
+    AttachResult attachWeapon(int stashIndex, int slot);
+    void confirmStashReplace(bool accept);
+    void autoArrangeStash();
+    // —— 异名替换确认框 ——
     bool replaceOpen() const { return mReplaceOpen; }
     int pendingWeaponId() const { return mPendingWeapon.id; }
-    void chooseReplacement(int slot);
-    void cancelReplacement();
+    int pendingTargetSlot() const { return mPendingWeapon.slot; }
+    int pendingRefund() const { return mPendingWeapon.refund; }
+    void chooseReplacement(int slot) { confirmStashReplace(slot >= 0); }
+    void cancelReplacement() { confirmStashReplace(false); }
 
     // —— 房间 / 节点 ——
     int roomIndex() const { return mRoomIndex; }
@@ -265,13 +306,18 @@ public:
     int zone() const { return mZone; }
     bool roomIsElite() const;
     bool roomIsBoss() const;
-    int waveIndex() const { return mWave; }
-    int reinforceCount() const { return mReinforce; }
     int enemiesAlive() const;
+    // 本节点刷怪预算（含精英/首领）；spawnRemaining = 还没刷出来的
     int enemiesTotal() const { return mWaveTotal; }
+    int spawnRemaining() const { return mSpawnBudget; }
+    int spawnCap() const { return mSpawnCap; }
+    int attackersCap() const { return mAttackersCap; }
+    int attackersNow() const;
+    bool performanceSoft() const { return mParams.softwareRenderer; }
+    bool degradeOutline() const;
+    bool degradeShadow() const;
+    int damageNumberCap() const;
     float roomElapsed() const { return mRoomElapsed; }
-    float minTimeRemaining() const;
-    float waveGap() const { return mWaveGap; }
     const char* bannerText() const { return mBannerText.c_str(); }
     float bannerTimer() const { return mBannerTimer; }
     bool victory() const { return mVictory; }
@@ -316,6 +362,15 @@ public:
     int debugEnemiesAlive() const { return enemiesAlive(); }
     glm::vec3 debugEyePosition() const;
     void clampToRoom();
+    // —— V1.4 验证专用 ——
+    void debugSetStash(int index, WeaponId id);
+    void debugClearStash();
+    void debugSetSpawning(bool enabled) { mSpawningEnabled = enabled; }
+    void debugForceRoomEnd() { mSpawnBudget = 0; }
+    int debugDamageNumbersAlive() const;
+    int debugDamageNumberCap() const { return mDamageNumberMax; }
+    void debugEnableStashEditing(bool on) { mStashEditingOverride = on ? 1 : 0; }
+    void debugSpawnDamage(int enemyIndex, float value, bool crit) { spawnDamageNumber(enemyIndex, value, crit); }
 
 private:
     struct RayHit {
@@ -355,7 +410,7 @@ private:
     AimTarget pickTarget(float range, bool requireLos) const;
     glm::vec3 spreadDirection(const glm::vec3& forward, float spreadDeg);
     float damageMultiplier(const WeaponDef& def, const Enemy& enemy) const;
-    float rollCrit(float base) const;
+    float rollCrit(float base, float extraChance = 0.0f) const;
 
     // 战斗结算
     void damageEnemy(int index, float amount, const glm::vec3& dir);
@@ -364,25 +419,32 @@ private:
     void resolveAttack(Enemy& enemy);
     void trimCorpses();
 
-    // 房间
+    // 房间：预算式连续涌入（GDD v0.9 §1.5）
     void startRoom(int index);
-    void spawnWave(int wave);
-    void spawnReinforce();
+    void buildSpawnPlan();
+    void spawnBatch();
+    void spawnElite();
     void completeRoom();
+    float roomSpawnCap() const;
+
+    // 伤害数字池
+    void spawnDamageNumber(int enemyIndex, float value, bool crit);
+    void updateDamageNumbers(float dt);
 
     // 掉落物
     void spawnPickup(const glm::vec3& pos, float xp, float gold);
     void updatePickups(float dt);
-    // 货币浮点累计（GDD v0.8：每核心 2.4）→ 取整入账
+    // 货币浮点累计（GDD v0.9：每核心 3.4）→ 取整入账
     void addGold(float amount);
 
-    // 商店 / 替换
+    // 商店 / 暂存区
     void openShop();
     void finalizePurchase(int index);
     void buildShopItems();
     void finishCurrentCard();
-    void beginWeaponAcquire(int weaponId, int source, int shopIndex);
     int shopNodesPassed() const;
+    int weaponRefundValue(int weaponId) const;
+    int weakestSlot() const;
 
     // 成长
     void addXp(float amount);
@@ -416,6 +478,13 @@ private:
     std::vector<ExplosionFx> mExplosions;
     std::vector<BeamFx> mBeams;
     std::vector<Pickup> mPickups;
+    struct DelayedBlast {
+        glm::vec3 pos{0.0f};
+        float delay = 0.35f;
+        WeaponDef def;
+        int exclude = -1;
+    };
+    std::vector<DelayedBlast> mDelayedBlasts;
     GameStats mStats;
     AudioSystem* mAudio = nullptr;
 
@@ -431,7 +500,8 @@ private:
     int mCardRerolls = 0;        // 本次升级已刷新次数（每次升级重置）
     int mCardRerollPrice = 0;    // 下次刷新价格
     int mCurrency = 0;
-    float mGoldCarry = 0.0f;               // 核心货币的浮点余数（2.4/个）
+    float mGoldCarry = 0.0f;               // 核心货币的浮点余数（3.4/个）
+    float mDropCarry = 0.0f;               // 单杀掉落份额的浮点累计（GDD v0.9 §1.2）
     std::vector<int> mItemStacks;          // 与 passiveItems() 同序的层数
     std::vector<std::string> mOwnedMech;   // 已获得的机制卡（唯一）
     bool mZoneWeaponOffered = false;       // 本层是否已给过武器卡（每层保底 1 张）
@@ -445,27 +515,43 @@ private:
     int mShopNextRoom = -1;
     bool mShopNextIsBoss = false;
 
-    // 槽满替换
+    // 暂存区 + 异名替换确认
+    StashSlot mStash[kStashSlots];
     struct PendingWeapon {
         bool active = false;
         int id = -1;
         int tier = 0;
-        int source = 0;    // 0 = 升级卡 / 1 = 商店
-        int shopIndex = -1;
+        int stashIndex = -1;
+        int slot = -1;
+        int refund = 0;
     } mPendingWeapon;
     bool mReplaceOpen = false;
+    int mStashEditingOverride = 0;   // 1 = 强制可拖 / -1 = 强制只读（测试用）
 
-    // 房间
+    // 房间（预算式连续涌入）
     int mRoomIndex = 0;
     int mZone = 0;
-    int mWave = 0;
-    float mWaveGap = 0.0f;
-    int mReinforce = 0;
-    int mWaveTotal = 0;
+    int mWaveTotal = 0;          // 本节点总预算（含精英/首领）
+    int mSpawnBudget = 0;        // 还没刷出来的预算
+    int mSpawnCap = 14;
+    int mAttackersCap = 4;
+    float mSpawnTimer = 0.0f;    // 距离下一批的冷却
+    int mSpawnPlanIndex = 0;
+    int mSpawnSide = 0;
+    bool mSpawningEnabled = true;
+    int mNextEnemyUid = 1;
+    std::vector<EnemyType> mSpawnPlan;
     float mRoomElapsed = 0.0f;
     bool mVictory = false;
     std::string mBannerText;
     float mBannerTimer = 0.0f;
+
+    // 反馈层（GDD v0.9 §4）
+    std::vector<DamageNumber> mDamageNumbers;
+    int mDamageNumberMax = 48;
+    bool mEliteWeaponDropped = false;
+    float mFrameMsAvg = 16.0f;   // 简易帧时均值，用于伤害数字合并降级
+    mutable bool mLastCrit = false;   // rollCrit 的副作用：本次结算是否暴击（伤害数字配色）
 
     float mElapsed = 0.0f;
     int mFrameIndex = 0;

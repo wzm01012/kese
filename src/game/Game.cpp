@@ -135,6 +135,7 @@ void Game::reset() {
     mPickups.clear();
     mCurrency = economyTuning().startGold;
     mGoldCarry = 0.0f;
+    mDropCarry = 0.0f;
     mItemStacks.assign(passiveItems().size(), 0);
     mOwnedMech.clear();
     mZoneWeaponOffered = false;
@@ -144,8 +145,14 @@ void Game::reset() {
     mShopFreeRerolls = 0;
     mShopNextRoom = -1;
     mShopNextIsBoss = false;
+    for (int i = 0; i < kStashSlots; ++i) mStash[i] = StashSlot{};
     mPendingWeapon = PendingWeapon{};
     mReplaceOpen = false;
+    mStashEditingOverride = 0;
+    mDamageNumbers.clear();
+    mDamageNumberMax = mParams.softwareRenderer ? mParams.damageNumSoft : mParams.damageNumHw;
+    mEliteWeaponDropped = false;
+    mFrameMsAvg = 16.0f;
     mBannerText.clear();
     mBannerTimer = 0.0f;
 
@@ -188,6 +195,7 @@ void Game::debugClearSlots() {
 void Game::debugSpawnEnemyAt(const glm::vec3& pos) {
     Enemy e;
     e.type = EnemyType::Grunt;
+    e.uid = mNextEnemyUid++;
     e.slot = 1;
     e.maxHp = mParams.enemyMaxHp;
     e.hp = mParams.enemyMaxHp;
@@ -261,7 +269,9 @@ WeaponId Game::activeWeaponId() const {
     return static_cast<WeaponId>(s.weaponId);
 }
 
-WeaponDef Game::activeWeaponDef() const { return weaponDef(activeWeaponId(), mParams); }
+WeaponDef Game::activeWeaponDef() const {
+    return weaponDefAt(activeWeaponId(), mWeapons.slots[mWeapons.selected].tier, mParams);
+}
 
 void Game::selectSlot(int index) {
     if (index < 0 || index >= kMaxSlots) return;
@@ -399,11 +409,17 @@ float Game::damageMultiplier(const WeaponDef& def, const Enemy& enemy) const {
         mul *= mMods.areaMul();
     }
     if (mPlayer.hp < mPlayer.maxHp * 0.3f) mul *= mMods.lowHpDmg;
+    if (enemy.markTimer > 0.0f) mul *= 1.15f;   // 无人机 T3：标记弱点
     return mul;
 }
 
-float Game::rollCrit(float base) const {
-    if (mMods.critAdd > 0.0f && randomRange(0.0f, 1.0f) < mMods.critAdd) return base * mMods.critMul;
+float Game::rollCrit(float base, float extraChance) const {
+    mLastCrit = false;
+    const float chance = mMods.critAdd + extraChance;
+    if (chance > 0.0f && randomRange(0.0f, 1.0f) < chance) {
+        mLastCrit = true;
+        return base * mMods.critMul;
+    }
     return base;
 }
 
@@ -414,6 +430,7 @@ void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
 
     e.hp -= amount;
     e.hitFlash = 0.12f;
+    e.hpBarTimer = 3.0f;   // GDD v0.9 §4.2：受击后显血条 3s
     if (e.firstHitTime < 0.0f) e.firstHitTime = mElapsed;
 
     if (e.hp <= 0.0f) {
@@ -433,6 +450,7 @@ void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
         (void)dir;
     } else {
         mHitmarkerKill = false;
+        spawnDamageNumber(index, amount, mLastCrit);
     }
 }
 
@@ -440,20 +458,29 @@ void Game::onEnemyKilled(Enemy& enemy) {
     mStats.kills += 1;
     const EconomyTuning& t = economyTuning();
 
-    // GDD v0.6 §2.1：不同档位掉不同数量的能量核心；增援核心经验 6 折、货币不变
-    int cores = t.coresGrunt;
+    // GDD v0.9 §1.2：单杀掉落份额改成浮点累计，攒满 1 才掉一个核心
+    float share = t.shareGrunt;
     switch (enemy.type) {
-        case EnemyType::Shooter: cores = t.coresShooter; break;
-        case EnemyType::Bomber: cores = t.coresBomber; break;
-        case EnemyType::Shield: cores = t.coresShield; break;
-        case EnemyType::Elite: cores = t.coresElite; break;
-        case EnemyType::Boss: cores = t.coresBoss; break;
+        case EnemyType::Shooter: share = t.shareShooter; break;
+        case EnemyType::Bomber: share = t.shareBomber; break;
+        case EnemyType::Shield: share = t.shareShield; break;
+        case EnemyType::Elite: share = t.shareElite; break;
+        case EnemyType::Boss: share = t.shareBoss; break;
         case EnemyType::Grunt:
-        default: cores = t.coresGrunt; break;
+        default: share = t.shareGrunt; break;
     }
-    const float xpMul = enemy.reinforce ? mParams.reinforceXpMul : 1.0f;
-    for (int i = 0; i < cores; ++i) {
-        spawnPickup(enemy.pos, static_cast<float>(t.xpPerCore) * xpMul, t.currencyPerCore);
+    mDropCarry += share;
+    while (mDropCarry >= 1.0f) {
+        mDropCarry -= 1.0f;
+        spawnPickup(enemy.pos, static_cast<float>(t.xpPerCore), t.currencyPerCore);
+    }
+
+    // GDD v0.9 §2.4：精英房必掉 1 把武器（进暂存区，不再自动装备/升阶）
+    if (enemy.type == EnemyType::Elite && !mEliteWeaponDropped) {
+        mEliteWeaponDropped = true;
+        const int id = std::clamp(
+            static_cast<int>(randomRange(0.0f, static_cast<float>(kWeaponCount) - 0.001f)), 0, kWeaponCount - 1);
+        grantWeapon(static_cast<WeaponId>(id));
     }
 }// ============================================================================
 //  掉落物：掉落 → 吸附 → 拾取（经验 + 货币同时加）
@@ -688,15 +715,37 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
 
         if (hit.enemyIndex >= 0) {
             anyHit = true;
-            const Enemy& target = mEnemies[static_cast<size_t>(hit.enemyIndex)];
-            const float base = def.damageAt(slot.tier) * damageMultiplier(def, target);
-            damageEnemy(hit.enemyIndex, rollCrit(base), dir);
+            // 穿透：沿同一条射线继续打后面的目标（步枪 T3 / 激光 T3）
+            float travel = hit.t;
+            int target = hit.enemyIndex;
+            for (int pierced = 0; target >= 0; ++pierced) {
+                const Enemy& tgt = mEnemies[static_cast<size_t>(target)];
+                const float base = def.damage * damageMultiplier(def, tgt);
+                damageEnemy(target, rollCrit(base, def.critAdd), dir);
 
-            ImpactFx fx;
-            fx.pos = hit.point;
-            fx.normal = hit.normal;
-            fx.onEnemy = true;
-            mImpacts.push_back(fx);
+                Enemy& hitEnemy = mEnemies[static_cast<size_t>(target)];
+                if (def.paralyze > 0.0f) hitEnemy.stunTimer = std::max(hitEnemy.stunTimer, def.paralyze);
+                if (def.markWeak) hitEnemy.markTimer = 3.0f;
+                if (def.knockback > 0.0f && hitEnemy.alive) {
+                    hitEnemy.pos += dir * (def.knockback * 0.22f);
+                    mRoom.resolveCircle(hitEnemy.pos, hitEnemy.radius);
+                }
+
+                ImpactFx fx;
+                fx.pos = hit.point;
+                fx.normal = hit.normal;
+                fx.onEnemy = true;
+                mImpacts.push_back(fx);
+
+                if (pierced >= def.pierce || !hitEnemy.alive) break;
+                const glm::vec3 from = origin + dir * (travel + 0.05f);
+                const float remain = def.range - travel - 0.05f;
+                if (remain <= 0.2f) break;
+                const RayHit next = castShot(from, dir, remain);
+                if (next.enemyIndex < 0 || next.enemyIndex == target) break;
+                travel += 0.05f + next.t;
+                target = next.enemyIndex;
+            }
 
             // 电磁枪：向命中点附近的敌人连锁
             if (def.chain > 0) {
@@ -713,8 +762,12 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
                     if (chained >= def.chain) break;
                     ++chained;
                     const Enemy& other = mEnemies[static_cast<size_t>(n.second)];
-                    const float chainBase = def.damageAt(slot.tier) * 0.7f * damageMultiplier(def, other);
-                    damageEnemy(n.second, rollCrit(chainBase), dir);
+                    const float falloff = std::pow(def.chainFalloff, static_cast<float>(chained));
+                    const float chainBase = def.damage * falloff * damageMultiplier(def, other);
+                    damageEnemy(n.second, rollCrit(chainBase, def.critAdd), dir);
+                    Enemy& chainedEnemy = mEnemies[static_cast<size_t>(n.second)];
+                    if (def.paralyze > 0.0f) chainedEnemy.stunTimer = std::max(chainedEnemy.stunTimer, def.paralyze);
+                    if (def.markWeak) chainedEnemy.markTimer = 3.0f;
 
                     TracerFx arc;
                     arc.a = hit.point;
@@ -767,11 +820,13 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
         if (mShotRecords.size() > 400) mShotRecords.erase(mShotRecords.begin());
     }
 
-    if (mAudio) mAudio->play(def.sfx, manual ? 0.6f : 0.3f);
+    // 三阶音效分层：每阶音高 +15%（GDD v0.9 §3）
+    if (mAudio) mAudio->play(def.sfx, manual ? 0.6f : 0.3f, 1.0f + 0.15f * static_cast<float>(slot.tier));
 }
 
 void Game::explodeAt(const glm::vec3& center, const WeaponDef& def, int tier, int excludeIndex) {
     if (def.explosionRadius <= 0.0f) return;
+    (void)tier;   // def 已经是该阶的完整数值（GDD v0.9 §3）
 
     ExplosionFx fx;
     fx.pos = center;
@@ -789,9 +844,22 @@ void Game::explodeAt(const glm::vec3& center, const WeaponDef& def, int tier, in
         if (d > def.explosionRadius) continue;
         const float falloff = 1.0f - 0.65f * (d / def.explosionRadius);
         const glm::vec3 dir = d > 1.0e-4f ? delta / d : glm::vec3(0.0f, 1.0f, 0.0f);
-        const float base = def.splashDamage * kTierMul[std::clamp(tier, 0, kMaxTier - 1)] *
-                           damageMultiplier(def, e) * falloff;
-        damageEnemy(i, rollCrit(base), dir);
+        const float base = def.splashDamage * damageMultiplier(def, e) * falloff;
+        damageEnemy(i, rollCrit(base, def.critAdd), dir);
+        if (def.markWeak) mEnemies[static_cast<size_t>(i)].markTimer = 3.0f;
+    }
+
+    // 榴弹 T3：二段爆（0.35s 后在同点再炸一次，伤害 55%）
+    if (def.secondBurst) {
+        DelayedBlast blast;
+        blast.pos = center;
+        blast.delay = 0.35f;
+        blast.def = def;
+        blast.exclude = excludeIndex;
+        blast.def.splashDamage *= 0.55f;
+        blast.def.secondBurst = false;
+        blast.def.explosionRadius *= 1.1f;
+        mDelayedBlasts.push_back(blast);
     }
 }
 
@@ -804,7 +872,7 @@ void Game::meleeSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, cons
     mWeapons.sinceShot = 0.0f;
     mWeapons.punchYaw += randomRange(-1.0f, 1.0f) * (manual ? 1.0f : 0.3f);
     mWeapons.punchPitch += randomRange(-0.6f, 0.8f) * (manual ? 1.0f : 0.3f);
-    if (mAudio) mAudio->play(Sfx::Knife, manual ? 0.7f : 0.4f);
+    if (mAudio) mAudio->play(Sfx::Knife, manual ? 0.7f : 0.4f, 1.0f + 0.15f * static_cast<float>(slot.tier));
 
     const glm::vec3 eye = mCamera.position;
     const float len = glm::length(dir);
@@ -821,9 +889,21 @@ void Game::meleeSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, cons
         const glm::vec3 d = dist > 1.0e-4f ? to / dist : fwd;
         if (glm::dot(d, fwd) < cosHalfArc) continue;
         if (!mRoom.lineOfSight(eye, enemyEye(e))) continue;
-        const float base = def.damageAt(slot.tier) * damageMultiplier(def, e);
-        damageEnemy(i, rollCrit(base), d);
+        const float base = def.damage * damageMultiplier(def, e);
+        damageEnemy(i, rollCrit(base, def.critAdd), d);
         anyHit = true;
+    }
+
+    // 振动刀 T3：挥砍回复激光能量（4 点/次）
+    if (def.energyOnSwing > 0.0f) {
+        for (int i = 0; i < kMaxSlots; ++i) {
+            WeaponSlot& other = mWeapons.slots[i];
+            if (!other.occupied()) continue;
+            const WeaponDef od = weaponDefAt(static_cast<WeaponId>(other.weaponId), other.tier, mParams);
+            if (od.kind == WeaponKind::Beam && od.energyMax > 0.0f) {
+                other.energy = glm::min(od.energyMax, other.energy + def.energyOnSwing);
+            }
+        }
     }
 
     if (anyHit) {
@@ -871,13 +951,28 @@ void Game::updateBeamSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def,
     beam.a = eye + dir * 0.9f + mCamera.right() * 0.10f - mCamera.up() * 0.06f;
     beam.b = hit.hit ? hit.point : eye + dir * def.range;
     beam.color = def.tracerColor;
+    beam.width = def.beamWidth;
     beam.power = 1.0f;
     mBeams.push_back(beam);
 
+    // 激光 T3：贯穿 3 体（沿同一条光束继续结算后面的目标）
+    float travel = hit.t;
+    int target = hit.enemyIndex;
+    for (int pierced = 0; target >= 0; ++pierced) {
+        const Enemy& e = mEnemies[static_cast<size_t>(target)];
+        const float base = def.damage * damageMultiplier(def, e) * dt;
+        damageEnemy(target, rollCrit(base, def.critAdd), dir);
+        if (def.markWeak) mEnemies[static_cast<size_t>(target)].markTimer = 3.0f;
+        if (pierced >= def.pierce) break;
+        const glm::vec3 from = eye + dir * (travel + 0.05f);
+        const float remain = def.range - travel - 0.05f;
+        if (remain <= 0.2f) break;
+        const RayHit next = castShot(from, dir, remain);
+        if (next.enemyIndex < 0 || next.enemyIndex == target) break;
+        travel += 0.05f + next.t;
+        target = next.enemyIndex;
+    }
     if (hit.enemyIndex >= 0) {
-        const Enemy& e = mEnemies[static_cast<size_t>(hit.enemyIndex)];
-        const float base = def.damageAt(slot.tier) * damageMultiplier(def, e) * dt;
-        damageEnemy(hit.enemyIndex, rollCrit(base), dir);
         mHitmarkerTime = glm::max(mHitmarkerTime, 0.10f);
         mHitmarkerTick = mFrameIndex;
     }
@@ -934,8 +1029,10 @@ void Game::updateWeapons(float dt, const GameInput& input) {
     for (int i = 0; i < kMaxSlots; ++i) {
         WeaponSlot& s = mWeapons.slots[i];
         if (!s.occupied()) continue;
-        const WeaponDef def = weaponDef(static_cast<WeaponId>(s.weaponId), mParams);
-        const float rate = std::max(def.fireRate * mMods.rateMul(), 0.05f);
+        const WeaponDef def = weaponDefAt(static_cast<WeaponId>(s.weaponId), s.tier, mParams);
+        // 无人机多架：射速按架数累加（每架独立开火，DPS = 单架 DPS × 架数）
+        const float droneMul = static_cast<float>(std::max(def.drones, 1));
+        const float rate = std::max(def.fireRate * droneMul * mMods.rateMul(), 0.05f);
         const float interval = 1.0f / rate;
         const bool manual = (i == mWeapons.selected);
 
@@ -1060,12 +1157,22 @@ void Game::updateEnemies(float dt) {
     const glm::vec3 playerEye = mCamera.position;
     const float windup = std::max(0.15f, mParams.enemyWindup + mMods.windowAdd);
 
+    // GDD v0.9 §1.1：同时进攻数受限（4/5/6），密度上去了也不会线性叠伤
+    int engaged = 0;
+    for (const Enemy& e : mEnemies) {
+        if (!e.alive) continue;
+        if (e.state == Enemy::State::Windup || e.state == Enemy::State::Recover) ++engaged;
+    }
+
     for (size_t i = 0; i < mEnemies.size(); ++i) {
         Enemy& e = mEnemies[i];
         if (!e.alive) continue;
 
         e.hitFlash = glm::max(0.0f, e.hitFlash - dt);
         e.spawnAnim = glm::min(1.0f, e.spawnAnim + dt * 4.0f);
+        e.hpBarTimer = glm::max(0.0f, e.hpBarTimer - dt);
+        e.stunTimer = glm::max(0.0f, e.stunTimer - dt);
+        e.markTimer = glm::max(0.0f, e.markTimer - dt);
 
         glm::vec3 toPlayer = mPlayer.pos - e.pos;
         toPlayer.y = 0.0f;
@@ -1074,6 +1181,14 @@ void Game::updateEnemies(float dt) {
         e.yawDeg = glm::degrees(std::atan2(toPlayer.x, -toPlayer.z));
 
         if (e.attackCd > 0.0f) e.attackCd = glm::max(0.0f, e.attackCd - dt);
+
+        // 电磁枪麻痹：不能移动、不能起手，但计时照常扣
+        if (e.stunTimer > 0.0f) {
+            e.state = Enemy::State::Chase;
+            e.stateTime = 0.0f;
+            e.pos.y = 0.0f;
+            continue;
+        }
 
         // 远程敌人保持距离
         const float keepDist = e.ranged ? e.attackRange * 0.55f : e.attackRange * 0.95f;
@@ -1086,6 +1201,8 @@ void Game::updateEnemies(float dt) {
                     if (e.alive) {
                         e.state = Enemy::State::Recover;
                         e.stateTime = 0.0f;
+                    } else {
+                        --engaged;
                     }
                 }
                 break;
@@ -1095,6 +1212,7 @@ void Game::updateEnemies(float dt) {
                 if (e.stateTime >= 0.3f) {
                     e.state = Enemy::State::Chase;
                     e.stateTime = 0.0f;
+                    --engaged;
                 }
                 break;
             }
@@ -1107,9 +1225,10 @@ void Game::updateEnemies(float dt) {
 
         if (e.state == Enemy::State::Chase) {
             const bool visible = mRoom.lineOfSight(enemyEye(e), playerEye);
-            if (distXZ <= e.attackRange && e.attackCd <= 0.0f && visible) {
+            if (distXZ <= e.attackRange && e.attackCd <= 0.0f && visible && engaged < mAttackersCap) {
                 e.state = Enemy::State::Windup;
                 e.stateTime = 0.0f;
+                ++engaged;
             } else if (distXZ > keepDist) {
                 const float step = e.speed * dt;
                 const glm::vec3 tangent(-dir.z, 0.0f, dir.x);
@@ -1193,6 +1312,20 @@ void Game::updateFx(float dt) {
     mExplosions.erase(std::remove_if(mExplosions.begin(), mExplosions.end(),
                                      [](const ExplosionFx& e) { return e.time >= e.life; }),
                       mExplosions.end());
+
+    // 榴弹 T3 的二段爆
+    for (DelayedBlast& b : mDelayedBlasts) b.delay -= dt;
+    for (size_t i = 0; i < mDelayedBlasts.size();) {
+        if (mDelayedBlasts[i].delay <= 0.0f) {
+            const DelayedBlast b = mDelayedBlasts[i];
+            mDelayedBlasts.erase(mDelayedBlasts.begin() + static_cast<long>(i));
+            explodeAt(b.pos, b.def, 0, b.exclude);
+        } else {
+            ++i;
+        }
+    }
+
+    updateDamageNumbers(dt);
 }
 
 // ============================================================================
@@ -1208,10 +1341,15 @@ void Game::update(float dt, const GameInput& input) {
         return;
     }
 
-    // 槽满替换面板优先：从商店买武器时商店仍然开着，这里必须先吃输入
+    // 帧时均值：>16ms 时伤害数字降级到 24（GDD v0.9 §1.6 降级阶梯）
+    mFrameMsAvg += (dt * 1000.0f - mFrameMsAvg) * 0.05f;
+    mDamageNumberMax = (mParams.softwareRenderer || mFrameMsAvg > 16.0f) ? mParams.damageNumSoft
+                                                                         : mParams.damageNumHw;
+
+    // 异名替换确认框优先：0 = 取消 / 1 = 确认
     if (mReplaceOpen) {
-        if (input.replaceCancel) cancelReplacement();
-        else if (input.replaceSlot >= 0) chooseReplacement(input.replaceSlot);
+        if (input.replaceCancel || input.replaceSlot == 0) confirmStashReplace(false);
+        else if (input.replaceSlot > 0) confirmStashReplace(true);
         updateCamera();
         return;
     }
@@ -1309,15 +1447,81 @@ int Game::enemiesAlive() const {
     return n;
 }
 
-float Game::minTimeRemaining() const {
-    const auto& nodes = roomNodes();
-    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return 0.0f;
-    return glm::max(0.0f, nodes[static_cast<size_t>(mRoomIndex)].minTime - mRoomElapsed);
+int Game::attackersNow() const {
+    int n = 0;
+    for (const Enemy& e : mEnemies) {
+        if (!e.alive) continue;
+        if (e.state == Enemy::State::Windup || e.state == Enemy::State::Recover) ++n;
+    }
+    return n;
+}
+
+bool Game::degradeOutline() const { return enemiesAlive() > mParams.outlineCutCount; }
+bool Game::degradeShadow() const { return enemiesAlive() > mParams.shadowCutCount; }
+int Game::damageNumberCap() const { return mDamageNumberMax; }
+
+int Game::debugDamageNumbersAlive() const {
+    int n = 0;
+    for (const DamageNumber& d : mDamageNumbers) {
+        if (d.alive) ++n;
+    }
+    return n;
 }
 
 void Game::setBanner(const char* text, float seconds) {
     mBannerText = text ? text : "";
     mBannerTimer = seconds;
+}
+
+// GDD v0.9 §1.3：按编成权重把 budget 铺成一条"出怪序列"，再按批取用
+void Game::buildSpawnPlan() {
+    mSpawnPlan.clear();
+    mSpawnPlanIndex = 0;
+    mSpawnSide = 0;
+    const auto& nodes = roomNodes();
+    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return;
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+
+    int weightSum = 0;
+    for (const SpawnEntry& s : node.mix) weightSum += std::max(s.count, 0);
+    if (weightSum <= 0 || node.budget <= 0) return;
+
+    // 每种类型按权重分到 count，再按「均匀落点」交错铺开，避免同类扎堆
+    struct Filled {
+        EnemyType type = EnemyType::Grunt;
+        int count = 0;
+    };
+    std::vector<Filled> filled;
+    int assigned = 0;
+    for (const SpawnEntry& s : node.mix) {
+        Filled f;
+        f.type = s.type;
+        f.count = (node.budget * std::max(s.count, 0)) / weightSum;
+        assigned += f.count;
+        if (f.count > 0) filled.push_back(f);
+    }
+    // 余数按权重从大到小补
+    if (assigned < node.budget && !filled.empty()) {
+        int cursor = 0;
+        while (assigned < node.budget) {
+            filled[static_cast<size_t>(cursor) % filled.size()].count += 1;
+            ++assigned;
+            ++cursor;
+        }
+    }
+
+    mSpawnPlan.assign(static_cast<size_t>(node.budget), filled.empty() ? EnemyType::Grunt : filled[0].type);
+    std::vector<bool> used(static_cast<size_t>(node.budget), false);
+    for (const Filled& f : filled) {
+        const float step = static_cast<float>(node.budget) / static_cast<float>(std::max(f.count, 1));
+        for (int j = 0; j < f.count; ++j) {
+            int at = static_cast<int>((static_cast<float>(j) + 0.5f) * step);
+            at = std::clamp(at, 0, node.budget - 1);
+            while (used[static_cast<size_t>(at)]) at = (at + 1) % node.budget;
+            used[static_cast<size_t>(at)] = true;
+            mSpawnPlan[static_cast<size_t>(at)] = f.type;
+        }
+    }
 }
 
 void Game::startRoom(int index) {
@@ -1329,22 +1533,74 @@ void Game::startRoom(int index) {
     if (zoneChanged) mZoneWeaponOffered = false;   // 每层保底 1 张武器卡
 
     mRoomElapsed = 0.0f;
-    mWave = 0;
-    mWaveGap = 0.0f;
-    mReinforce = 0;
-    mWaveTotal = 0;
+    mSpawnTimer = 0.0f;
+    mSpawnCap = node.cap;
+    mAttackersCap = node.atk;
+    if (mParams.softwareRenderer) mSpawnCap = std::min(mSpawnCap, mParams.maxEnemiesSoft);
+    mWaveTotal = node.budget + (node.elite ? 1 : 0);
+    mSpawnBudget = node.budget;
+    mEliteWeaponDropped = false;
 
     mEnemies.clear();
+    mDelayedBlasts.clear();
     // GDD v0.8 §2.2：进入下一个节点生命回满、护盾重置（房内不再有任何自动回血）
     mPlayer.hp = mPlayer.maxHp;
     mPlayer.shield = mMods.shieldMax;
 
-    spawnWave(0);
+    buildSpawnPlan();
+    // 精英房：精英开场即在场（不计入 budget）
+    if (node.elite) spawnElite();
+    // 进入节点立即刷第一批
+    spawnBatch();
 
     char buf[160];
     std::snprintf(buf, sizeof(buf), "节点 %d/%d · %s（%s）· 生命已回满", mRoomIndex + 1, roomNodeCount(), node.name,
                   zoneDef(mZone).name);
-    setBanner(buf, 3.0f);
+    setBanner(buf, mParams.spawnBannerTime);
+}
+
+void Game::spawnElite() {
+    const glm::vec3 base = mRoom.enemySpawn(0);
+    spawnEnemyAt(EnemyType::Elite, base + glm::vec3(0.0f, 0.0f, -2.4f), false);
+}
+
+void Game::spawnBatch() {
+    if (!mSpawningEnabled) return;
+    const auto& nodes = roomNodes();
+    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return;
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    if (mSpawnBudget <= 0) return;
+
+    const int room = mSpawnCap - enemiesAlive();
+    if (room <= 0) return;
+    const int planned = static_cast<int>(mSpawnPlan.size()) - mSpawnPlanIndex;
+    int n = std::min({node.batch, mSpawnBudget, room, std::max(planned, 0)});
+    if (n <= 0) {
+        // 计划耗尽但预算没走完（理论上不会发生）：按编成第一个类型补齐
+        if (planned <= 0 && !node.mix.empty()) {
+            mSpawnPlan.push_back(node.mix.front().type);
+            mSpawnPlanIndex = static_cast<int>(mSpawnPlan.size()) - 1;
+            n = std::min({node.batch, mSpawnBudget, room});
+        }
+        if (n <= 0) return;
+    }
+
+    for (int k = 0; k < n; ++k) {
+        EnemyType type = EnemyType::Grunt;
+        if (mSpawnPlanIndex < static_cast<int>(mSpawnPlan.size())) {
+            type = mSpawnPlan[static_cast<size_t>(mSpawnPlanIndex)];
+            ++mSpawnPlanIndex;
+        }
+        // 2 个固定出怪点 + 横向抖动，同批分散 ≥0.9m，避免叠模
+        const glm::vec3 base = mRoom.enemySpawn(mSpawnSide % 2);
+        ++mSpawnSide;
+        const float lateral = (k % 2 == 0) ? -1.0f : 1.0f;
+        const glm::vec3 pos = base + glm::vec3(lateral * (0.9f + 0.95f * static_cast<float>(k % 4)), 0.0f,
+                                               -1.8f + 1.2f * static_cast<float>(k % 3));
+        spawnEnemyAt(type, pos, false);
+    }
+    mSpawnBudget -= n;
+    mSpawnTimer = node.gap;
 }
 
 void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
@@ -1354,6 +1610,7 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
 
     Enemy e;
     e.type = type;
+    e.uid = mNextEnemyUid++;
     e.maxHp = boss ? a.hp : a.hp * z.hpMul;
     e.hp = e.maxHp;
     e.damage = a.damage * z.dmgMul;
@@ -1371,52 +1628,6 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
     e.slot = static_cast<int>(mEnemies.size());
     mRoom.resolveCircle(e.pos, e.radius);
     mEnemies.push_back(e);
-}
-
-void Game::spawnWave(int wave) {
-    const auto& nodes = roomNodes();
-    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
-    const std::vector<SpawnEntry>& entries =
-        (wave == 1 && !node.waveB.empty()) ? node.waveB : node.waveA;
-
-    int total = 0;
-    for (const SpawnEntry& s : entries) total += s.count;
-    mWaveTotal = total;
-
-    int index = 0;
-    for (const SpawnEntry& entry : entries) {
-        for (int k = 0; k < entry.count; ++k, ++index) {
-            const glm::vec3 base = mRoom.enemySpawn(index % 2);
-            const float lateral = (index % 2 == 0) ? -1.0f : 1.0f;
-            glm::vec3 pos = base + glm::vec3(lateral * (0.9f + 0.55f * static_cast<float>(index % 3)), 0.0f,
-                                             static_cast<float>(index % 3) * 0.9f - 0.9f);
-            spawnEnemyAt(entry.type, pos, false);
-        }
-    }
-
-    if (wave == 1) setBanner("第二波 · 精英出现", 2.0f);
-}
-
-void Game::spawnReinforce() {
-    const auto& nodes = roomNodes();
-    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
-
-    int added = 0;
-    int index = 0;
-    for (const SpawnEntry& entry : node.waveA) {
-        const int n = std::max(1, static_cast<int>(std::ceil(entry.count * mParams.reinforceRatio)));
-        for (int k = 0; k < n; ++k, ++index) {
-            const glm::vec3 base = mRoom.enemySpawn(index % 2);
-            const float lateral = (index % 2 == 0) ? -1.0f : 1.0f;
-            glm::vec3 pos = base + glm::vec3(lateral * (0.8f + 0.5f * static_cast<float>(index % 3)), 0.0f,
-                                             static_cast<float>(index % 3) * 0.9f - 0.9f);
-            spawnEnemyAt(entry.type, pos, true);
-            ++added;
-        }
-    }
-    mWaveTotal += added;
-    setBanner("警报：敌方增援", 2.0f);
-    if (mAudio) mAudio->play(Sfx::Alarm, 0.8f);
 }
 
 void Game::completeRoom() {
@@ -1547,18 +1758,9 @@ void Game::buildShopItems() {
             it.action = c.action;
             it.targetSlot = c.targetSlot;
             it.price = priceOfWeapon(passed, mMods.shopDiscount);
-            char buf[192];
-            const int slot = c.targetSlot;
-            if (c.action == 1 && slot >= 0 && slot < kMaxSlots) {
-                // 角标写明动作：装填空槽 / 升阶 / 需替换（GDD v0.8 §1.3）
-                std::snprintf(buf, sizeof(buf), "升阶 T%d → T%d：基础 DPS %.0f（%s）",
-                              mWeapons.slots[slot].tier + 1, std::min(kMaxTier, mWeapons.slots[slot].tier + 2),
-                              def.baseDps, def.area ? "群战" : "单体");
-            } else if (c.action == 0) {
-                std::snprintf(buf, sizeof(buf), "装填空槽：基础 DPS %.0f（%s）", def.baseDps, def.area ? "群战" : "单体");
-            } else {
-                std::snprintf(buf, sizeof(buf), "需选替换：基础 DPS %.0f（%s）", def.baseDps, def.area ? "群战" : "单体");
-            }
+            char buf[224];
+            std::snprintf(buf, sizeof(buf), "进暂存区：拖到空槽装备 / 同名槽升阶（基础 DPS %.0f · %s）%s",
+                          def.baseDps, def.area ? "群战" : "单体", stashFull() ? " ｜ 暂存区已满" : "");
             it.desc = buf;
             return true;
         };
@@ -1619,33 +1821,10 @@ bool Game::buyShopItem(int index) {
     if (it.sold || mCurrency < it.price) return false;
 
     if (it.kind == ShopItemKind::Weapon) {
-        // 已持有且未满阶 → 直接升阶；有空槽 → 直接装；满槽 → 自选替换
-        int ownedSlot = -1;
-        for (int s = 0; s < kMaxSlots; ++s) {
-            if (mWeapons.slots[s].weaponId == it.weaponId) {
-                ownedSlot = s;
-                break;
-            }
-        }
-        if (ownedSlot >= 0) {
-            mWeapons.slots[ownedSlot].tier = std::min(kMaxTier - 1, mWeapons.slots[ownedSlot].tier + 1);
-            finalizePurchase(index);
-            return true;
-        }
-        int freeSlot = -1;
-        for (int i = 0; i < kMaxSlots; ++i) {
-            if (!mWeapons.slots[i].occupied()) {
-                freeSlot = i;
-                break;
-            }
-        }
-        if (freeSlot >= 0) {
-            equipWeapon(freeSlot, static_cast<WeaponId>(it.weaponId), 0);
-            finalizePurchase(index);
-        } else {
-            // 槽满：先弹替换选择，确认后才扣钱
-            beginWeaponAcquire(it.weaponId, 1, index);
-        }
+        // GDD v0.9 §2：武器不再自动升阶/装备，一律先进 6 格暂存区；暂存满则不扣款
+        if (stashFull()) return false;
+        if (!grantWeapon(static_cast<WeaponId>(it.weaponId))) return false;
+        finalizePurchase(index);
         return true;
     }
 
@@ -1700,77 +1879,249 @@ void Game::continueAfterShop() {
 }
 
 // ============================================================================
-//  槽满替换
+//  暂存区 + 拖拽升阶（GDD v0.9 §2）
 // ============================================================================
-void Game::beginWeaponAcquire(int weaponId, int source, int shopIndex) {
-    mPendingWeapon.active = true;
-    mPendingWeapon.id = weaponId;
-    mPendingWeapon.tier = 0;
-    mPendingWeapon.source = source;
-    mPendingWeapon.shopIndex = shopIndex;
-    mReplaceOpen = true;
-}
-
-void Game::chooseReplacement(int slot) {
-    if (!mReplaceOpen || !mPendingWeapon.active) return;
-    if (slot < 0 || slot >= mWeapons.unlocked) return;
-    if (!mWeapons.slots[slot].occupied()) return;
-
-    equipWeapon(slot, static_cast<WeaponId>(mPendingWeapon.id), mPendingWeapon.tier);
-    const int source = mPendingWeapon.source;
-    const int shopIndex = mPendingWeapon.shopIndex;
-    mPendingWeapon = PendingWeapon{};
-    mReplaceOpen = false;
-
-    if (source == 1 && shopIndex >= 0) {
-        finalizePurchase(shopIndex);
-        return;
+int Game::stashCount() const {
+    int n = 0;
+    for (int i = 0; i < kStashSlots; ++i) {
+        if (mStash[i].occupied()) ++n;
     }
-    finishCurrentCard();
+    return n;
 }
 
-void Game::cancelReplacement() {
-    if (!mReplaceOpen) return;
-    const int source = mPendingWeapon.source;
+int Game::stashWeaponId(int index) const {
+    if (index < 0 || index >= kStashSlots) return -1;
+    return mStash[index].weaponId;
+}
+
+bool Game::stashFull() const { return stashCount() >= kStashSlots; }
+
+bool Game::stashEditable() const {
+    if (mStashEditingOverride != 0) return mStashEditingOverride > 0;
+    // 只在商店 / 三选一 / 替换确认 / 结算 / 死亡暂停时可拖；战斗中只读
+    return mShopOpen || mCardOpen || mReplaceOpen || !mPlayer.alive || mVictory;
+}
+
+bool Game::grantWeapon(WeaponId id) {
+    const int wid = static_cast<int>(id);
+    if (wid < 0 || wid >= kWeaponCount) return false;
+    for (int i = 0; i < kStashSlots; ++i) {
+        if (mStash[i].occupied()) continue;
+        mStash[i].weaponId = wid;
+        if (mAudio) mAudio->play(Sfx::Switch, 0.55f);
+        return true;
+    }
+    return false;
+}
+
+int Game::weaponRefundValue(int weaponId) const {
+    (void)weaponId;
+    const float price = static_cast<float>(priceOfWeapon(shopNodesPassed(), 0.0f));
+    return std::max(1, static_cast<int>(std::floor(price * economyTuning().refundFrac)));
+}
+
+int Game::weakestSlot() const {
+    int weakest = -1;
+    float lowest = 1.0e9f;
+    for (int s = 0; s < kMaxSlots; ++s) {
+        if (!mWeapons.slots[s].occupied()) continue;
+        const WeaponDef d = weaponDefAt(static_cast<WeaponId>(mWeapons.slots[s].weaponId),
+                                        mWeapons.slots[s].tier, mParams);
+        const float dps = d.burstDps();
+        if (dps < lowest) {
+            lowest = dps;
+            weakest = s;
+        }
+    }
+    return weakest;
+}
+
+AttachResult Game::attachWeapon(int stashIndex, int slot) {
+    if (stashIndex < 0 || stashIndex >= kStashSlots) return AttachResult::Invalid;
+    const int wid = mStash[stashIndex].weaponId;
+    if (wid < 0) return AttachResult::Empty;
+    if (slot < 0 || slot >= kMaxSlots) return AttachResult::Invalid;
+    if (!stashEditable()) return AttachResult::Locked;
+
+    WeaponSlot& target = mWeapons.slots[slot];
+    if (!target.occupied()) {
+        equipWeapon(slot, static_cast<WeaponId>(wid), 0);
+        mStash[stashIndex] = StashSlot{};
+        if (mAudio) mAudio->play(Sfx::Switch, 0.7f);
+        return AttachResult::Ok;
+    }
+    if (target.weaponId == wid) {
+        if (target.tier >= kMaxTier - 1) return AttachResult::MaxTier;
+        target.tier += 1;
+        const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), target.tier, mParams);
+        target.ammo = d.magSize;
+        target.energy = d.energyMax;
+        target.reloading = false;
+        mStash[stashIndex] = StashSlot{};
+        if (mAudio) mAudio->play(Sfx::LevelUp, 0.5f);
+        return AttachResult::Upgraded;
+    }
+
+    // 异名槽：弹确认框，确认后替换并分解返还 30%
+    mPendingWeapon.active = true;
+    mPendingWeapon.id = wid;
+    mPendingWeapon.tier = 0;
+    mPendingWeapon.stashIndex = stashIndex;
+    mPendingWeapon.slot = slot;
+    mPendingWeapon.refund = weaponRefundValue(target.weaponId);
+    mReplaceOpen = true;
+    return AttachResult::NeedsConfirm;
+}
+
+void Game::confirmStashReplace(bool accept) {
+    if (!mReplaceOpen || !mPendingWeapon.active) return;
+    const int wid = mPendingWeapon.id;
+    const int slot = mPendingWeapon.slot;
+    const int stashIndex = mPendingWeapon.stashIndex;
+    const int refund = mPendingWeapon.refund;
     mReplaceOpen = false;
     mPendingWeapon = PendingWeapon{};
-    // 商店来源：不扣钱、商品仍在；卡牌来源：恢复原来那三张卡，可改选别的
-    if (source == 0 && !mCards.empty()) mCardOpen = true;
+
+    if (!accept) return;
+    if (slot < 0 || slot >= kMaxSlots || stashIndex < 0 || stashIndex >= kStashSlots) return;
+    equipWeapon(slot, static_cast<WeaponId>(wid), 0);
+    mCurrency += std::max(0, refund);
+    mStash[stashIndex] = StashSlot{};
+    if (mAudio) mAudio->play(Sfx::Switch, 0.6f);
+}
+
+void Game::autoArrangeStash() {
+    if (!stashEditable()) return;
+    for (int i = 0; i < kStashSlots; ++i) {
+        const int wid = mStash[i].weaponId;
+        if (wid < 0) continue;
+
+        // 1) 同名槽且未满阶 → 升阶
+        int sameSlot = -1;
+        for (int s = 0; s < kMaxSlots; ++s) {
+            if (mWeapons.slots[s].weaponId == wid && mWeapons.slots[s].tier < kMaxTier - 1) {
+                sameSlot = s;
+                break;
+            }
+        }
+        if (sameSlot >= 0) {
+            attachWeapon(i, sameSlot);
+            continue;
+        }
+
+        // 2) 空槽 → 装备
+        int freeSlot = -1;
+        for (int s = 0; s < kMaxSlots; ++s) {
+            if (!mWeapons.slots[s].occupied()) {
+                freeSlot = s;
+                break;
+            }
+        }
+        if (freeSlot >= 0) {
+            attachWeapon(i, freeSlot);
+            continue;
+        }
+
+        // 3) 满槽：新枪基础 DPS 更高才替换最弱（无返还，GDD v0.9 §2.2）
+        const int weak = weakestSlot();
+        if (weak < 0) continue;
+        const WeaponDef incoming = weaponDefAt(static_cast<WeaponId>(wid), 0, mParams);
+        const WeaponSlot& ws = mWeapons.slots[weak];
+        const WeaponDef cur = weaponDefAt(static_cast<WeaponId>(ws.weaponId), ws.tier, mParams);
+        if (incoming.burstDps() > cur.burstDps()) {
+            equipWeapon(weak, static_cast<WeaponId>(wid), 0);
+            mStash[i] = StashSlot{};
+        }
+    }
+}
+
+void Game::debugSetStash(int index, WeaponId id) {
+    if (index < 0 || index >= kStashSlots) return;
+    mStash[index].weaponId = static_cast<int>(id);
+}
+
+void Game::debugClearStash() {
+    for (int i = 0; i < kStashSlots; ++i) mStash[i] = StashSlot{};
+}
+
+// ============================================================================
+//  伤害数字（GDD v0.9 §4.3）：池化 + 同目标 100ms 合并 + 上限 48 / 软渲 24
+// ============================================================================
+void Game::spawnDamageNumber(int enemyIndex, float value, bool crit) {
+    if (enemyIndex < 0 || enemyIndex >= static_cast<int>(mEnemies.size())) return;
+    const Enemy& e = mEnemies[static_cast<size_t>(enemyIndex)];
+    if (value <= 0.0f) return;
+
+    // 同目标 100ms 内合并成一个数字
+    for (DamageNumber& d : mDamageNumbers) {
+        if (!d.alive || d.targetId != e.uid) continue;
+        if (d.mergeTimer > 0.0f) {
+            d.value += value;
+            d.crit = d.crit || crit;
+            d.age = 0.0f;
+            d.mergeTimer = 0.1f;
+            d.pos = e.pos + glm::vec3(0.0f, 1.95f * e.scale, 0.0f);
+            return;
+        }
+    }
+
+    DamageNumber* slot = nullptr;
+    for (DamageNumber& d : mDamageNumbers) {
+        if (!d.alive) {
+            slot = &d;
+            break;
+        }
+    }
+    if (!slot) {
+        if (static_cast<int>(mDamageNumbers.size()) < mDamageNumberMax) {
+            mDamageNumbers.push_back(DamageNumber{});
+            slot = &mDamageNumbers.back();
+        } else if (!mDamageNumbers.empty()) {
+            // 超出上限：丢弃最旧的
+            slot = &mDamageNumbers.front();
+            for (DamageNumber& d : mDamageNumbers) {
+                if (d.age > slot->age) slot = &d;
+            }
+        }
+    }
+    if (!slot) return;
+
+    *slot = DamageNumber{};
+    slot->alive = true;
+    slot->value = value;
+    slot->crit = crit;
+    slot->targetId = e.uid;
+    slot->age = 0.0f;
+    slot->life = 0.62f;
+    slot->mergeTimer = 0.1f;
+    slot->pos = e.pos + glm::vec3(randomRange(-0.18f, 0.18f), 1.95f * e.scale, randomRange(-0.18f, 0.18f));
+}
+
+void Game::updateDamageNumbers(float dt) {
+    for (DamageNumber& d : mDamageNumbers) {
+        if (!d.alive) continue;
+        d.age += dt;
+        d.mergeTimer = glm::max(0.0f, d.mergeTimer - dt);
+        if (d.age >= d.life) d.alive = false;
+    }
 }
 
 void Game::updateRoom(float dt) {
     if (!mRoomsEnabled) return;
     if (mVictory || !mPlayer.alive) return;
 
-    if (mWaveGap > 0.0f) {
-        mWaveGap -= dt;
-        if (mWaveGap <= 0.0f) {
-            mWaveGap = 0.0f;
-            mWave = 1;
-            spawnWave(1);
+    // GDD v0.9 §1.5：预算没刷完就持续补批（同屏满时短冷却后再试），没有 minTime 兜底
+    if (mSpawnBudget > 0) {
+        if (enemiesAlive() < mSpawnCap) {
+            mSpawnTimer -= dt;
+            if (mSpawnTimer <= 0.0f) spawnBatch();
+        } else {
+            mSpawnTimer = 0.25f;
         }
         return;
     }
 
     if (enemiesAlive() > 0) return;
-
-    const auto& nodes = roomNodes();
-    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
-
-    // 精英房：第一波清完，缓冲 1.5s 再出第二波
-    if (node.elite && mWave == 0 && !node.waveB.empty()) {
-        mWaveGap = mParams.waveGap;
-        setBanner("第一波已清 · 准备迎击精英", mParams.waveGap);
-        return;
-    }
-
-    // B3 护栏：清太快 → 补刷增援（经验 60%），最多 2 次
-    if (!node.boss && mRoomElapsed < node.minTime && mReinforce < mParams.maxReinforce) {
-        ++mReinforce;
-        spawnReinforce();
-        return;
-    }
-
     completeRoom();
 }
 
@@ -1857,22 +2208,15 @@ std::vector<CardChoice> Game::buildWeaponCards() const {
             c.action = 1;
             c.rarity = 2;
             c.name += std::string(" ") + tierLabel(nextTier);
-            char buf[160];
-            std::snprintf(buf, sizeof(buf), "升阶 %s → %s：DPS ×%.2f", tierLabel(nextTier - 1), tierLabel(nextTier),
-                          kTierMul[nextTier] / kTierMul[nextTier - 1]);
-            c.desc = buf;
-        } else if (mWeapons.equipped < mWeapons.unlocked) {
-            c.action = 0;
-            c.rarity = 1;
-            char buf[160];
-            std::snprintf(buf, sizeof(buf), "装填空槽：基础 DPS %.0f（%s）", def.baseDps,
-                          def.area ? "群战" : "单体");
+            char buf[200];
+            std::snprintf(buf, sizeof(buf), "进暂存区：拖到同名槽升阶 %s → %s（DPS ×%.2f）",
+                          tierLabel(nextTier - 1), tierLabel(nextTier), kTierMul[nextTier] / kTierMul[nextTier - 1]);
             c.desc = buf;
         } else {
-            c.action = 2;
+            c.action = 0;
             c.rarity = 1;
-            char buf[160];
-            std::snprintf(buf, sizeof(buf), "需选替换：基础 DPS %.0f（%s）", def.baseDps,
+            char buf[200];
+            std::snprintf(buf, sizeof(buf), "进暂存区：拖到空槽装备 T1（基础 DPS %.0f · %s）", def.baseDps,
                           def.area ? "群战" : "单体");
             c.desc = buf;
         }
@@ -2012,33 +2356,10 @@ void Game::chooseCard(int index) {
     const CardChoice card = mCards[static_cast<size_t>(index)];
 
     if (card.kind == CardKind::Weapon) {
-        if (card.action == 1) {
-            // 升阶：直接生效
-            for (int s = 0; s < kMaxSlots; ++s) {
-                if (mWeapons.slots[s].weaponId == card.weaponId) {
-                    mWeapons.slots[s].tier = std::min(kMaxTier - 1, mWeapons.slots[s].tier + 1);
-                    break;
-                }
-            }
-            finishCurrentCard();
-            return;
-        }
-
-        int freeSlot = -1;
-        for (int s = 0; s < mWeapons.unlocked; ++s) {
-            if (!mWeapons.slots[s].occupied()) {
-                freeSlot = s;
-                break;
-            }
-        }
-        if (freeSlot >= 0) {
-            equipWeapon(freeSlot, static_cast<WeaponId>(card.weaponId), 0);
-            finishCurrentCard();
-        } else {
-            // 槽满：收起卡片、弹替换选择；取消时原样恢复这三张卡
-            beginWeaponAcquire(card.weaponId, 0, -1);
-            mCardOpen = false;
-        }
+        // GDD v0.9 §2：三选一武器卡同样先进暂存区；暂存满时卡不可选（UI 置灰）
+        if (stashFull()) return;
+        if (!grantWeapon(static_cast<WeaponId>(card.weaponId))) return;
+        finishCurrentCard();
         return;
     }
 
@@ -2351,6 +2672,37 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             case WeaponId::Count:
                 break;
         }
+
+        // —— 三阶视觉分层（GDD v0.9 §3）——
+        {
+            const int vtier = glm::clamp(slot.tier, 0, kMaxTier - 1);
+            if (vtier >= 1) {
+                // T2：发光条纹 + 枪口变大 20%
+                const float flick = 0.55f + 0.45f * std::sin(mElapsed * 9.0f);
+                const glm::vec4 strip(0.55f, 0.92f, 1.0f, 0.50f + 0.30f * flick);
+                pushBox(base + right * 0.045f + fwd * 0.02f - up * 0.01f, glm::vec3(0.006f, 0.014f, 0.26f),
+                        strip, 0.0f, true, 1.1f);
+                pushBox(base - right * 0.045f + fwd * 0.02f - up * 0.01f, glm::vec3(0.006f, 0.014f, 0.26f),
+                        strip, 0.0f, true, 1.1f);
+                if (slot.muzzleTimer > 0.0f) {
+                    pushBox(base + fwd * 0.34f, glm::vec3(0.085f, 0.085f, 0.16f),
+                            glm::vec4(1.0f, 0.80f, 0.42f, 0.58f), 0.0f, true, 1.3f);
+                }
+            }
+            if (vtier >= 2) {
+                // T3：金色描边 + 持续能量粒子
+                const glm::vec4 gold(1.0f, 0.82f, 0.32f, 0.85f);
+                pushBox(base + up * 0.050f, glm::vec3(0.052f, 0.006f, 0.50f), gold, 0.0f, true, 1.2f);
+                pushBox(base - up * 0.050f, glm::vec3(0.052f, 0.006f, 0.50f), gold, 0.0f, true, 1.2f);
+                for (int k = 0; k < 3; ++k) {
+                    const float phase = mElapsed * 2.4f + static_cast<float>(k) * 1.7f;
+                    const float off = 0.06f * std::sin(phase * 3.1f);
+                    const float along = 0.10f + 0.22f * static_cast<float>(k);
+                    pushBox(base + fwd * along + up * (0.04f + off) + right * off,
+                            glm::vec3(0.014f, 0.014f, 0.014f), glm::vec4(1.0f, 0.88f, 0.45f, 0.75f), 0.0f, true, 1.5f);
+                }
+            }
+        }
         (void)def;
     }
 
@@ -2399,16 +2751,17 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         out.transparent.push_back(tracer);
     }
 
-    // 光束：外发光 + 高亮核心
+    // 光束：外发光 + 高亮核心（束宽随阶数变粗：0.06 / 0.09 / 0.13）
     for (const BeamFx& beam : mBeams) {
         const float pulse = 0.85f + 0.15f * std::sin(mElapsed * 46.0f);
+        const float width = std::max(beam.width, 0.02f);
         RenderObject glow;
         glow.mesh = &prims::cube();
         glow.color = glm::vec4(beam.color, 0.20f * pulse);
         glow.alpha = 0.20f * pulse;
         glow.emissive = 1.0f;
         glow.castShadow = false;
-        glow.model = segmentMatrix(beam.a, beam.b, 0.075f);
+        glow.model = segmentMatrix(beam.a, beam.b, width * 1.15f);
         out.transparent.push_back(glow);
 
         RenderObject core;
@@ -2417,7 +2770,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         core.alpha = 0.92f;
         core.emissive = 1.5f;
         core.castShadow = false;
-        core.model = segmentMatrix(beam.a, beam.b, 0.022f);
+        core.model = segmentMatrix(beam.a, beam.b, width * 0.34f);
         out.transparent.push_back(core);
     }
 

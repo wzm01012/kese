@@ -229,6 +229,20 @@ bool App::init(int width, int height, const char* title, bool hidden) {
         return false;
     }
     logGlInfo();
+    // GDD v0.9 §1.6：软渲染（llvmpipe / softpipe / SwiftShader）自动降级同屏上限与伤害数字
+    {
+        const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        std::string r = renderer ? renderer : "";
+        std::transform(r.begin(), r.end(), r.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        mParams.softwareRenderer = (r.find("llvmpipe") != std::string::npos) ||
+                                   (r.find("softpipe") != std::string::npos) ||
+                                   (r.find("swiftshader") != std::string::npos);
+        if (mParams.softwareRenderer) {
+            logWarn("软件渲染检测：同屏上限降到 %d、伤害数字上限 %d、阴影/描边按密度自动关",
+                    mParams.maxEnemiesSoft, mParams.damageNumSoft);
+        }
+    }
 
     if (mGlInfoOnly) {
         logInfo("--gl-info：显卡信息已写入日志，退出。");
@@ -373,7 +387,13 @@ void App::renderFrame(int width, int height) {
     } else {
         mGame->buildScene(scene, true);
     }
-    mPipeline.render(scene, width, height, mParams);
+    // GDD v0.9 §1.6 降级阶梯：同屏 >12 关描边、>16 关阴影
+    GameParams renderParams = mParams;
+    if (mGame) {
+        if (mGame->degradeOutline()) renderParams.outlines = false;
+        if (mGame->degradeShadow()) renderParams.shadows = false;
+    }
+    mPipeline.render(scene, width, height, renderParams);
     mPipeline.present(width, height);
 }
 
@@ -488,12 +508,10 @@ int App::runDemo() {
             gi.restart = mInput.pressed(Action::Restart);
 
             if (mGame->replaceOpen()) {
-                // 槽满替换：1-6 选槽，0 取消（优先于商店，商店买武器时商店仍开着）
-                for (int i = 0; i < kMaxSlots; ++i) {
-                    const Action key = static_cast<Action>(static_cast<int>(Action::Weapon1) + i);
-                    if (mInput.pressed(key)) gi.replaceSlot = i;
-                }
-                gi.replaceCancel = mInput.pressed(Action::Zero);
+                // 异名替换确认：1 确认 / 0 或 Esc 取消（优先于商店，商店买武器时商店仍开着）
+                if (mInput.pressed(Action::Weapon1)) gi.replaceSlot = 1;
+                else if (mInput.pressed(Action::Zero)) gi.replaceSlot = 0;
+                gi.replaceCancel = mInput.pressed(Action::Cancel);
             } else if (mGame->shopOpen()) {
                 // 商店：1-4 购买，R 刷新，空格继续
                 for (int i = 0; i < 4; ++i) {
@@ -639,8 +657,11 @@ int App::runStability(float seconds) {
         gi.weaponSwitch = static_cast<int>(elapsed / 6.0f) % kMaxSlots;
         if (mGame->runOver()) gi.restart = true;
         mGame->update(dt, gi);
-        // 三选一：自动选第一张，保证稳定性测试能跑完整个成长循环
+        // 自动推进成长循环：三选一选第一张、商店直接继续、暂存区自动整理
         if (mGame->cardOpen()) mGame->chooseCard(0);
+        if (mGame->shopOpen()) mGame->continueAfterShop();
+        if (mGame->replaceOpen()) mGame->confirmStashReplace(false);
+        if (mGame->stashCount() > 0 && mGame->stashEditable()) mGame->autoArrangeStash();
 
         int fbW = 0;
         int fbH = 0;

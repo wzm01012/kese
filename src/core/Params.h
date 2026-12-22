@@ -26,9 +26,9 @@ struct GameParams {
     float dashInvuln     = 0.25f;
     float dashDuration   = 0.16f;
     float dashSpeed      = 20.0f;
-    float enemyMaxHp     = 75.0f;
+    float enemyMaxHp     = 20.0f;   // GDD v0.9：单只血量 10–40（调试假人取突袭体 20）
     float enemySpeed     = 2.9f;
-    float enemyDamage    = 8.0f;
+    float enemyDamage    = 4.3f;
     float enemyRange     = 1.7f;
     float enemyAttackCd  = 1.8f;
     float enemyRadius    = 0.34f;
@@ -70,13 +70,19 @@ struct GameParams {
     // —— 成长循环（GDD v0.5 B 方案）——
     int   startSlots      = 6;      // GDD v0.8：6 槽开局全开，起手 rifle + pistol
     int   tierCap         = 3;      // T1–T3 封顶
-    float xpBase          = 140.0f; // 升级所需经验 = xpBase + xpPerLevel × (等级-1)
-    float xpPerLevel      = 14.0f;
-    float reinforceXpMul  = 0.60f;  // 增援经验只给 60%
-    // GDD v0.8 §2.2：删除每房回血 / 层间补给 / 首领前补给，改为进节点回满
-    float waveGap         = 1.5f;   // 精英房两波之间的缓冲
-    int   maxReinforce    = 2;      // 单房最多补刷次数
-    float reinforceRatio  = 0.5f;   // 补刷编制比例
+    float xpBase          = 170.0f; // GDD v0.9 §5.2：升级经验 = 170 + 20 × (等级-1)
+    float xpPerLevel      = 20.0f;
+    // GDD v0.9 §1.5：删除 minTime 兜底与增援补刷，改为预算式连续涌入
+    float spawnBannerTime = 3.0f;   // 进节点横幅时长
+
+    // —— 密度 / 性能预算（GDD v0.9 §1.6 降级阶梯）——
+    bool  softwareRenderer = false; // 软渲染（llvmpipe）自动降级；由 App 在 GL 初始化后置位
+    int   maxEnemiesHw     = 24;    // 同屏敌人上限（真机）
+    int   maxEnemiesSoft   = 14;    // 同屏敌人上限（软渲染）
+    int   damageNumHw      = 48;    // 伤害数字上限（真机）
+    int   damageNumSoft    = 24;    // 伤害数字上限（软渲染）
+    int   outlineCutCount  = 12;    // 同屏超过这个数关描边
+    int   shadowCutCount   = 16;    // 同屏超过这个数关阴影
 
     // —— 音频 ——
     bool  audio           = true;    // 程序化音效（无音频设备时自动静音）
@@ -99,6 +105,7 @@ struct GameParams {
     glm::vec3 ambientGround{0.39f, 0.35f, 0.29f};   // 半球环境光·地面色（r2/r3 前为 0.35,0.31,0.26）
     glm::vec3 ceilingColor{0.33f, 0.34f, 0.37f};    // 天花板基色（r2/r3 前为 0.30,0.31,0.34）
     bool  shadows         = true;
+    bool  outlines        = true;    // 同屏 >12 时自动关（GDD v0.9 §1.6 降级阶梯）
     float vignette        = 0.32f;
     float saturation      = 1.06f;
     float contrast        = 1.04f;

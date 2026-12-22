@@ -246,7 +246,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
 
     // —— 3. 全屏描边（只采样 Opaque 的深度与法线）——
     // flat 调试模式不做描边，便于和 toon（色阶 + 描边）形成对照
-    if (params.toonShading) {
+    // GDD v0.9 §1.6：同屏敌人 >12 时 App 会关掉 outlines，省一遍全屏 pass
+    if (params.toonShading && params.outlines) {
         glBindFramebuffer(GL_FRAMEBUFFER, mTargets.outlineFbo);
         glViewport(0, 0, width, height);
         glDisable(GL_DEPTH_TEST);

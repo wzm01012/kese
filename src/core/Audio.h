@@ -29,7 +29,7 @@ public:
     bool init();
     void shutdown();
 
-    void play(Sfx id, float gain = 1.0f);
+    void play(Sfx id, float gain = 1.0f, float pitch = 1.0f);
     void setLaser(bool on);
     void setMuted(bool muted);
     bool muted() const;

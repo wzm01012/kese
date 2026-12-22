@@ -7,22 +7,23 @@
 namespace kese {
 
 // ============================================================================
-//  运行期成长数据（GDD v0.8）：敌人档位、19 个节点、经验曲线、被动道具池
+//  运行期成长数据（GDD v0.9）：敌人档位、19 个节点、经验曲线、被动道具池
 // ============================================================================
 
 enum class EnemyType { Grunt = 0, Shooter, Bomber, Shield, Elite, Boss, Count };
 
 struct EnemyArchetype {
     const char* name = "";
-    float hp = 140.0f;
-    float damage = 6.0f;
+    float hp = 20.0f;
+    float damage = 4.3f;
     float speed = 2.9f;
     float radius = 0.34f;
     float attackRange = 1.7f;
     bool ranged = false;       // 远程：不贴身，靠射线打
-    float xp = 24.0f;
+    float xp = 26.0f;
     float scale = 1.0f;
     glm::vec3 color{0.78f, 0.36f, 0.30f};
+    float dropShare = 0.045f;   // GDD v0.9 §1.2：单杀掉落份额（浮点累计满 1 掉一个核心）
 };
 
 const EnemyArchetype& enemyArchetype(EnemyType type);
@@ -40,15 +41,20 @@ struct SpawnEntry {
     int count = 1;
 };
 
-// 一个节点（房间）。精英房有第二波；首领房只有一波。
+// 一个节点（房间）：GDD v0.9 §1.3 预算式连续涌入
+// budget = 本节点总刷怪预算；batch = 每批数量；gap = 批间隔(s)；cap = 同屏上限；
+// atk = 同时进攻数（Windup/攻击中的敌人上限）。精英房精英开场即在场（不计入预算）。
 struct RoomNode {
     int zone = 0;
     bool elite = false;
     bool boss = false;
     const char* name = "";
-    float minTime = 30.0f;          // 单房最短时长 → 清太快补刷增援
-    std::vector<SpawnEntry> waveA;
-    std::vector<SpawnEntry> waveB;  // 精英房第二波
+    int budget = 60;
+    int batch = 5;
+    float gap = 1.5f;
+    int cap = 14;
+    int atk = 4;
+    std::vector<SpawnEntry> mix;   // 编成权重（按比例铺满 budget）
 };
 
 const std::vector<RoomNode>& roomNodes();
