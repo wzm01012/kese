@@ -8,7 +8,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 
 STAMP="$(date +%Y%m%d_%H%M)"
-NAME="kese_v0-${STAMP}"
+VER="$(sed -n 's/^#define KESE_VERSION "\(.*\)"/\1/p' src/core/Version.h | head -1)"
+[ -n "${VER}" ] || { echo "读不到 src/core/Version.h 的 KESE_VERSION"; exit 1; }
+NAME="kese_v0-V${VER}-${STAMP}"
 OUT="dist/${NAME}"
 rm -rf "${OUT}"
 mkdir -p "${OUT}"

@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "core/Params.h"
 #include "core/Profiler.h"
+#include "core/Version.h"
 #include "game/Game.h"
 #include "game/Room.h"
 #include "game/Run.h"
@@ -2234,7 +2235,7 @@ void testBlockedPurchaseNotice() {
 }
 
 int runVerify() {
-    std::printf("\n=========== V1.4.4 · 逻辑层验收自检（GDD v1.0） ===========\n");
+    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
     testTtk();

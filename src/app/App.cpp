@@ -1,5 +1,6 @@
 #include "app/App.h"
 #include "core/Log.h"
+#include "core/Version.h"
 #include "core/Profiler.h"
 
 #include <algorithm>
@@ -178,6 +179,7 @@ bool App::init(int width, int height, const char* title, bool hidden) {
 #endif
     }
     const std::string logPath = logFilePath().empty() ? (exeDir + "/kese_v0.log") : logFilePath();
+    logInfo("版本：%s", KESE_VERSION_TAG);
     logInfo("程序目录：%s", exeDir.c_str());
     logInfo("日志文件：%s", logPath.c_str());
     std::error_code cwdEc;
