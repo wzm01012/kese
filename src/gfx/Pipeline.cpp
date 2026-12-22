@@ -230,6 +230,9 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
 
     Shader& surface = params.toonShading ? mToon : mFlat;
     surface.use();
+    if (params.toonShading) {
+        surface.setInt("uBanding", params.toonBanding ? 1 : 0);   // V1.4.9：色阶默认关
+    }
     surface.setVec3("uAmbientSky", params.ambientSky);
     surface.setVec3("uAmbientGround", params.ambientGround);
     glActiveTexture(GL_TEXTURE0);
@@ -290,7 +293,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glViewport(0, 0, width, height);
     mFxaa.use();
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, params.toonShading ? mTargets.outlineTex : mTargets.colorTex);
+    glBindTexture(GL_TEXTURE_2D, (params.toonShading && params.outlines) ? mTargets.outlineTex : mTargets.colorTex);
     mFxaa.setVec2("uTexelSize", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
     drawFullscreen();
     checkGl("FXAA");
@@ -351,6 +354,7 @@ void Pipeline::renderSafe(const SceneView& scene, int width, int height, const G
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     mToon.use();
+    mToon.setInt("uBanding", params.toonBanding ? 1 : 0);
     mToon.setVec3("uAmbientSky", params.ambientSky);
     mToon.setVec3("uAmbientGround", params.ambientGround);
     glActiveTexture(GL_TEXTURE0);

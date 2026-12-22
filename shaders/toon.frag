@@ -1,5 +1,5 @@
 #version 450 core
-// 卡通材质：半兰伯特 3 阶色阶 + 单阶硬高光 + 硬边阴影
+// 卡通材质：半兰伯特 3 阶色阶（可关）+ 单阶硬高光 + 硬边阴影
 in vec3 vWorldPos;
 in vec3 vNormalWorld;
 in vec3 vNormalView;
@@ -13,6 +13,7 @@ layout(location = 1) out vec4 oNormal;  // 视空间法线
 layout(location = 2) out vec4 oDepth;   // 线性深度（视空间 z）
 
 uniform sampler2D uShadowMap;
+uniform int uBanding;   // 1 = 3 阶色阶分段；0 = 连续过渡（V1.4.9 默认关）
 
 void main() {
     vec3 n = normalize(vNormalWorld);
@@ -20,7 +21,8 @@ void main() {
     vec3 v = normalize(uCameraPos.xyz - vWorldPos);
 
     float lambert = halfLambert(n, l);
-    float band = toonStep3(lambert);                 // 0.45 / 0.75 / 1.0
+    // 关色阶时用同一亮度区间的连续斜坡，避免暗部塌掉，且不产生分段
+    float band = (uBanding != 0) ? toonStep3(lambert) : (0.45 + 0.55 * lambert);
     float shadow = sampleShadow(uShadowMap, vWorldPos, n);
 
     vec3 base = uBaseColor.rgb;

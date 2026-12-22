@@ -1545,7 +1545,7 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
 
     ImGui::SeparatorText("渲染");
     int mode = params.toonShading ? 0 : 1;
-    if (ImGui::RadioButton("Toon（色阶 + 描边）", mode == 0)) {
+    if (ImGui::RadioButton("Toon（卡通材质）", mode == 0)) {
         params.toonShading = true;
         actions.requestToggleToon = true;
     }
@@ -1554,6 +1554,10 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
         params.toonShading = false;
         actions.requestToggleToon = true;
     }
+    // V1.4.9：色阶与描边默认关（开关打开后行为与旧版一致）
+    ImGui::Checkbox("色阶（3 阶分段）", &params.toonBanding);
+    ImGui::SameLine();
+    ImGui::Checkbox("描边", &params.outlines);
     ImGui::SliderFloat("描边宽度（px）", &params.outlineWidthPx, 0.5f, 4.0f, "%.2f");
     ImGui::SliderFloat("深度 eps(1080p m)", &params.outlineDepthEps, 0.005f, 0.10f, "%.3f");
     ImGui::SliderFloat("法线 epsilon", &params.outlineNormalEps, 0.1f, 1.6f, "%.2f");

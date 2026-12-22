@@ -43,7 +43,14 @@ struct Fixture {
     Room room;
     std::unique_ptr<Game> game;
 
-    Fixture() {
+    Fixture() { init(); }
+    // 需要非默认参数时用：Fixture f([](GameParams& p) { p.outlines = true; });
+    explicit Fixture(void (*tweak)(GameParams&)) {
+        tweak(params);
+        init();
+    }
+
+    void init() {
         room.rebuild(params);
         game = std::make_unique<Game>(room, params);
         game->debugEnableRooms(false);   // 单元测试默认关掉房间状态机
@@ -1967,7 +1974,8 @@ void testStashNotConverted() {
 
 // 47. 降级滞回 + 只在波次边界评估（V1.4.3）：越过阈值关，回到「阈值-滞回」以下才开
 void testDegradeHysteresis() {
-    Fixture f;
+    // V1.4.9：描边默认关，本用例验证的是「降级滞回机制」，先把描边打开
+    Fixture f([](GameParams& p) { p.outlines = true; });
     f.game->debugEnableRooms(true);
     f.game->debugStartRoom(0);   // cap 14 / 描边阈值 12 / 阴影阈值 16
     f.game->debugSetSpawning(false);
@@ -2222,13 +2230,16 @@ void testHitchProfiler() {
 
     const GameParams gp;
     const bool defaults = std::abs(gp.hitchThresholdMs - 100.0f) < 0.01f && gp.hitchLogMax > 0 &&
-                          gp.warmupFrames > 0 && gp.degradeHysteresis == 4 && gp.spawnPerFrame == 2;
+                          gp.warmupFrames > 0 && gp.degradeHysteresis == 4 && gp.spawnPerFrame == 2 &&
+                          !gp.outlines && !gp.toonBanding;   // V1.4.9：色阶 / 描边默认关
     p.reset();
     const bool ok = merged && totalOk && defaults;
     check("hitch 计时 / 阈值参数", ok,
-          "同名阶段合并=%s（calls=%d），总耗时覆盖=%s；阈值 %.0fms / 预热 %d 帧 / 滞回 %d / 每帧刷怪 %d",
+          "同名阶段合并=%s（calls=%d），总耗时覆盖=%s；阈值 %.0fms / 预热 %d 帧 / 滞回 %d / 每帧刷怪 %d / "
+          "色阶+描边默认关=%s",
           merged ? "是" : "否", probe ? probe->calls : 0, totalOk ? "是" : "否",
-          static_cast<double>(gp.hitchThresholdMs), gp.warmupFrames, gp.degradeHysteresis, gp.spawnPerFrame);
+          static_cast<double>(gp.hitchThresholdMs), gp.warmupFrames, gp.degradeHysteresis, gp.spawnPerFrame,
+          (!gp.outlines && !gp.toonBanding) ? "是" : "否");
 }
 
 // 53. 暂存区保留阶数（V1.4.4 BUG-1）：商店的「T2」武器拖到空槽仍是 T2，不能降成 T1

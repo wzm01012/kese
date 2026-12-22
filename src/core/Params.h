@@ -115,6 +115,7 @@ struct GameParams {
 
     // —— 渲染 ——
     bool  toonShading     = true;
+    bool  toonBanding     = false;   // 3 阶色阶分段（V1.4.9 默认关：改为连续兰伯特过渡，不做颜色分段）
     float outlineWidthPx  = 1.5f;
     float outlineDepthEps = 0.030f;   // 1080p 基准（米），运行时按 height/1080 缩放
     float outlineDepthRef = 8.0f;
@@ -127,7 +128,7 @@ struct GameParams {
     glm::vec3 ambientGround{0.39f, 0.35f, 0.29f};   // 半球环境光·地面色（r2/r3 前为 0.35,0.31,0.26）
     glm::vec3 ceilingColor{0.33f, 0.34f, 0.37f};    // 天花板基色（r2/r3 前为 0.30,0.31,0.34）
     bool  shadows         = true;
-    bool  outlines        = true;    // 同屏 >12 时自动关（GDD v0.9 §1.6 降级阶梯）
+    bool  outlines        = false;   // 屏幕空间描边（V1.4.9 默认关；同屏 >12 时也会自动关，GDD v0.9 §1.6）
     float vignette        = 0.32f;
     float saturation      = 1.06f;
     float contrast        = 1.04f;

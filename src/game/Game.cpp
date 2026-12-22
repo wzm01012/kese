@@ -1506,7 +1506,9 @@ void Game::evaluatePerformance() {
     const bool costHigh = mFrameCostMs > mParams.degradeCostMs;
     const bool costOk = mFrameCostMs < mParams.recoverCostMs;
 
-    if (mOutlineOn) {
+    if (!mParams.outlines) {
+        mOutlineOn = false;   // 描边主开关关闭时，降级状态不再把它回开
+    } else if (mOutlineOn) {
         if (alive > mParams.outlineCutCount) mOutlineOn = false;
     } else if (alive < mParams.outlineCutCount - hyst) {
         mOutlineOn = true;
