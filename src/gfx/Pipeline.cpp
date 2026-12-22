@@ -24,7 +24,6 @@ bool Pipeline::init(const std::string& shaderDir) {
     if (!mFlat.loadFromFiles(dir + "mesh.vert", dir + "flat.frag")) return false;
     if (!mTransparent.loadFromFiles(dir + "mesh.vert", dir + "transparent.frag")) return false;
     if (!mShadowPass.loadFromFiles(dir + "shadow.vert", dir + "shadow.frag")) return false;
-    if (!mOutline.loadFromFiles(dir + "fullscreen.vert", dir + "outline.frag")) return false;
     if (!mFxaa.loadFromFiles(dir + "fullscreen.vert", dir + "fxaa.frag")) return false;
     if (!mGrade.loadFromFiles(dir + "fullscreen.vert", dir + "grade.frag")) return false;
     if (!mPresent.loadFromFiles(dir + "fullscreen.vert", dir + "present.frag")) return false;
@@ -49,12 +48,6 @@ bool Pipeline::init(const std::string& shaderDir) {
     mFlat.use();
     mFlat.setInt("uShadowMap", 0);
 
-    mOutline.use();
-    mOutline.setInt("uColorTex", 0);
-    mOutline.setInt("uDepthTex", 1);
-    mOutline.setInt("uNormalTex", 2);
-    mOutline.setVec3("uOutlineColor", glm::vec3(0.03f, 0.035f, 0.045f));
-
     mFxaa.use();
     mFxaa.setInt("uSource", 0);
 
@@ -72,7 +65,6 @@ void Pipeline::shutdown() {
     mFlat.destroy();
     mTransparent.destroy();
     mShadowPass.destroy();
-    mOutline.destroy();
     mFxaa.destroy();
     mGrade.destroy();
     mPresent.destroy();
@@ -146,7 +138,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     mOutHeight = height;
     mSafeMode = params.safeRender;
 
-    // 兼容渲染：不建 MRT/后处理链，直接画到默认帧缓冲（--safe / F9 / 自动降级）
+    // 兼容渲染：不建离屏渲染目标/后处理链，直接画到默认帧缓冲（--safe / F9 / 自动降级）
     if (params.safeRender) {
         renderSafe(scene, width, height, params);
         const auto t1 = std::chrono::steady_clock::now();
@@ -157,7 +149,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     if (!mTargets.ensureSize(width, height)) {
         if (!mWarnedTargets) {
             mWarnedTargets = true;
-            logError("渲染目标创建失败（MRT/FBO 不完整），已自动改用兼容渲染；后续不再重复记录");
+            logError("渲染目标创建失败（FBO 不完整），已自动改用兼容渲染；后续不再重复记录");
         }
         mSafeMode = true;
         renderSafe(scene, width, height, params);
@@ -183,11 +175,11 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     cb.cameraPos = glm::vec4(cam.position, 1.0f);
     cb.lightDir = glm::vec4(glm::normalize(scene.lightDir), scene.lightIntensity);
     cb.lightColor = glm::vec4(scene.lightColor, 1.0f);
-    cb.camParams = glm::vec4(mTime, 1.0f, params.outlineWidthPx, params.shadows ? 1.0f : 0.0f);
+    cb.camParams = glm::vec4(mTime, 1.0f, 0.0f, params.shadows ? 1.0f : 0.0f);
     uploadCameraBlock(cb);
 
     // —— 0. 阴影（硬边）——
-    // V1.4.3：各 pass 单独计时，卡顿时能看出是阴影 / 主几何 / 描边 / 后处理哪一段
+    // V1.4.3：各 pass 单独计时，卡顿时能看出是阴影 / 主几何 / 后处理哪一段
     auto tPass = FrameProfiler::Clock::now();
     if (params.shadows) {
         mShadow.bindForWrite();
@@ -206,11 +198,9 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     frameProfiler().add("pass:shadow", FrameProfiler::elapsedMs(tPass));
     tPass = FrameProfiler::Clock::now();
 
-    // —— 1. Opaque：写全部 MRT ——
-    glBindFramebuffer(GL_FRAMEBUFFER, mTargets.mrtFbo);
+    // —— 1. Opaque：写场景颜色与深度 ——
+    glBindFramebuffer(GL_FRAMEBUFFER, mTargets.sceneFbo);
     glViewport(0, 0, width, height);
-    const GLenum mrtBuffers[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
-    glDrawBuffers(3, mrtBuffers);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
@@ -219,12 +209,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glCullFace(GL_BACK);
 
     const float clearColor[4] = {scene.clearColor.r, scene.clearColor.g, scene.clearColor.b, 1.0f};
-    const float clearNormal[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    const float clearDepth[4] = {1.0e6f, 0.0f, 0.0f, 0.0f};
     const float clearDepthBuffer[4] = {1.0f, 0.0f, 0.0f, 0.0f};
     glClearBufferfv(GL_COLOR, 0, clearColor);
-    glClearBufferfv(GL_COLOR, 1, clearNormal);
-    glClearBufferfv(GL_COLOR, 2, clearDepth);
     // 只有深度附件（无模板）：用 GL_DEPTH 清，避免严格驱动对 DEPTH_STENCIL 报错
     glClearBufferfv(GL_DEPTH, 0, clearDepthBuffer);
 
@@ -235,12 +221,11 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mShadow.texture());
     drawObjects(scene.opaque);
-    checkGl("Opaque/MRT");
+    checkGl("Opaque");
     frameProfiler().add("pass:opaque", FrameProfiler::elapsedMs(tPass));
     tPass = FrameProfiler::Clock::now();
 
-    // —— 2. Transparent：远到近、关深度写、只写颜色（不写 MRT 法线/深度）——
-    glDrawBuffers(1, mrtBuffers);
+    // —— 2. Transparent：远到近、关深度写、只写颜色 ——
     glDepthMask(GL_FALSE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -253,49 +238,17 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     frameProfiler().add("pass:transparent", FrameProfiler::elapsedMs(tPass));
     tPass = FrameProfiler::Clock::now();
 
-    // —— 3. 全屏描边（只采样 Opaque 的深度与法线）——
-    // flat 调试模式不做描边，便于和 toon（色阶 + 描边）形成对照
-    // GDD v0.9 §1.6：同屏敌人 >12 时 App 会关掉 outlines，省一遍全屏 pass
-    if (params.toonShading && params.outlines) {
-        glBindFramebuffer(GL_FRAMEBUFFER, mTargets.outlineFbo);
-        glViewport(0, 0, width, height);
-        glDisable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
-        glDisable(GL_CULL_FACE);
-        mOutline.use();
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, mTargets.colorTex);
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, mTargets.depthTex);
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, mTargets.normalTex);
-        glActiveTexture(GL_TEXTURE0);
-        mOutline.setVec2("uTexelSize", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
-        mOutline.setFloat("uWidth", params.outlineWidthPx);
-        mOutline.setFloat("uDepthEps", params.outlineDepthEps);
-        mOutline.setFloat("uDepthRef", params.outlineDepthRef);
-        mOutline.setFloat("uNormalEps", params.outlineNormalEps);
-        mOutline.setFloat("uDepthCoarse", params.outlineDepthCoarse);
-        mOutline.setMat4("uInvProj", glm::inverse(cb.proj));
-        mOutline.setFloat("uResScale", 1080.0f / static_cast<float>(height));   // 高分辨率容差更小
-        mOutline.setInt("uDebugMode", params.outlineDebug);
-        drawFullscreen();
-        checkGl("描边");
-    }
-    frameProfiler().add("pass:outline", FrameProfiler::elapsedMs(tPass));
-    tPass = FrameProfiler::Clock::now();
-
-    // —— 4. FXAA（MSAA 关闭，保持 1x）——
+    // —— 3. FXAA（MSAA 关闭，保持 1x）——
     glBindFramebuffer(GL_FRAMEBUFFER, mTargets.fxaaFbo);
     glViewport(0, 0, width, height);
     mFxaa.use();
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, params.toonShading ? mTargets.outlineTex : mTargets.colorTex);
+    glBindTexture(GL_TEXTURE_2D, mTargets.colorTex);
     mFxaa.setVec2("uTexelSize", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
     drawFullscreen();
     checkGl("FXAA");
 
-    // —— 5. 色阶 + 暗角（flat 调试模式跳过，保持纯色对照）——
+    // —— 4. 调色（对比/饱和）+ 暗角（flat 调试模式跳过，保持纯色对照）——
     if (params.toonShading) {
         glBindFramebuffer(GL_FRAMEBUFFER, mTargets.gradeFbo);
         glViewport(0, 0, width, height);
@@ -308,7 +261,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
         drawFullscreen();
         mFinalFbo = mTargets.gradeFbo;
         mFinalTex = mTargets.gradeTex;
-        checkGl("色阶/暗角");
+        checkGl("调色/暗角");
     } else {
         mFinalFbo = mTargets.fxaaFbo;
         mFinalTex = mTargets.fxaaTex;
@@ -334,7 +287,7 @@ void Pipeline::renderSafe(const SceneView& scene, int width, int height, const G
     cb.cameraPos = glm::vec4(cam.position, 1.0f);
     cb.lightDir = glm::vec4(glm::normalize(scene.lightDir), scene.lightIntensity);
     cb.lightColor = glm::vec4(scene.lightColor, 1.0f);
-    cb.camParams = glm::vec4(mTime, 1.0f, params.outlineWidthPx, 0.0f);   // 阴影关
+    cb.camParams = glm::vec4(mTime, 1.0f, 0.0f, 0.0f);   // 阴影关
     uploadCameraBlock(cb);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

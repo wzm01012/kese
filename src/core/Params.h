@@ -90,7 +90,6 @@ struct GameParams {
     int   maxEnemiesSoft   = 14;    // 同屏敌人上限（软渲染，会再夹一层 zoneScreenCap）
     int   damageNumHw      = 48;    // 伤害数字上限（真机）
     int   damageNumSoft    = 24;    // 伤害数字上限（软渲染）
-    int   outlineCutCount  = 12;    // 同屏超过这个数关描边
     int   shadowCutCount   = 16;    // 同屏超过这个数关阴影
 
     // —— 卡顿诊断 / 动态降级（V1.4.3）——
@@ -110,24 +109,18 @@ struct GameParams {
     bool  audio           = true;    // 程序化音效（无音频设备时自动静音）
 
     // —— 兼容 / 诊断 ——
-    // true = 跳过 MRT / 描边 / FXAA / 色阶，直接画到默认帧缓冲（--safe 或 F9）
+    // true = 跳过离屏渲染目标 / FXAA / 调色，直接画到默认帧缓冲（--safe 或 F9）
     bool  safeRender      = false;
 
     // —— 渲染 ——
+    // true = 标准光照（平滑半兰伯特 + 高光）；false = 纯兰伯特调试视图（跳过调色/暗角）
     bool  toonShading     = true;
-    float outlineWidthPx  = 1.5f;
-    float outlineDepthEps = 0.030f;   // 1080p 基准（米），运行时按 height/1080 缩放
-    float outlineDepthRef = 8.0f;
-    float outlineNormalEps = 0.55f;
-    float outlineDepthCoarse = 0.35f;   // 1080p 粗判据基准（米），按 depth² 缩放
-    int   outlineDebug = 0;             // 1 = 描边来源调试视图
 
     // —— 环境光 / 房间配色（r4 起可配；默认值 = r3 现值）——
     glm::vec3 ambientSky{0.33f, 0.36f, 0.43f};      // 半球环境光·天空色（r2/r3 前为 0.30,0.33,0.40）
     glm::vec3 ambientGround{0.39f, 0.35f, 0.29f};   // 半球环境光·地面色（r2/r3 前为 0.35,0.31,0.26）
     glm::vec3 ceilingColor{0.33f, 0.34f, 0.37f};    // 天花板基色（r2/r3 前为 0.30,0.31,0.34）
     bool  shadows         = true;
-    bool  outlines        = true;    // 同屏 >12 时自动关（GDD v0.9 §1.6 降级阶梯）
     float vignette        = 0.32f;
     float saturation      = 1.06f;
     float contrast        = 1.04f;
@@ -168,7 +161,6 @@ inline void applyTier(GameParams& p, PowerTier tier) {
 struct LayerSettings {
     bool toon = true;
     bool shadows = true;
-    float outlineWidth = 1.5f;
 };
 
 } // namespace kese

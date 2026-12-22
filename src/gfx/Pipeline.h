@@ -10,9 +10,9 @@
 namespace kese {
 
 // 固定渲染队列：
-// 阴影 → Opaque(写全部 MRT) → Transparent(远到近/关深度写/不写 MRT)
-// → 全屏描边 → FXAA → 色阶/暗角 → 上屏（ImGui 在最后，不进后处理）
-// flat 调试模式：跳过描边、色阶、暗角，只保留 FXAA，保持纯色对照
+// 阴影 → Opaque(场景颜色/深度) → Transparent(远到近/关深度写)
+// → FXAA → 调色(对比/饱和) + 暗角 → 上屏（ImGui 在最后，不进后处理）
+// flat 调试模式：跳过调色/暗角，只保留 FXAA，保持纯色对照
 class Pipeline {
 public:
     bool init(const std::string& shaderDir);
@@ -65,7 +65,6 @@ private:
     Shader mFlat;
     Shader mTransparent;
     Shader mShadowPass;
-    Shader mOutline;
     Shader mFxaa;
     Shader mGrade;
     Shader mPresent;
@@ -74,7 +73,7 @@ private:
     GLuint mMaterialUbo = 0;
     GLuint mEmptyVao = 0;
 
-    GLuint mFinalFbo = 0;   // 最终上屏/截图的源 FBO（toon: grade，flat: fxaa）
+    GLuint mFinalFbo = 0;   // 最终上屏/截图的源 FBO（标准光照: grade，flat: fxaa）
     GLuint mFinalTex = 0;   // 对应纹理，上屏用全屏 quad 拷贝（不用 glBlitFramebuffer）
     bool mSafeMode = false;
     mutable bool mWarnedTargets = false;

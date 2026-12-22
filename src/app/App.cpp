@@ -54,8 +54,8 @@ std::vector<std::string> missingAssets(const std::string& root) {
     static const char* kRequired[] = {
         "/shaders/mesh.vert",       "/shaders/fullscreen.vert", "/shaders/toon.frag",
         "/shaders/flat.frag",       "/shaders/transparent.frag", "/shaders/shadow.vert",
-        "/shaders/shadow.frag",     "/shaders/outline.frag",    "/shaders/fxaa.frag",
-        "/shaders/grade.frag",      "/shaders/present.frag",    "/shaders/common.glsl",
+        "/shaders/shadow.frag",     "/shaders/fxaa.frag",       "/shaders/grade.frag",
+        "/shaders/present.frag",    "/shaders/common.glsl",
         "/assets/fonts/ui_cjk.otf",
     };
     std::vector<std::string> missing;
@@ -396,7 +396,6 @@ void App::renderFrame(int width, int height) {
     // GDD v0.9 §1.6 降级阶梯：状态由 Game 在波次边界评估（带滞回），这里只读缓存
     GameParams renderParams = mParams;
     if (mGame) {
-        if (mGame->degradeOutline()) renderParams.outlines = false;
         if (mGame->degradeShadow()) renderParams.shadows = false;
     }
     ScopedStage stage("render");
@@ -404,7 +403,7 @@ void App::renderFrame(int width, int height) {
     mPipeline.present(width, height);
 }
 
-// 启动预热：首帧隐藏成本很高（字体图集上传、驱动侧管线变体编译、MRT/阴影 FBO 创建），
+// 启动预热：首帧隐藏成本很高（字体图集上传、驱动侧管线变体编译、阴影/后处理 FBO 创建），
 // 先跑两帧把它们吃掉，避免「开局卡一下」，也让后面的 hitch 统计只反映真实运行期
 void App::warmup() {
     int fbW = 0;
@@ -450,11 +449,11 @@ void App::logHitchIfNeeded(double totalMs, double cpuMs, const UiContext& ctx) {
         if (used >= static_cast<int>(sizeof(stages)) - 1) break;
     }
     logWarn("卡顿 hitch #%d：整帧 %.1f ms（CPU %.1f ms，阈值 %.0f）｜阶段：%s｜同屏 %d（预算剩 %d）"
-            "｜伤害数字 %d｜描边 %s 阴影 %s｜drawcall %d 三角 %d｜%dx%d%s",
+            "｜伤害数字 %d｜阴影 %s｜drawcall %d 三角 %d｜%dx%d%s",
             mHitchLogs, totalMs, cpuMs, static_cast<double>(mParams.hitchThresholdMs),
             used > 0 ? stages : "无", mGame->enemiesAlive(), mGame->spawnRemaining(),
-            mGame->debugDamageNumbersAlive(), mGame->outlineOn() ? "开" : "关",
-            mGame->shadowOn() ? "开" : "关", ctx.drawCalls, mPipeline.triangles(), ctx.width, ctx.height,
+            mGame->debugDamageNumbersAlive(), mGame->shadowOn() ? "开" : "关",
+            ctx.drawCalls, mPipeline.triangles(), ctx.width, ctx.height,
             mParams.safeRender ? "｜兼容渲染" : "");
 }
 

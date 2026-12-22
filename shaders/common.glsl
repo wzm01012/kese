@@ -9,7 +9,7 @@ layout(std140, binding = 0) uniform CameraBlock {
     vec4 uCameraPos;    // xyz = 相机世界坐标
     vec4 uLightDir;     // xyz = 光线传播方向（指向场景），w = 光照强度
     vec4 uLightColor;   // rgb = 平行光颜色
-    vec4 uCamParams;    // x = 时间, y = 曝光, z = 描边基准宽度, w = 阴影开关
+    vec4 uCamParams;    // x = 时间, y = 曝光, z = 保留, w = 阴影开关
 };
 
 layout(std140, binding = 1) uniform MaterialBlock {
@@ -30,13 +30,6 @@ vec3 hemisphereAmbient(vec3 n) {
 // 半兰伯特
 float halfLambert(vec3 n, vec3 l) {
     return dot(n, l) * 0.5 + 0.5;
-}
-
-// 3 阶色阶：阶梯边界过渡宽度 0.03（说明要求 0.02–0.05）
-float toonStep3(float x) {
-    float a = smoothstep(0.345, 0.375, x);
-    float b = smoothstep(0.665, 0.695, x);
-    return 0.45 + 0.30 * a + 0.25 * b;
 }
 
 // 硬边阴影采样（不做 PCF）：返回 0（被遮挡）或 1（受光）

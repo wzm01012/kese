@@ -17,7 +17,7 @@ void printUsage() {
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"
         "  --width/--height      窗口尺寸（默认 1280x720）\n"
         "  --panel               启动时打开参数面板\n"
-        "  --safe                兼容渲染：跳过 MRT/描边/FXAA/色阶，直接画到窗口（黑屏时用）\n"
+        "  --safe                兼容渲染：跳过离屏渲染目标/FXAA/调色，直接画到窗口（黑屏时用）\n"
         "  --gl-info             只导出显卡/OpenGL 信息到 kese_v0.log 后退出\n");
 }
 
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
         app.params().shadows = false;
         kese::logInfo("已按命令行关闭阴影（调试）");
     }
-    if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
+    if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过离屏渲染目标/FXAA/调色");
 
     kese::logInfo("V1 循环启动完成：30x20m 房间 / 6 武器槽 / 8 把武器 / 19 节点 / 升级三选一");
 

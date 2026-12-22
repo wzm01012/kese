@@ -159,7 +159,6 @@ void Game::reset() {
     mEliteWeaponDropped = false;
     mFrameMsAvg = 16.0f;
     mFrameCostMs = 16.0f;
-    mOutlineOn = mParams.outlines;
     mShadowOn = mParams.shadows;
     mBatchRemaining = 0;
     mBannerText.clear();
@@ -1485,7 +1484,6 @@ int Game::attackersNow() const {
 }
 
 // V1.4.3：降级状态来自缓存（滞回 + 波次边界评估），不再逐帧按同屏数抖动开关
-bool Game::degradeOutline() const { return !mOutlineOn; }
 bool Game::degradeShadow() const { return !mShadowOn; }
 int Game::damageNumberCap() const { return mDamageNumberMax; }
 
@@ -1505,12 +1503,6 @@ void Game::evaluatePerformance() {
     const int hyst = std::max(0, mParams.degradeHysteresis);
     const bool costHigh = mFrameCostMs > mParams.degradeCostMs;
     const bool costOk = mFrameCostMs < mParams.recoverCostMs;
-
-    if (mOutlineOn) {
-        if (alive > mParams.outlineCutCount) mOutlineOn = false;
-    } else if (alive < mParams.outlineCutCount - hyst) {
-        mOutlineOn = true;
-    }
 
     if (mShadowOn) {
         if (alive > mParams.shadowCutCount || costHigh) mShadowOn = false;
@@ -1627,7 +1619,7 @@ void Game::startRoom(int index) {
     if (node.elite) spawnElite();
     // 进入节点立即整批刷出第一波（进节点本身就是一次加载停顿，不必再分摊）
     spawnBatch(true);
-    // 波次边界：按新节点的同屏数评估一次降级（刚进节点通常回开描边/阴影）
+    // 波次边界：按新节点的同屏数评估一次降级（刚进节点通常回开阴影）
     evaluatePerformance();
 
     char buf[160];

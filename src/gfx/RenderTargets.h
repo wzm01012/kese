@@ -3,7 +3,7 @@
 
 namespace kese {
 
-// MRT 三张图（颜色 / 视空间法线 / 线性深度）+ 后处理链路的三张中间图
+// 场景颜色图（单附件）+ 后处理链路的两张中间图（FXAA / 调色·暗角）
 class RenderTargets {
 public:
     bool ensureSize(int width, int height);
@@ -12,13 +12,8 @@ public:
     int width() const { return mWidth; }
     int height() const { return mHeight; }
 
-    GLuint mrtFbo = 0;
+    GLuint sceneFbo = 0;
     GLuint colorTex = 0;
-    GLuint normalTex = 0;
-    GLuint depthTex = 0;
-
-    GLuint outlineFbo = 0;
-    GLuint outlineTex = 0;
 
     GLuint fxaaFbo = 0;
     GLuint fxaaTex = 0;

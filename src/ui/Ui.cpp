@@ -159,7 +159,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     if (ctx.compareMode) {
         char buf[192];
         std::snprintf(buf, sizeof(buf), "对比场景 · %dm · %s · F2 切换渲染 · F3 换距离 · F5 截图 · Esc 退出",
-                      ctx.compareDistance, params.toonShading ? "TOON" : "FLAT");
+                      ctx.compareDistance, params.toonShading ? "LIT" : "FLAT");
         dl->AddRectFilled(ImVec2(14.0f, 12.0f),
                           ImVec2(24.0f + ImGui::CalcTextSize(buf).x, 46.0f), IM_COL32(10, 12, 16, 200), 4.0f);
         textWithShadow(dl, ImVec2(24.0f, 20.0f), IM_COL32(225, 235, 245, 245), buf);
@@ -493,7 +493,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     // —— 渲染模式 ——
     {
         char buf[96];
-        std::snprintf(buf, sizeof(buf), "%s  |  %dx%d  |  %.0f FPS", params.toonShading ? "TOON" : "FLAT",
+        std::snprintf(buf, sizeof(buf), "%s  |  %dx%d  |  %.0f FPS", params.toonShading ? "LIT" : "FLAT",
                       ctx.width, ctx.height, ctx.fps);
         const ImVec2 sz = ImGui::CalcTextSize(buf);
         textWithShadow(dl, ImVec2(screen.x - sz.x - 36.0f, 34.0f), IM_COL32(200, 210, 220, 220), buf);
@@ -527,7 +527,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     if (ctx.compareMode) {
         char buf[160];
         std::snprintf(buf, sizeof(buf), "对比场景 · %dm · %s · F2 切换渲染 · F3 换距离 · F5 截图 · Esc 退出",
-                      ctx.compareDistance, params.toonShading ? "TOON" : "FLAT");
+                      ctx.compareDistance, params.toonShading ? "LIT" : "FLAT");
         const ImVec2 barPos(24.0f, 21.0f);
         dl->AddRectFilled(ImVec2(barPos.x - 10.0f, barPos.y - 6.0f),
                           ImVec2(barPos.x + ImGui::CalcTextSize(buf).x + 10.0f, barPos.y + 26.0f),
@@ -1545,19 +1545,15 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
 
     ImGui::SeparatorText("渲染");
     int mode = params.toonShading ? 0 : 1;
-    if (ImGui::RadioButton("Toon（色阶 + 描边）", mode == 0)) {
+    if (ImGui::RadioButton("标准光照（平滑 + 高光）", mode == 0)) {
         params.toonShading = true;
         actions.requestToggleToon = true;
     }
     ImGui::SameLine();
-    if (ImGui::RadioButton("Flat（调试）", mode == 1)) {
+    if (ImGui::RadioButton("纯兰伯特（调试）", mode == 1)) {
         params.toonShading = false;
         actions.requestToggleToon = true;
     }
-    ImGui::SliderFloat("描边宽度（px）", &params.outlineWidthPx, 0.5f, 4.0f, "%.2f");
-    ImGui::SliderFloat("深度 eps(1080p m)", &params.outlineDepthEps, 0.005f, 0.10f, "%.3f");
-    ImGui::SliderFloat("法线 epsilon", &params.outlineNormalEps, 0.1f, 1.6f, "%.2f");
-    ImGui::SliderFloat("粗判据(m,1080p)", &params.outlineDepthCoarse, 0.10f, 1.20f, "%.2f");
     ImGui::SeparatorText("输入");
     ImGui::SliderFloat("鼠标灵敏度（度/px）", &params.mouseSensitivity, 0.02f, 0.40f, "%.3f");
     ImGui::Checkbox("反转 Y 轴", &params.invertLookY);
@@ -1572,13 +1568,9 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
     ImGui::ColorEdit3("环境光·天空", &params.ambientSky.x, ImGuiColorEditFlags_Float);
     ImGui::ColorEdit3("环境光·地面", &params.ambientGround.x, ImGuiColorEditFlags_Float);
     ImGui::ColorEdit3("天花板基色", &params.ceilingColor.x, ImGuiColorEditFlags_Float);
-    bool edgeDebug = params.outlineDebug != 0;
-    if (ImGui::Checkbox("描边来源调试（红=平面 蓝=粗深度 绿=法线）", &edgeDebug)) {
-        params.outlineDebug = edgeDebug ? 1 : 0;
-    }
     ImGui::Checkbox("硬边阴影", &params.shadows);
     ImGui::SliderFloat("暗角", &params.vignette, 0.0f, 0.9f, "%.2f");
-    if (ImGui::Checkbox("兼容渲染（跳过 MRT/后处理，黑屏时开）", &params.safeRender)) {
+    if (ImGui::Checkbox("兼容渲染（跳过离屏后处理，黑屏时开）", &params.safeRender)) {
         logInfo("兼容渲染（--safe）通过面板切换：%s", params.safeRender ? "开" : "关");
     }
 

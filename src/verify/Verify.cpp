@@ -1965,52 +1965,52 @@ void testStashNotConverted() {
           f.game->stashCount(), after);
 }
 
-// 47. 降级滞回 + 只在波次边界评估（V1.4.3）：越过阈值关，回到「阈值-滞回」以下才开
+// 47. 降级滞回 + 只在波次边界评估（V1.4.3）：越过阈值关阴影，回到「阈值-滞回」以下才开
 void testDegradeHysteresis() {
     Fixture f;
     f.game->debugEnableRooms(true);
-    f.game->debugStartRoom(0);   // cap 14 / 描边阈值 12 / 阴影阈值 16
+    f.game->debugStartRoom(0);   // cap 14 / 阴影阈值 16
     f.game->debugSetSpawning(false);
     f.game->debugClearEnemies();
     f.game->debugSetFrameCost(10.0f);   // 成本正常（<14），不触发动态降级
     f.game->debugEvaluatePerformance();
-    const bool startOn = f.game->outlineOn() && f.game->shadowOn();
+    const bool startOn = f.game->shadowOn();
 
-    // 同屏 20 > 12/16：两个都关
+    // 同屏 20 > 16：关
     for (int i = 0; i < 20; ++i) {
         f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(30.0f, 0.0f, -30.0f));
     }
     f.game->debugEvaluatePerformance();
-    const bool cutOff = !f.game->outlineOn() && !f.game->shadowOn();
+    const bool cutOff = !f.game->shadowOn();
 
-    // 同屏 15：落在滞回带（描边 <8 才回开、阴影 <12 才回开）→ 保持关闭，不来回抖
+    // 同屏 15：落在滞回带（阴影 <12 才回开）→ 保持关闭，不来回抖
     f.game->debugKillAll();
     for (int i = 0; i < 15; ++i) {
         f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(30.0f, 0.0f, -30.0f));
     }
     f.game->debugEvaluatePerformance();
-    const bool bandOff = !f.game->outlineOn() && !f.game->shadowOn();
+    const bool bandOff = !f.game->shadowOn();
 
-    // 同屏 7：低于 8 / 12 → 两个都回开
+    // 同屏 7：低于 12 → 回开
     f.game->debugKillAll();
     for (int i = 0; i < 7; ++i) {
         f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(30.0f, 0.0f, -30.0f));
     }
     f.game->debugEvaluatePerformance();
-    const bool recovered = f.game->outlineOn() && f.game->shadowOn();
+    const bool recovered = f.game->shadowOn();
 
-    // 动态降级：帧成本 30ms > 22 → 阴影关（描边不受成本影响）
+    // 动态降级：帧成本 30ms > 22 → 阴影关
     f.game->debugSetFrameCost(30.0f);
     f.game->debugEvaluatePerformance();
-    const bool costCut = f.game->outlineOn() && !f.game->shadowOn();
+    const bool costCut = !f.game->shadowOn();
     // 成本回到 8ms → 下一波边界允许恢复
     f.game->debugSetFrameCost(8.0f);
     f.game->debugEvaluatePerformance();
-    const bool costBack = f.game->outlineOn() && f.game->shadowOn();
+    const bool costBack = f.game->shadowOn();
 
     const bool ok = startOn && cutOff && bandOff && recovered && costCut && costBack;
     check("降级滞回 / 波次边界评估", ok,
-          "开场 描边+阴影=%s；同屏 20 全关=%s；同屏 15 保持关（滞回带）=%s；同屏 7 回开=%s；"
+          "开场 阴影=%s；同屏 20 关=%s；同屏 15 保持关（滞回带）=%s；同屏 7 回开=%s；"
           "成本 30ms 关阴影=%s；成本 8ms 恢复=%s",
           startOn ? "是" : "否", cutOff ? "是" : "否", bandOff ? "是" : "否", recovered ? "是" : "否",
           costCut ? "是" : "否", costBack ? "是" : "否");

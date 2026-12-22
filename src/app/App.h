@@ -43,7 +43,6 @@ public:
     void renderFrame(int width, int height);
     bool saveScreenshot(const std::string& path);
     bool exportCompareSequence(const std::string& outDir, int width, int height);
-    bool dumpDebugTextures(const std::string& outDir);
     void rebuildRoomIfNeeded();
 
     int framebufferWidth() const;

@@ -8,18 +8,11 @@ layout(location = 2) in vec2 aUv;
 
 out vec3 vWorldPos;
 out vec3 vNormalWorld;
-out vec3 vNormalView;
-out vec2 vUv;
-out float vViewDepth;
 
 void main() {
     vec4 world = uModel * vec4(aPos, 1.0);
-    vec4 view = uView * world;
-    gl_Position = uProj * view;
+    gl_Position = uProj * uView * world;
 
     vWorldPos = world.xyz;
     vNormalWorld = normalize(mat3(uNormalMat) * aNormal);
-    vNormalView = normalize(mat3(uView) * vNormalWorld);
-    vUv = aUv;
-    vViewDepth = -view.z;
 }

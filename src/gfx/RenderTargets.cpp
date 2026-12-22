@@ -27,17 +27,17 @@ bool RenderTargets::checkFbo(const char* tag) const {
 }
 
 void RenderTargets::destroy() {
-    const GLuint textures[] = {colorTex, normalTex, depthTex, outlineTex, fxaaTex, gradeTex};
+    const GLuint textures[] = {colorTex, fxaaTex, gradeTex};
     for (GLuint t : textures) {
         if (t) glDeleteTextures(1, &t);
     }
-    colorTex = normalTex = depthTex = outlineTex = fxaaTex = gradeTex = 0;
+    colorTex = fxaaTex = gradeTex = 0;
 
-    const GLuint fbos[] = {mrtFbo, outlineFbo, fxaaFbo, gradeFbo};
+    const GLuint fbos[] = {sceneFbo, fxaaFbo, gradeFbo};
     for (GLuint f : fbos) {
         if (f) glDeleteFramebuffers(1, &f);
     }
-    mrtFbo = outlineFbo = fxaaFbo = gradeFbo = 0;
+    sceneFbo = fxaaFbo = gradeFbo = 0;
 
     if (mDepthRb) {
         glDeleteRenderbuffers(1, &mDepthRb);
@@ -48,43 +48,32 @@ void RenderTargets::destroy() {
 
 bool RenderTargets::ensureSize(int width, int height) {
     if (width <= 0 || height <= 0) return false;
-    if (width == mWidth && height == mHeight && mrtFbo != 0) return true;
+    if (width == mWidth && height == mHeight && sceneFbo != 0) return true;
 
-    // 渲染目标（重新）创建：一整条 MRT 链的纹理/帧缓冲分配，属于典型卡顿点，单独计时
+    // 渲染目标（重新）创建：整条后处理链的纹理/帧缓冲分配，属于典型卡顿点，单独计时
     ScopedStage stage("rt-create");
     destroy();
     mWidth = width;
     mHeight = height;
 
-    // —— 主 MRT：颜色 / 视空间法线 / 线性深度 ——
+    // —— 场景颜色（Opaque + Transparent 都画在这里）——
     colorTex = createTexture(GL_RGBA16F, GL_RGBA, GL_FLOAT);
-    normalTex = createTexture(GL_RGBA16F, GL_RGBA, GL_FLOAT);
-    depthTex = createTexture(GL_R32F, GL_RED, GL_FLOAT);
 
     glGenRenderbuffers(1, &mDepthRb);
     glBindRenderbuffer(GL_RENDERBUFFER, mDepthRb);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, mWidth, mHeight);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
 
-    glGenFramebuffers(1, &mrtFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, mrtFbo);
+    glGenFramebuffers(1, &sceneFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, normalTex, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, depthTex, 0);
     // 深度 RBO 是 DEPTH_COMPONENT24（只有深度）：必须挂到 GL_DEPTH_ATTACHMENT。
     // 之前挂 GL_DEPTH_STENCIL_ATTACHMENT 会让 glClearBufferfi(DEPTH_STENCIL) 在严格驱动上
     // 返回 GL_INVALID_OPERATION，深度清不掉 → 场景整片过不了深度测试（表现为只剩 HUD 的黑屏）。
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, mDepthRb);
-    const GLenum attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
-    glDrawBuffers(3, attachments);
-    if (!checkFbo("MRT")) return false;
-
-    // —— 描边输出 ——
-    outlineTex = createTexture(GL_RGBA16F, GL_RGBA, GL_FLOAT);
-    glGenFramebuffers(1, &outlineFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, outlineFbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outlineTex, 0);
-    if (!checkFbo("outline")) return false;
+    const GLenum attachments[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, attachments);
+    if (!checkFbo("scene")) return false;
 
     // —— FXAA 输出 ——
     fxaaTex = createTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
@@ -93,7 +82,7 @@ bool RenderTargets::ensureSize(int width, int height) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fxaaTex, 0);
     if (!checkFbo("fxaa")) return false;
 
-    // —— 色阶/暗角输出（最终上屏图）——
+    // —— 调色/暗角输出（最终上屏图）——
     gradeTex = createTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
     glGenFramebuffers(1, &gradeFbo);
     glBindFramebuffer(GL_FRAMEBUFFER, gradeFbo);
@@ -101,7 +90,7 @@ bool RenderTargets::ensureSize(int width, int height) {
     if (!checkFbo("grade")) return false;
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    logInfo("渲染目标重建：%dx%d（MRT: 颜色/法线/线性深度，MSAA=1x）", mWidth, mHeight);
+    logInfo("渲染目标重建：%dx%d（场景颜色 + FXAA + 调色，MSAA=1x）", mWidth, mHeight);
     return true;
 }
 

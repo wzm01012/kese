@@ -334,11 +334,9 @@ public:
     int nodeKills() const { return mNodeKills; }
     int coresDropped() const { return mCoresDropped; }
     bool performanceSoft() const { return mParams.softwareRenderer; }
-    bool degradeOutline() const;
     bool degradeShadow() const;
     int damageNumberCap() const;
     // V1.4.3：降级状态改为「滞回 + 只在波次边界评估」，这里读的是缓存值（不会逐帧跳变）
-    bool outlineOn() const { return mOutlineOn; }
     bool shadowOn() const { return mShadowOn; }
     float frameCostMs() const { return mFrameCostMs; }
     // 外部（App）把「本帧 CPU 成本（不含 vsync 等待）」喂进来，用于动态降级判断
@@ -602,7 +600,6 @@ private:
 
     // V1.4.3 性能：帧 CPU 成本 + 降级开关缓存（带滞回，只在波次边界更新）
     float mFrameCostMs = 16.0f;
-    bool mOutlineOn = true;
     bool mShadowOn = true;
 
     float mElapsed = 0.0f;
