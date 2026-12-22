@@ -114,7 +114,7 @@ struct GameParams {
     bool  safeRender      = false;
 
     // —— 渲染 ——
-    bool  toonShading     = true;
+    bool  toonShading     = false;   // 默认关闭：Toon 色阶 + 描边（菜单可手动打开）
     float outlineWidthPx  = 1.5f;
     float outlineDepthEps = 0.030f;   // 1080p 基准（米），运行时按 height/1080 缩放
     float outlineDepthRef = 8.0f;
