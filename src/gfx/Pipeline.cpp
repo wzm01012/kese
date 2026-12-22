@@ -26,6 +26,7 @@ bool Pipeline::init(const std::string& shaderDir) {
     if (!mOutline.loadFromFiles(dir + "fullscreen.vert", dir + "outline.frag")) return false;
     if (!mFxaa.loadFromFiles(dir + "fullscreen.vert", dir + "fxaa.frag")) return false;
     if (!mGrade.loadFromFiles(dir + "fullscreen.vert", dir + "grade.frag")) return false;
+    if (!mPresent.loadFromFiles(dir + "fullscreen.vert", dir + "present.frag")) return false;
 
     glGenBuffers(1, &mCameraUbo);
     glBindBuffer(GL_UNIFORM_BUFFER, mCameraUbo);
@@ -58,6 +59,9 @@ bool Pipeline::init(const std::string& shaderDir) {
 
     mGrade.use();
     mGrade.setInt("uSource", 0);
+
+    mPresent.use();
+    mPresent.setInt("uSource", 0);
     glUseProgram(0);
     return true;
 }
@@ -70,6 +74,7 @@ void Pipeline::shutdown() {
     mOutline.destroy();
     mFxaa.destroy();
     mGrade.destroy();
+    mPresent.destroy();
     mShadow.destroy();
     mTargets.destroy();
     if (mCameraUbo) glDeleteBuffers(1, &mCameraUbo);
@@ -136,8 +141,29 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     mDrawCalls = 0;
     mTriangles = 0;
     mTime += 1.0f / 60.0f;
+    mOutWidth = width;
+    mOutHeight = height;
+    mSafeMode = params.safeRender;
 
-    if (!mTargets.ensureSize(width, height)) return;
+    // 兼容渲染：不建 MRT/后处理链，直接画到默认帧缓冲（--safe / F9 / 自动降级）
+    if (params.safeRender) {
+        renderSafe(scene, width, height, params);
+        const auto t1 = std::chrono::steady_clock::now();
+        mCpuMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+        return;
+    }
+
+    if (!mTargets.ensureSize(width, height)) {
+        if (!mWarnedTargets) {
+            mWarnedTargets = true;
+            logError("渲染目标创建失败（MRT/FBO 不完整），已自动改用兼容渲染；后续不再重复记录");
+        }
+        mSafeMode = true;
+        renderSafe(scene, width, height, params);
+        const auto t1 = std::chrono::steady_clock::now();
+        mCpuMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
+        return;
+    }
 
     Camera cam = scene.camera;
     cam.aspect = static_cast<float>(width) / static_cast<float>(height);
@@ -172,6 +198,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
         mShadowPass.use();
         drawShadowCasters(scene.opaque);
         glCullFace(GL_BACK);
+        checkGl("阴影");
     }
 
     // —— 1. Opaque：写全部 MRT ——
@@ -189,10 +216,12 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     const float clearColor[4] = {scene.clearColor.r, scene.clearColor.g, scene.clearColor.b, 1.0f};
     const float clearNormal[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     const float clearDepth[4] = {1.0e6f, 0.0f, 0.0f, 0.0f};
+    const float clearDepthBuffer[4] = {1.0f, 0.0f, 0.0f, 0.0f};
     glClearBufferfv(GL_COLOR, 0, clearColor);
     glClearBufferfv(GL_COLOR, 1, clearNormal);
     glClearBufferfv(GL_COLOR, 2, clearDepth);
-    glClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0);
+    // 只有深度附件（无模板）：用 GL_DEPTH 清，避免严格驱动对 DEPTH_STENCIL 报错
+    glClearBufferfv(GL_DEPTH, 0, clearDepthBuffer);
 
     Shader& surface = params.toonShading ? mToon : mFlat;
     surface.use();
@@ -201,6 +230,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mShadow.texture());
     drawObjects(scene.opaque);
+    checkGl("Opaque/MRT");
 
     // —— 2. Transparent：远到近、关深度写、只写颜色（不写 MRT 法线/深度）——
     glDrawBuffers(1, mrtBuffers);
@@ -212,6 +242,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     drawObjects(scene.transparent);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+    checkGl("透明");
 
     // —— 3. 全屏描边（只采样 Opaque 的深度与法线）——
     // flat 调试模式不做描边，便于和 toon（色阶 + 描边）形成对照
@@ -239,6 +270,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
         mOutline.setFloat("uResScale", 1080.0f / static_cast<float>(height));   // 高分辨率容差更小
         mOutline.setInt("uDebugMode", params.outlineDebug);
         drawFullscreen();
+        checkGl("描边");
     }
 
     // —— 4. FXAA（MSAA 关闭，保持 1x）——
@@ -249,6 +281,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glBindTexture(GL_TEXTURE_2D, params.toonShading ? mTargets.outlineTex : mTargets.colorTex);
     mFxaa.setVec2("uTexelSize", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
     drawFullscreen();
+    checkGl("FXAA");
 
     // —— 5. 色阶 + 暗角（flat 调试模式跳过，保持纯色对照）——
     if (params.toonShading) {
@@ -262,8 +295,11 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
         mGrade.setFloat("uVignette", params.vignette);
         drawFullscreen();
         mFinalFbo = mTargets.gradeFbo;
+        mFinalTex = mTargets.gradeTex;
+        checkGl("色阶/暗角");
     } else {
         mFinalFbo = mTargets.fxaaFbo;
+        mFinalTex = mTargets.fxaaTex;
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -273,24 +309,108 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     mCpuMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
 }
 
-void Pipeline::present(int fbWidth, int fbHeight) const {
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, mFinalFbo ? mFinalFbo : mTargets.gradeFbo);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glBlitFramebuffer(0, 0, mTargets.width(), mTargets.height(),
-                      0, 0, fbWidth, fbHeight,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+void Pipeline::renderSafe(const SceneView& scene, int width, int height, const GameParams& params) {
+    Camera cam = scene.camera;
+    cam.aspect = static_cast<float>(width) / static_cast<float>(height);
+
+    CameraBlock cb;
+    cb.view = cam.view();
+    cb.proj = cam.proj();
+    cb.viewProj = cb.proj * cb.view;
+    cb.lightViewProj = glm::mat4(1.0f);
+    cb.cameraPos = glm::vec4(cam.position, 1.0f);
+    cb.lightDir = glm::vec4(glm::normalize(scene.lightDir), scene.lightIntensity);
+    cb.lightColor = glm::vec4(scene.lightColor, 1.0f);
+    cb.camParams = glm::vec4(mTime, 1.0f, params.outlineWidthPx, 0.0f);   // 阴影关
+    uploadCameraBlock(cb);
+
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+
+    glClearColor(scene.clearColor.r, scene.clearColor.g, scene.clearColor.b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    mToon.use();
+    mToon.setVec3("uAmbientSky", params.ambientSky);
+    mToon.setVec3("uAmbientGround", params.ambientGround);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);   // uCamParams.w = 0 → 着色器不采样阴影图
+    drawObjects(scene.opaque);
+    checkGl("兼容渲染 Opaque");
+
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+    mTransparent.use();
+    drawObjects(scene.transparent);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+    checkGl("兼容渲染 透明");
+
+    mFinalFbo = 0;
+    mFinalTex = 0;
+}
+
+void Pipeline::checkGl(const char* stage) const {
+    const GLenum err = glGetError();
+    if (err == GL_NO_ERROR) return;
+    static bool reported[32] = {false};
+    static int count = 0;
+    const uintptr_t key = reinterpret_cast<uintptr_t>(stage) % 32;
+    if (!reported[key] && count < 32) {
+        reported[key] = true;
+        ++count;
+        logError("OpenGL 错误 0x%04X（阶段：%s）", err, stage);
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (glGetError() == GL_NO_ERROR) break;
+    }
+}
+
+void Pipeline::present(int fbWidth, int fbHeight) const {
+    if (mSafeMode) return;   // 兼容渲染已经直接画在默认帧缓冲
+    if (mFinalTex == 0 || fbWidth <= 0 || fbHeight <= 0) return;
+
+    // 用全屏 quad 采样拷贝，不依赖 glBlitFramebuffer（部分驱动在 FBO→默认帧缓冲的
+    // 格式转换/缩放 blit 上会静默失败，表现为“只剩 HUD、3D 全黑”）
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, fbWidth, fbHeight);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    mPresent.use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, mFinalTex);
+    drawFullscreen();
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    checkGl("上屏拷贝");
 }
 
 bool Pipeline::savePng(const std::string& path) const {
-    const int w = mTargets.width();
-    const int h = mTargets.height();
+    const int w = mSafeMode ? mOutWidth : mTargets.width();
+    const int h = mSafeMode ? mOutHeight : mTargets.height();
     if (w <= 0 || h <= 0) return false;
 
     std::vector<unsigned char> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, mFinalFbo ? mFinalFbo : mTargets.gradeFbo);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    if (mFinalFbo != 0) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, mFinalFbo);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+    } else {
+        // 兼容渲染没有离屏 FBO：从默认帧缓冲的后缓冲读
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glReadBuffer(GL_BACK);
+    }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);

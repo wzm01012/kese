@@ -16,7 +16,9 @@ void printUsage() {
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"
         "  --width/--height      窗口尺寸（默认 1280x720）\n"
-        "  --panel               启动时打开参数面板\n");
+        "  --panel               启动时打开参数面板\n"
+        "  --safe                兼容渲染：跳过 MRT/描边/FXAA/色阶，直接画到窗口（黑屏时用）\n"
+        "  --gl-info             只导出显卡/OpenGL 信息到 kese_v0.log 后退出\n");
 }
 
 } // namespace
@@ -26,6 +28,8 @@ int main(int argc, char** argv) {
     bool screenshotMode = false;
     bool panelOpen = false;
     bool noShadows = false;
+    bool safeRender = false;
+    bool glInfo = false;
     std::string shotDir = "screenshots";
     float stabilitySeconds = 0.0f;
     int width = 1280;
@@ -61,6 +65,10 @@ int main(int argc, char** argv) {
             panelOpen = true;
         } else if (arg == "--no-shadows") {
             noShadows = true;
+        } else if (arg == "--safe") {
+            safeRender = true;
+        } else if (arg == "--gl-info") {
+            glInfo = true;
         } else if (arg == "--help" || arg == "-h") {
             printUsage();
             return 0;
@@ -72,9 +80,15 @@ int main(int argc, char** argv) {
     }
 
     kese::App app;
+    app.params().safeRender = safeRender;
+    app.setGlInfoOnly(glInfo);
 
     if (screenshotMode) {
         if (!app.init(640, 360, "kese v0 capture", true)) return 2;
+        if (app.glInfoOnly()) {
+            app.shutdown();
+            return 0;
+        }
         if (noShadows) app.params().shadows = false;
         const bool ok = app.exportCompareSequence(shotDir, shotWidth, shotHeight);
         app.shutdown();
@@ -84,14 +98,18 @@ int main(int argc, char** argv) {
     const char* title = "V0 灰盒 · 第一人称射击 Roguelite";
     const bool hiddenWindow = stabilitySeconds > 0.0f;   // 稳定性测试开隐藏窗口，渲染路径不变
     if (!app.init(width, height, title, hiddenWindow)) return 2;
+    if (app.glInfoOnly()) {
+        app.shutdown();
+        return 0;
+    }
     app.setPanelOpen(panelOpen);
     if (noShadows) {
         app.params().shadows = false;
         kese::logInfo("已按命令行关闭阴影（调试）");
     }
+    if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
     kese::logInfo("V0 灰盒启动完成：30x20m 房间 / 4 把武器（步枪·炮·刀·激光枪）/ 3 个假人 / 60 秒 demo");
-    kese::logInfo("当前为软件渲染（Mesa llvmpipe），帧率不代表真机；画面正确性与逻辑可在本环境验收");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

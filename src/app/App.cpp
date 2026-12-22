@@ -2,6 +2,7 @@
 #include "core/Log.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +47,49 @@ bool fileExists(const std::string& path) {
     return std::filesystem::exists(path, ec);
 }
 
+// 运行必需资源：缺任意一项都不该“黑着跑”，直接给出可读提示
+std::vector<std::string> missingAssets(const std::string& root) {
+    static const char* kRequired[] = {
+        "/shaders/mesh.vert",       "/shaders/fullscreen.vert", "/shaders/toon.frag",
+        "/shaders/flat.frag",       "/shaders/transparent.frag", "/shaders/shadow.vert",
+        "/shaders/shadow.frag",     "/shaders/outline.frag",    "/shaders/fxaa.frag",
+        "/shaders/grade.frag",      "/shaders/present.frag",    "/shaders/common.glsl",
+        "/assets/fonts/ui_cjk.otf",
+    };
+    std::vector<std::string> missing;
+    for (const char* rel : kRequired) {
+        if (!fileExists(root + rel)) missing.emplace_back(rel + 1);   // 去掉开头的 '/'
+    }
+    return missing;
+}
+
+void logGlInfo() {
+    const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    const auto* glsl = reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION));
+    logInfo("OpenGL 版本：%s", version ? version : "(空)");
+    logInfo("显卡/渲染器：%s", renderer ? renderer : "(空)");
+    logInfo("驱动厂商：%s", vendor ? vendor : "(空)");
+    logInfo("GLSL 版本：%s", glsl ? glsl : "(空)");
+
+    GLint maxTexture = 0;
+    GLint maxUbo = 0;
+    GLint maxSamples = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
+    glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &maxUbo);
+    glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+    logInfo("能力：最大纹理 %d，UBO 上限 %d B，MSAA 上限 %d", maxTexture, maxUbo, maxSamples);
+
+    std::string r = renderer ? renderer : "";
+    std::transform(r.begin(), r.end(), r.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (r.find("llvmpipe") != std::string::npos || r.find("softpipe") != std::string::npos ||
+        r.find("swiftshader") != std::string::npos) {
+        logWarn("当前是软件渲染（%s），帧率不代表真机；真实 GPU 请在 kese_v0.log 里确认渲染器名称",
+                renderer ? renderer : "?");
+    }
+}
+
 std::string findAssetRoot() {
     std::vector<std::string> candidates;
     if (const char* env = std::getenv("KESE_ROOT")) candidates.emplace_back(env);
@@ -56,8 +100,12 @@ std::string findAssetRoot() {
     candidates.push_back(exe);
     candidates.push_back(exe + "/..");
     for (const std::string& c : candidates) {
-        if (fileExists(c + "/shaders/toon.frag")) return c;
+        if (fileExists(c + "/shaders/toon.frag")) {
+            logInfo("资源根目录候选命中：%s", c.c_str());
+            return c;
+        }
     }
+    logError("未找到 shaders/toon.frag，已尝试：KESE_ROOT、.、..、../..、exe 目录、exe 上级");
     return ".";
 }
 
@@ -86,15 +134,63 @@ std::string timestampedShotPath() {
     return std::string(buf);
 }
 
+// 上屏自检：读默认帧缓冲（上屏后）与离屏最终图的中心像素，用于判断“场景没画出来”还是“上屏失败”
+void readDefaultCenter(int w, int h, unsigned char out[3]) {
+    unsigned char px[4] = {0, 0, 0, 0};
+    out[0] = out[1] = out[2] = 0;
+    if (w <= 0 || h <= 0) return;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glReadPixels(w / 2, h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    out[0] = px[0];
+    out[1] = px[1];
+    out[2] = px[2];
+}
+
+void readFboCenter(GLuint fbo, int w, int h, unsigned char out[3]) {
+    float px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    out[0] = out[1] = out[2] = 0;
+    if (!fbo || w <= 0 || h <= 0) return;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glReadPixels(w / 2, h / 2, 1, 1, GL_RGBA, GL_FLOAT, px);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    for (int i = 0; i < 3; ++i) {
+        out[i] = static_cast<unsigned char>(glm::clamp(px[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+    }
+}
+
 } // namespace
 
 bool App::init(int width, int height, const char* title, bool hidden) {
     mWidth = width;
     mHeight = height;
 
+    const std::string exeDir = executableDir();
+    logInit(exeDir + "/kese_v0.log");
+    if (logFilePath().empty()) {
+        // exe 目录不可写（如 Program Files）：退到临时目录，保证日志仍然能拿到
+        if (const char* tempDir = std::getenv("TEMP")) logInit(std::string(tempDir) + "/kese_v0.log");
+#ifdef _WIN32
+        else if (const char* tmp = std::getenv("TMP")) logInit(std::string(tmp) + "/kese_v0.log");
+#endif
+    }
+    const std::string logPath = logFilePath().empty() ? (exeDir + "/kese_v0.log") : logFilePath();
+    logInfo("程序目录：%s", exeDir.c_str());
+    logInfo("日志文件：%s", logPath.c_str());
+    std::error_code cwdEc;
+    logInfo("工作目录：%s", std::filesystem::current_path(cwdEc).string().c_str());
+#ifdef _WIN32
+    logInfo("平台：Windows %s", sizeof(void*) == 8 ? "x64" : "x86");
+    logInfo("兼容渲染（--safe）%s", mParams.safeRender ? "已启用" : "未启用");
+#else
+    logInfo("平台：非 Windows（%s）", sizeof(void*) == 8 ? "x64" : "x86");
+#endif
+
     glfwSetErrorCallback(glfwErrorCallback);
     if (!glfwInit()) {
-        logError("GLFW 初始化失败");
+        showFatalDialog("kese 启动失败", "GLFW 初始化失败（窗口系统不可用）。\n\n详细日志见 kese_v0.log。");
         return false;
     }
 
@@ -107,7 +203,19 @@ bool App::init(int width, int height, const char* title, bool hidden) {
 
     mWindow = glfwCreateWindow(width, height, title, nullptr, nullptr);
     if (!mWindow) {
-        logError("窗口/GL 上下文创建失败（需要 OpenGL 4.5 Core）");
+        char msg[2048];
+        std::snprintf(msg, sizeof(msg),
+                      "无法创建 OpenGL 4.5 Core 窗口，游戏无法启动。\n\n"
+                      "常见原因：\n"
+                      "1) 显卡驱动太旧 —— 到 NVIDIA / AMD / Intel 官网更新驱动（不要用系统自带驱动）\n"
+                      "2) 正在用 Windows 远程桌面(RDP) —— RDP 只提供 OpenGL 1.1，请在本机桌面运行，"
+                      "或改用 VNC / Parsec\n"
+                      "3) 虚拟机 / 云桌面没有 3D 加速，或显卡不支持 OpenGL 4.5（2015 年前的老集显/老卡）\n"
+                      "4) 双显卡笔记本请把本程序设置为“高性能显卡”运行\n\n"
+                      "诊断：在命令行运行  kese_v0.exe --gl-info  可导出显卡信息。\n"
+                      "详细日志：%s\\kese_v0.log",
+                      exeDir.c_str());
+        showFatalDialog("kese 需要 OpenGL 4.5", msg);
         glfwTerminate();
         return false;
     }
@@ -115,25 +223,58 @@ bool App::init(int width, int height, const char* title, bool hidden) {
     glfwSwapInterval(1);
 
     if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
-        logError("glad 加载 OpenGL 函数失败");
+        showFatalDialog("kese 启动失败",
+                        "加载 OpenGL 函数失败（glad），显卡驱动可能只提供很旧的 OpenGL。\n"
+                        "请更新显卡驱动，或在本机桌面（不要用 RDP）运行。\n详细日志见 kese_v0.log。");
         return false;
     }
-    logInfo("OpenGL %s | 渲染器 %s", reinterpret_cast<const char*>(glGetString(GL_VERSION)),
-            reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    logGlInfo();
+
+    if (mGlInfoOnly) {
+        logInfo("--gl-info：显卡信息已写入日志，退出。");
+        glfwDestroyWindow(mWindow);
+        mWindow = nullptr;
+        glfwTerminate();
+        return true;
+    }
 
     mAssetRoot = findAssetRoot();
     logInfo("资源根目录：%s", mAssetRoot.c_str());
-
-    if (!mPipeline.init(mAssetRoot + "/shaders")) {
-        logError("渲染管线初始化失败");
+    const std::vector<std::string> missing = missingAssets(mAssetRoot);
+    if (!missing.empty()) {
+        std::string list;
+        for (const std::string& m : missing) list += "  " + m + "\n";
+        char msg[3072];
+        std::snprintf(msg, sizeof(msg),
+                      "缺少运行资源，游戏无法启动。\n\n缺少：\n%s\n"
+                      "请把下载的 zip 完整解压到一个文件夹，保持 shaders/ 、assets/ 与 kese_v0.exe "
+                      "在同一层目录，然后双击 kese_v0.exe。\n"
+                      "不要直接在压缩包里双击运行，也不要只把 exe 单独复制出来。\n\n"
+                      "程序目录：%s\n日志：%s",
+                      list.c_str(), exeDir.c_str(), logPath.c_str());
+        showFatalDialog("kese 缺少运行资源", msg);
         return false;
     }
+
+    if (!mPipeline.init(mAssetRoot + "/shaders")) {
+        char msg[1024];
+        std::snprintf(msg, sizeof(msg),
+                      "着色器加载/编译失败，游戏无法启动。\n\n"
+                      "可能是 shaders/ 文件不完整或显卡驱动对 GLSL 4.50 支持异常。\n"
+                      "请重新完整解压 zip；若仍失败，把日志发回给开发者：\n%s",
+                      logPath.c_str());
+        showFatalDialog("kese 着色器错误", msg);
+        return false;
+    }
+    logInfo("渲染管线初始化完成；兼容渲染（--safe）：%s", mParams.safeRender ? "开" : "关");
     // 输入回调先注册，ImGui 后端会链式调用已有回调
     mInput.init(mWindow);
     if (!mUi.init(mWindow, mAssetRoot + "/assets/fonts/ui_cjk.otf")) {
-        logError("UI 初始化失败");
+        showFatalDialog("kese 界面初始化失败",
+                        "ImGui 初始化失败（字体或 OpenGL 后端异常）。\n详细日志见 kese_v0.log。");
         return false;
     }
+    mUiReady = true;
 
     mRoom.rebuild(mParams);
     mRoomWidthCached = mParams.roomWidth;
@@ -143,17 +284,23 @@ bool App::init(int width, int height, const char* title, bool hidden) {
     mGame->setAudio(&mAudio);
 
     mLastTime = glfwGetTime();
+    logInfo("启动完成：资源根 %s，窗口 %dx%d", mAssetRoot.c_str(), width, height);
     return true;
 }
 
 void App::shutdown() {
     mGame.reset();
     mAudio.shutdown();
-    mUi.shutdown();
+    if (mUiReady) {
+        mUi.shutdown();
+        mUiReady = false;
+    }
     mPipeline.shutdown();
     if (mWindow) glfwDestroyWindow(mWindow);
     mWindow = nullptr;
     glfwTerminate();
+    logInfo("正常退出");
+    logShutdown();
 }
 
 void App::updateFps(float dt) {
@@ -236,7 +383,12 @@ bool App::saveScreenshot(const std::string& path) {
 }
 
 int App::runDemo() {
-    logInfo("操作：WASD 移动 · 鼠标左键射击 · 1-4 / 滚轮 换武器 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · Enter 重开 · Esc 释放鼠标 · F10 退出");
+    logInfo("操作：WASD 移动 · 鼠标左键射击 · 1-4 / 滚轮 换武器 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · F9 兼容渲染 · Enter 重开 · Esc 释放鼠标 · F10 退出");
+
+    int frameNo = 0;
+    int probeCount = 0;
+    int blackProbes = 0;
+    int nextProbeFrame = 30;
 
     while (!glfwWindowShouldClose(mWindow) && !mQuitRequested) {
         glfwPollEvents();
@@ -257,6 +409,10 @@ int App::runDemo() {
         }
         if (mInput.pressed(Action::ToonToggle)) {
             mParams.toonShading = !mParams.toonShading;
+        }
+        if (mInput.pressed(Action::SafeToggle)) {
+            mParams.safeRender = !mParams.safeRender;
+            logInfo("兼容渲染（--safe）：%s", mParams.safeRender ? "开" : "关");
         }
         if (mInput.pressed(Action::CompareCycle)) {
             if (!mCompareMode) {
@@ -355,6 +511,7 @@ int App::runDemo() {
         ctx.compareDistance = mCompareDistance;
         ctx.mouseCaptured = mInput.mouseCaptured();
         ctx.vncMouseMode = mParams.vncMouseMode;
+        ctx.safeRender = mParams.safeRender;
 
         const UiActions actions = mUi.drawPanel(&mPanelOpen, mParams, *mGame, ctx);
         mUi.drawHud(*mGame, mParams, ctx, !mCompareMode);
@@ -366,6 +523,32 @@ int App::runDemo() {
         if (actions.requestWeapon >= 0) mGame->debugSwitchWeapon(actions.requestWeapon);
 
         renderFrame(fbW, fbH);
+
+        // 渲染目标不可用时管线会内部降级：同步到参数，HUD 显示“兼容渲染”
+        if (mPipeline.safeMode() && !mParams.safeRender) {
+            mParams.safeRender = true;
+            logWarn("渲染管线已降级为兼容渲染（渲染目标不可用）");
+        }
+
+        // 上屏自检：启动后 1–2 秒内取 3 次中心像素，判断是场景没画出来还是上屏失败
+        ++frameNo;
+        if (!mParams.safeRender && !mCompareMode && probeCount < 3 && frameNo >= nextProbeFrame) {
+            unsigned char screenPx[3] = {0, 0, 0};
+            unsigned char offscreenPx[3] = {0, 0, 0};
+            readDefaultCenter(fbW, fbH, screenPx);
+            readFboCenter(mPipeline.finalFbo(), fbW, fbH, offscreenPx);
+            ++probeCount;
+            nextProbeFrame = frameNo + 40;
+            const bool black = (screenPx[0] + screenPx[1] + screenPx[2]) == 0;
+            if (black) ++blackProbes;
+            logInfo("上屏自检 #%d：窗口中心 RGB=(%d,%d,%d)，离屏最终图 RGB=(%d,%d,%d)%s", probeCount,
+                    screenPx[0], screenPx[1], screenPx[2], offscreenPx[0], offscreenPx[1], offscreenPx[2],
+                    black ? "【黑屏】" : "");
+            if (probeCount == 3 && blackProbes >= 2) {
+                mParams.safeRender = true;
+                logWarn("上屏自检判定画面全黑，已自动切到兼容渲染（等同 --safe）；若仍黑请把 kese_v0.log 发回");
+            }
+        }
 
         if (hotkeyScreenshot || actions.requestScreenshot) {
             saveScreenshot(timestampedShotPath());
@@ -418,6 +601,10 @@ int App::runStability(float seconds) {
         glfwGetFramebufferSize(mWindow, &fbW, &fbH);
         if (fbW > 0 && fbH > 0) {
             renderFrame(fbW, fbH);
+            if (mPipeline.safeMode() && !mParams.safeRender) {
+                mParams.safeRender = true;
+                logWarn("渲染管线已降级为兼容渲染（渲染目标不可用）");
+            }
             mUi.beginFrame();
             mUi.endFrame();
             glfwSwapBuffers(mWindow);

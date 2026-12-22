@@ -36,6 +36,10 @@ public:
     void setPanelOpen(bool open) { mPanelOpen = open; }
     bool panelOpen() const { return mPanelOpen; }
 
+    // --gl-info：只创建上下文、导出显卡信息后退出（资源缺失时也能用）
+    void setGlInfoOnly(bool on) { mGlInfoOnly = on; }
+    bool glInfoOnly() const { return mGlInfoOnly; }
+
     void renderFrame(int width, int height);
     bool saveScreenshot(const std::string& path);
     bool exportCompareSequence(const std::string& outDir, int width, int height);
@@ -66,6 +70,8 @@ private:
     int mCompareDistance = 5;
     bool mPanelOpen = false;
     bool mQuitRequested = false;
+    bool mUiReady = false;
+    bool mGlInfoOnly = false;
 
     float mRoomWidthCached = 0.0f;
     float mRoomDepthCached = 0.0f;

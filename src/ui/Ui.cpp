@@ -338,6 +338,11 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                       ctx.width, ctx.height, ctx.fps);
         const ImVec2 sz = ImGui::CalcTextSize(buf);
         textWithShadow(dl, ImVec2(screen.x - sz.x - 36.0f, 34.0f), IM_COL32(200, 210, 220, 220), buf);
+        if (ctx.safeRender) {
+            const char* safe = "兼容渲染（F9 关闭）";
+            const ImVec2 ssz = ImGui::CalcTextSize(safe);
+            textWithShadow(dl, ImVec2(screen.x - ssz.x - 36.0f, 58.0f), IM_COL32(240, 210, 120, 235), safe);
+        }
     }
 
     // —— 闪避成功提示 ——
@@ -495,6 +500,9 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
     }
     ImGui::Checkbox("硬边阴影", &params.shadows);
     ImGui::SliderFloat("暗角", &params.vignette, 0.0f, 0.9f, "%.2f");
+    if (ImGui::Checkbox("兼容渲染（跳过 MRT/后处理，黑屏时开）", &params.safeRender)) {
+        logInfo("兼容渲染（--safe）通过面板切换：%s", params.safeRender ? "开" : "关");
+    }
 
     ImGui::SeparatorText("对比场景 / 截图");
     if (ImGui::Button("固定机位 3m")) {

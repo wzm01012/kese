@@ -42,6 +42,19 @@ cmake --build build -j$(nproc)
 - **必须在本机桌面运行**：Windows 远程桌面（RDP）默认只提供 OpenGL 1.1，会起不来；需要远程玩请用 VNC/Parsec 这类把画面传出来的方案，而不是 RDP。
 - `shaders/`、`assets/` 必须和 `kese_v0.exe` 放在同一层目录（程序会从 exe 所在目录找资源）。
 
+#### Windows 黑屏 / 起不来怎么排查
+
+每次启动都会在 **exe 同目录**写 `kese_v0.log`（追加写，不覆盖上一次），里面记录：程序目录、资源根、`GL_VERSION` / `GL_RENDERER` / `GL_VENDOR` / GLSL 版本、每个着色器的编译/链接日志、渲染目标与 FBO 状态、OpenGL 错误（带阶段名）、以及启动 1–2 秒后的“上屏自检”像素值。
+
+| 现象 | 处理 |
+| --- | --- |
+| 弹出“缺少运行资源” | 说明只解压了 exe 或直接在压缩包里双击。把 zip 完整解压到文件夹，保持 `shaders/`、`assets/` 与 exe 同层 |
+| 弹出“需要 OpenGL 4.5” | 更新显卡驱动；不要用 RDP；双显卡笔记本设为“高性能显卡” |
+| 窗口能开、HUD 可见但 3D 全黑 | 程序会自动检测并切到兼容渲染；也可以手动加 `--safe` 启动，或在游戏里按 `F9` 切换 |
+| 想看显卡信息 | `kese_v0.exe --gl-info`，结果写进 `kese_v0.log` |
+
+如果仍然黑屏，把 exe 同目录的 `kese_v0.log` 发回给开发者 —— 里面有显卡型号、失败阶段与像素自检结果，足够定位。
+
 交叉编译（Linux 上出 Windows 包）：
 
 ```bash
@@ -69,6 +82,8 @@ cd build
 | `./kese_v0 --stability <秒>` | 自动交战稳定性测试（隐藏窗口，采样内存） |
 | `./kese_v0 --panel` | 启动即打开参数面板 |
 | `./kese_v0 --no-shadows` | 调试：关闭硬边阴影 |
+| `./kese_v0 --safe` | 兼容渲染：跳过 MRT/描边/FXAA/色阶，直接画到窗口（黑屏排查用） |
+| `./kese_v0 --gl-info` | 只把显卡/OpenGL 信息写进 `kese_v0.log` 后退出 |
 
 ## 操作
 
@@ -86,6 +101,7 @@ cd build
 | Enter | 重开一局 |
 | F1 | 参数面板（六项可调 + 三档强化预设 + 输入灵敏度/反转/VNC 鼠标模式） |
 | F2 | flat / toon 一键切换 |
+| F9 | 兼容渲染开关（黑屏时切，画面正常则不用动） |
 | F3 | 进入对比场景并循环 3m / 5m / 10m 固定机位 |
 | F5 | 截图当前 3D 画面（不含 HUD，存到 `screenshots/`） |
 | Esc | 退出对比场景 / 释放鼠标 |

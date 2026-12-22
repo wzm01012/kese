@@ -27,6 +27,9 @@ public:
     int triangles() const { return mTriangles; }
     float cpuSubmitMs() const { return mCpuMs; }
     const ShadowMap& shadowMap() const { return mShadow; }
+    GLuint finalFbo() const { return mFinalFbo; }        // 0 = 兼容渲染直接画在默认帧缓冲
+    GLuint finalTexture() const { return mFinalTex; }
+    bool safeMode() const { return mSafeMode; }
 
 private:
     struct CameraBlock {
@@ -53,6 +56,8 @@ private:
     void drawShadowCasters(const std::vector<RenderObject>& objects);
     void drawFullscreen() const;
     glm::mat4 computeLightMatrix(const SceneView& scene) const;
+    void renderSafe(const SceneView& scene, int width, int height, const GameParams& params);
+    void checkGl(const char* stage) const;
 
     RenderTargets mTargets;
     ShadowMap mShadow;
@@ -63,17 +68,23 @@ private:
     Shader mOutline;
     Shader mFxaa;
     Shader mGrade;
+    Shader mPresent;
 
     GLuint mCameraUbo = 0;
     GLuint mMaterialUbo = 0;
     GLuint mEmptyVao = 0;
 
     GLuint mFinalFbo = 0;   // 最终上屏/截图的源 FBO（toon: grade，flat: fxaa）
+    GLuint mFinalTex = 0;   // 对应纹理，上屏用全屏 quad 拷贝（不用 glBlitFramebuffer）
+    bool mSafeMode = false;
+    mutable bool mWarnedTargets = false;
 
     int mDrawCalls = 0;
     int mTriangles = 0;
     float mCpuMs = 0.0f;
     float mTime = 0.0f;
+    mutable int mOutWidth = 0;
+    mutable int mOutHeight = 0;
 };
 
 } // namespace kese

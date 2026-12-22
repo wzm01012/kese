@@ -68,6 +68,10 @@ struct GameParams {
     // —— 音频 ——
     bool  audio           = true;    // 程序化音效（无音频设备时自动静音）
 
+    // —— 兼容 / 诊断 ——
+    // true = 跳过 MRT / 描边 / FXAA / 色阶，直接画到默认帧缓冲（--safe 或 F9）
+    bool  safeRender      = false;
+
     // —— 渲染 ——
     bool  toonShading     = true;
     float outlineWidthPx  = 1.5f;

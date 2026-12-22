@@ -19,6 +19,7 @@ struct UiContext {
     bool automation = false;
     bool mouseCaptured = true;
     bool vncMouseMode = true;
+    bool safeRender = false;
 };
 
 struct UiActions {

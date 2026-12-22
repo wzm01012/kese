@@ -68,7 +68,10 @@ bool RenderTargets::ensureSize(int width, int height) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, normalTex, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, depthTex, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, mDepthRb);
+    // 深度 RBO 是 DEPTH_COMPONENT24（只有深度）：必须挂到 GL_DEPTH_ATTACHMENT。
+    // 之前挂 GL_DEPTH_STENCIL_ATTACHMENT 会让 glClearBufferfi(DEPTH_STENCIL) 在严格驱动上
+    // 返回 GL_INVALID_OPERATION，深度清不掉 → 场景整片过不了深度测试（表现为只剩 HUD 的黑屏）。
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, mDepthRb);
     const GLenum attachments[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
     glDrawBuffers(3, attachments);
     if (!checkFbo("MRT")) return false;

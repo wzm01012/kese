@@ -43,6 +43,7 @@ target_link_libraries(imgui PUBLIC ${KESE_GLFW_TARGET} OpenGL::GL)
 set(KESE_SOURCES
     src/main.cpp
     src/core/Audio.cpp
+    src/core/Log.cpp
     src/core/Input.cpp
     src/gfx/Shader.cpp
     src/gfx/Mesh.cpp

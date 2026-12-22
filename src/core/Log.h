@@ -2,37 +2,20 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace kese {
 
-inline void logInfo(const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    std::fputs("[信息] ", stdout);
-    std::vfprintf(stdout, fmt, args);
-    std::fputc('\n', stdout);
-    std::fflush(stdout);
-    va_end(args);
-}
+// 日志：同时写控制台与 exe 同目录的 kese_v0.log（Windows 双击运行时通常看不到控制台）
+void logInit(const std::string& path);
+void logShutdown();
+const std::string& logFilePath();
 
-inline void logWarn(const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    std::fputs("[警告] ", stderr);
-    std::vfprintf(stderr, fmt, args);
-    std::fputc('\n', stderr);
-    std::fflush(stderr);
-    va_end(args);
-}
+void logInfo(const char* fmt, ...);
+void logWarn(const char* fmt, ...);
+void logError(const char* fmt, ...);
 
-inline void logError(const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    std::fputs("[错误] ", stderr);
-    std::vfprintf(stderr, fmt, args);
-    std::fputc('\n', stderr);
-    std::fflush(stderr);
-    va_end(args);
-}
+// 致命错误：写日志 + Windows 弹 MessageBox，避免“黑屏无提示”
+void showFatalDialog(const char* title, const char* message);
 
 } // namespace kese
