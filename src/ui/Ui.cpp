@@ -1,6 +1,7 @@
 #include "ui/Ui.h"
 #include "ui/UiGlyphs.h"
 #include "core/Log.h"
+#include "core/Profiler.h"
 #include "gfx/GLCommon.h"
 
 #include <imgui.h>
@@ -115,6 +116,14 @@ bool Ui::init(GLFWwindow* window, const std::string& fontPath) {
     if (!ImGui_ImplOpenGL3_Init("#version 450")) {
         logError("ImGui OpenGL3 后端初始化失败");
         return false;
+    }
+    // V1.4.3：启动时就把字体图集烘焙并上传成纹理（含 CJK 字形），
+    // 否则第一帧 ImGui 渲染时才上传，表现为开局面板/血条出现瞬间卡一下
+    {
+        ScopedStage stage("texture-upload");
+        if (!ImGui_ImplOpenGL3_CreateFontsTexture()) {
+            logWarn("ImGui 字体图集预上传失败，将在首帧重试");
+        }
     }
     return true;
 }
@@ -878,16 +887,21 @@ void Ui::drawEnemyBars(Game& game, const GameParams& params, const UiContext& ct
     Camera cam = game.camera();
     cam.aspect = screen.x / std::max(screen.y, 1.0f);
     const bool soft = game.performanceSoft();
+    // V1.4.3：血条按帧预算上限（软渲更低），避免同屏几十条时 ImGui 顶点数暴涨拖慢一帧
+    const int barBudget = soft ? 12 : 32;
+    int barsDrawn = 0;
 
     for (const Enemy& e : game.enemies()) {
         if (!e.alive) continue;
         if (e.type == EnemyType::Boss) continue;   // 首领走顶部大血条
+        if (barsDrawn >= barBudget) break;
         const float dist = glm::length(e.pos - cam.position);
         if (dist > 25.0f) continue;
 
         bool show = (e.type == EnemyType::Elite) || (e.type == EnemyType::Shield) || e.hpBarTimer > 0.0f;
         if (soft) show = (e.type == EnemyType::Elite) || e.hpBarTimer > 0.0f;   // 软渲：只给受击者/精英
         if (!show) continue;
+        ++barsDrawn;
 
         ImVec2 head;
         if (!projectWorld(cam, e.pos + glm::vec3(0.0f, 2.02f * e.scale, 0.0f), screen.x, screen.y, head)) continue;

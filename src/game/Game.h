@@ -321,6 +321,12 @@ public:
     bool degradeOutline() const;
     bool degradeShadow() const;
     int damageNumberCap() const;
+    // V1.4.3：降级状态改为「滞回 + 只在波次边界评估」，这里读的是缓存值（不会逐帧跳变）
+    bool outlineOn() const { return mOutlineOn; }
+    bool shadowOn() const { return mShadowOn; }
+    float frameCostMs() const { return mFrameCostMs; }
+    // 外部（App）把「本帧 CPU 成本（不含 vsync 等待）」喂进来，用于动态降级判断
+    void noteFrameCost(float ms);
     float roomElapsed() const { return mRoomElapsed; }
     const char* bannerText() const { return mBannerText.c_str(); }
     float bannerTimer() const { return mBannerTimer; }
@@ -375,6 +381,10 @@ public:
     int debugDamageNumberCap() const { return mDamageNumberMax; }
     void debugEnableStashEditing(bool on) { mStashEditingOverride = on ? 1 : 0; }
     void debugSpawnDamage(int enemyIndex, float value, bool crit) { spawnDamageNumber(enemyIndex, value, crit); }
+    // —— V1.4.3 性能验证专用 ——
+    void debugEvaluatePerformance() { evaluatePerformance(); }
+    int debugBatchRemaining() const { return mBatchRemaining; }
+    void debugSetFrameCost(float ms) { mFrameCostMs = ms; }
 
 private:
     struct RayHit {
@@ -426,10 +436,13 @@ private:
     // 房间：预算式连续涌入（GDD v0.9 §1.5）
     void startRoom(int index);
     void buildSpawnPlan();
-    void spawnBatch();
+    // wholeBatch = 进节点首帧整批刷出；其余批按 spawnPerFrame 分摊到多帧（V1.4.3）
+    void spawnBatch(bool wholeBatch = false);
     void spawnElite();
     void completeRoom();
     float roomSpawnCap() const;
+    // 降级评估：只在波次边界（进节点 / 刷完一批）调用一次，带滞回
+    void evaluatePerformance();
 
     // 伤害数字池
     void spawnDamageNumber(int enemyIndex, float value, bool crit);
@@ -542,6 +555,7 @@ private:
     int mSpawnBudget = 0;        // 还没刷出来的预算
     int mSpawnCap = 14;
     int mAttackersCap = 4;
+    int mBatchRemaining = 0;     // 当前批还没刷出来的数量（V1.4.3：批量分摊到多帧）
     float mSpawnTimer = 0.0f;    // 距离下一批的冷却
     int mSpawnPlanIndex = 0;
     int mSpawnSide = 0;
@@ -559,6 +573,11 @@ private:
     bool mEliteWeaponDropped = false;
     float mFrameMsAvg = 16.0f;   // 简易帧时均值，用于伤害数字合并降级
     mutable bool mLastCrit = false;   // rollCrit 的副作用：本次结算是否暴击（伤害数字配色）
+
+    // V1.4.3 性能：帧 CPU 成本 + 降级开关缓存（带滞回，只在波次边界更新）
+    float mFrameCostMs = 16.0f;
+    bool mOutlineOn = true;
+    bool mShadowOn = true;
 
     float mElapsed = 0.0f;
     int mFrameIndex = 0;

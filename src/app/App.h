@@ -52,6 +52,9 @@ public:
 private:
     void updateFps(float dt);
     void handleGlobalKeys(const Input& input);
+    // V1.4.3：启动预热（字体图集/驱动管线变体/渲染目标创建）与卡顿日志
+    void warmup();
+    void logHitchIfNeeded(double totalMs, double cpuMs, const UiContext& ctx);
 
     GLFWwindow* mWindow = nullptr;
     int mWidth = 1280;
@@ -83,6 +86,11 @@ private:
     float mFpsAccum = 0.0f;
     int mFpsFrames = 0;
     double mLastTime = 0.0;
+    // V1.4.3：hitch 统计（预热帧不计）
+    int mFrameNo = 0;
+    int mHitchLogs = 0;
+    double mWorstFrameMs = 0.0;
+    double mWorstCpuMs = 0.0;
 };
 
 } // namespace kese

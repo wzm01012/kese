@@ -1,6 +1,7 @@
 #include "verify/Verify.h"
 #include "core/Log.h"
 #include "core/Params.h"
+#include "core/Profiler.h"
 #include "game/Game.h"
 #include "game/Room.h"
 #include "game/Run.h"
@@ -1952,6 +1953,126 @@ void testStashNotConverted() {
           f.game->stashCount(), after);
 }
 
+// 47. 降级滞回 + 只在波次边界评估（V1.4.3）：越过阈值关，回到「阈值-滞回」以下才开
+void testDegradeHysteresis() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);   // cap 14 / 描边阈值 12 / 阴影阈值 16
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugSetFrameCost(10.0f);   // 成本正常（<14），不触发动态降级
+    f.game->debugEvaluatePerformance();
+    const bool startOn = f.game->outlineOn() && f.game->shadowOn();
+
+    // 同屏 20 > 12/16：两个都关
+    for (int i = 0; i < 20; ++i) {
+        f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(30.0f, 0.0f, -30.0f));
+    }
+    f.game->debugEvaluatePerformance();
+    const bool cutOff = !f.game->outlineOn() && !f.game->shadowOn();
+
+    // 同屏 15：落在滞回带（描边 <8 才回开、阴影 <12 才回开）→ 保持关闭，不来回抖
+    f.game->debugKillAll();
+    for (int i = 0; i < 15; ++i) {
+        f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(30.0f, 0.0f, -30.0f));
+    }
+    f.game->debugEvaluatePerformance();
+    const bool bandOff = !f.game->outlineOn() && !f.game->shadowOn();
+
+    // 同屏 7：低于 8 / 12 → 两个都回开
+    f.game->debugKillAll();
+    for (int i = 0; i < 7; ++i) {
+        f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(30.0f, 0.0f, -30.0f));
+    }
+    f.game->debugEvaluatePerformance();
+    const bool recovered = f.game->outlineOn() && f.game->shadowOn();
+
+    // 动态降级：帧成本 30ms > 22 → 阴影关（描边不受成本影响）
+    f.game->debugSetFrameCost(30.0f);
+    f.game->debugEvaluatePerformance();
+    const bool costCut = f.game->outlineOn() && !f.game->shadowOn();
+    // 成本回到 8ms → 下一波边界允许恢复
+    f.game->debugSetFrameCost(8.0f);
+    f.game->debugEvaluatePerformance();
+    const bool costBack = f.game->outlineOn() && f.game->shadowOn();
+
+    const bool ok = startOn && cutOff && bandOff && recovered && costCut && costBack;
+    check("降级滞回 / 波次边界评估", ok,
+          "开场 描边+阴影=%s；同屏 20 全关=%s；同屏 15 保持关（滞回带）=%s；同屏 7 回开=%s；"
+          "成本 30ms 关阴影=%s；成本 8ms 恢复=%s",
+          startOn ? "是" : "否", cutOff ? "是" : "否", bandOff ? "是" : "否", recovered ? "是" : "否",
+          costCut ? "是" : "否", costBack ? "是" : "否");
+}
+
+// 48. 批量生成分摊到多帧（V1.4.3）：进节点首帧整批，之后每帧最多 spawnPerFrame 只
+void testSpawnSpread() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugClearSlots();   // 不自动开火，避免击杀干扰同屏计数
+    f.game->debugStartRoom(0);   // 装卸区：budget 62 / batch 5 / gap 1.5s / cap 14
+    const int firstBatch = f.game->enemiesAlive();
+    const int budgetAfterFirst = f.game->spawnRemaining();
+
+    int prev = firstBatch;
+    int maxStep = 0;
+    int spawned = 0;
+    for (int i = 0; i < 300; ++i) {
+        f.game->update(kDt, GameInput{});
+        const int nowAlive = f.game->enemiesAlive();
+        maxStep = std::max(maxStep, nowAlive - prev);
+        spawned = std::max(spawned, budgetAfterFirst - f.game->spawnRemaining());
+        prev = nowAlive;
+    }
+    const bool firstOk = firstBatch == 5 && budgetAfterFirst == 57;
+    const bool spreadOk = maxStep <= 2 && spawned >= 5;
+    const bool ok = firstOk && spreadOk;
+    check("批量生成分摊多帧", ok,
+          "进节点首帧 %d 只（batch 5，预算剩 %d）；随后 5s 每帧最大新增 %d 只（上限 %d），累计刷出 %d 只",
+          firstBatch, budgetAfterFirst, maxStep, f.params.spawnPerFrame, spawned);
+}
+
+// 49. 帧成本驱动的伤害数字上限（V1.4.3）：成本高降到 24，恢复后回到 48
+void testFrameCostDamageCap() {
+    Fixture f;
+    const int initial = f.game->damageNumberCap();
+    for (int i = 0; i < 120; ++i) f.game->noteFrameCost(40.0f);
+    const bool cut = f.game->damageNumberCap() == 24;
+    for (int i = 0; i < 400; ++i) f.game->noteFrameCost(6.0f);
+    const bool back = f.game->damageNumberCap() == 48;
+    const bool ok = initial == 48 && cut && back;
+    check("帧成本 → 伤害数字上限", ok, "默认 %d；成本 40ms 降到 %d（软渲档）；成本 6ms 回到 %d", initial,
+          cut ? 24 : f.game->damageNumberCap(), back ? 48 : f.game->damageNumberCap());
+}
+
+// 50. hitch 计时器自身（V1.4.3）：同名阶段合并、calls 计数、参数默认值
+void testHitchProfiler() {
+    FrameProfiler& p = frameProfiler();
+    p.beginFrame();
+    for (int i = 0; i < 2; ++i) {
+        ScopedStage stage("hitch-probe");
+        volatile double acc = 0.0;
+        for (int k = 0; k < 20000; ++k) acc += static_cast<double>(k);
+        (void)acc;
+    }
+    {
+        ScopedStage other("other");
+    }
+    p.endFrame();
+    const FrameStageSample* probe = p.find("hitch-probe");
+    const bool merged = p.count() == 2 && probe != nullptr && probe->calls == 2 && probe->ms > 0.0;
+    const bool totalOk = p.totalMs() >= probe->ms;
+
+    const GameParams gp;
+    const bool defaults = std::abs(gp.hitchThresholdMs - 100.0f) < 0.01f && gp.hitchLogMax > 0 &&
+                          gp.warmupFrames > 0 && gp.degradeHysteresis == 4 && gp.spawnPerFrame == 2;
+    p.reset();
+    const bool ok = merged && totalOk && defaults;
+    check("hitch 计时 / 阈值参数", ok,
+          "同名阶段合并=%s（calls=%d），总耗时覆盖=%s；阈值 %.0fms / 预热 %d 帧 / 滞回 %d / 每帧刷怪 %d",
+          merged ? "是" : "否", probe ? probe->calls : 0, totalOk ? "是" : "否",
+          static_cast<double>(gp.hitchThresholdMs), gp.warmupFrames, gp.degradeHysteresis, gp.spawnPerFrame);
+}
+
 int runVerify() {
     std::printf("\n=========== V1.4 · 逻辑层验收自检（GDD v0.9） ===========\n");
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
@@ -2013,6 +2134,10 @@ int runVerify() {
     testStatusEffects();
     testNodeTable();
     testPriceTable();
+    testDegradeHysteresis();
+    testSpawnSpread();
+    testFrameCostDamageCap();
+    testHitchProfiler();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

@@ -85,6 +85,19 @@ struct GameParams {
     int   outlineCutCount  = 12;    // 同屏超过这个数关描边
     int   shadowCutCount   = 16;    // 同屏超过这个数关阴影
 
+    // —— 卡顿诊断 / 动态降级（V1.4.3）——
+    // hitch 日志：整帧耗时超过阈值就记录一次分阶段明细（启动预热帧不计）
+    float hitchThresholdMs = 100.0f;
+    int   hitchLogMax      = 240;   // 单次运行最多记这么多条，防日志刷爆
+    int   warmupFrames     = 90;    // 启动后前 N 帧不计 hitch（覆盖驱动懒编译）
+    // 降级滞回：只在波次边界评估；关闭后要低于「阈值 - 滞回」才回开，避免边界反复开关
+    int   degradeHysteresis = 4;
+    // 批量生成分摊：一批怪不再一帧刷完，每帧最多刷这么多只
+    int   spawnPerFrame    = 2;
+    // 动态降级：帧 CPU 成本持续高于 degradeCostMs 直接关阴影；低于 recoverCostMs 才允许回开
+    float degradeCostMs    = 22.0f;
+    float recoverCostMs    = 14.0f;
+
     // —— 音频 ——
     bool  audio           = true;    // 程序化音效（无音频设备时自动静音）
 

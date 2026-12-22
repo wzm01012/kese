@@ -1,5 +1,6 @@
 #include "game/Game.h"
 #include "core/Audio.h"
+#include "core/Profiler.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -155,6 +156,10 @@ void Game::reset() {
     mDamageNumberMax = mParams.softwareRenderer ? mParams.damageNumSoft : mParams.damageNumHw;
     mEliteWeaponDropped = false;
     mFrameMsAvg = 16.0f;
+    mFrameCostMs = 16.0f;
+    mOutlineOn = mParams.outlines;
+    mShadowOn = mParams.shadows;
+    mBatchRemaining = 0;
     mBannerText.clear();
     mBannerTimer = 0.0f;
 
@@ -1339,10 +1344,9 @@ void Game::update(float dt, const GameInput& input) {
         return;
     }
 
-    // 帧时均值：>16ms 时伤害数字降级到 24（GDD v0.9 §1.6 降级阶梯）
-    mFrameMsAvg += (dt * 1000.0f - mFrameMsAvg) * 0.05f;
-    mDamageNumberMax = (mParams.softwareRenderer || mFrameMsAvg > 16.0f) ? mParams.damageNumSoft
-                                                                         : mParams.damageNumHw;
+    // V1.4.3：改由 App 每帧喂入「真实 CPU 成本」（noteFrameCost）决定伤害数字上限；
+    // 旧写法用带 vsync 的 dt（60Hz 下恒 16.7ms）会让真机永久停在降级档。
+    if (mParams.softwareRenderer) mDamageNumberMax = mParams.damageNumSoft;
 
     // 异名替换确认框优先：0 = 取消 / 1 = 确认
     if (mReplaceOpen) {
@@ -1411,7 +1415,10 @@ void Game::update(float dt, const GameInput& input) {
     }
 
     updateWeapons(dt, input);
-    updateEnemies(dt);
+    {
+        ScopedStage stage("ai");
+        updateEnemies(dt);
+    }
     updatePickups(dt);
     updateRoom(dt);
 }
@@ -1454,9 +1461,40 @@ int Game::attackersNow() const {
     return n;
 }
 
-bool Game::degradeOutline() const { return enemiesAlive() > mParams.outlineCutCount; }
-bool Game::degradeShadow() const { return enemiesAlive() > mParams.shadowCutCount; }
+// V1.4.3：降级状态来自缓存（滞回 + 波次边界评估），不再逐帧按同屏数抖动开关
+bool Game::degradeOutline() const { return !mOutlineOn; }
+bool Game::degradeShadow() const { return !mShadowOn; }
 int Game::damageNumberCap() const { return mDamageNumberMax; }
+
+// 帧 CPU 成本（不含 vsync 等待）由 App 每帧喂入；这里只更新均值与伤害数字上限
+void Game::noteFrameCost(float ms) {
+    if (ms < 0.0f) return;
+    mFrameMsAvg += (ms - mFrameMsAvg) * 0.05f;
+    mFrameCostMs = mFrameMsAvg;
+    mDamageNumberMax = (mParams.softwareRenderer || mFrameMsAvg > 16.0f) ? mParams.damageNumSoft
+                                                                         : mParams.damageNumHw;
+}
+
+// 降级评估：只在波次边界（进节点 / 刷完一批）调用
+// 关：同屏 > 阈值；回开：同屏 < 阈值 - 滞回（避免边界上下反复开关管线状态）
+void Game::evaluatePerformance() {
+    const int alive = enemiesAlive();
+    const int hyst = std::max(0, mParams.degradeHysteresis);
+    const bool costHigh = mFrameCostMs > mParams.degradeCostMs;
+    const bool costOk = mFrameCostMs < mParams.recoverCostMs;
+
+    if (mOutlineOn) {
+        if (alive > mParams.outlineCutCount) mOutlineOn = false;
+    } else if (alive < mParams.outlineCutCount - hyst) {
+        mOutlineOn = true;
+    }
+
+    if (mShadowOn) {
+        if (alive > mParams.shadowCutCount || costHigh) mShadowOn = false;
+    } else if (alive < mParams.shadowCutCount - hyst && costOk) {
+        mShadowOn = true;
+    }
+}
 
 int Game::debugDamageNumbersAlive() const {
     int n = 0;
@@ -1532,6 +1570,7 @@ void Game::startRoom(int index) {
 
     mRoomElapsed = 0.0f;
     mSpawnTimer = 0.0f;
+    mBatchRemaining = 0;
     mSpawnCap = node.cap;
     mAttackersCap = node.atk;
     if (mParams.softwareRenderer) mSpawnCap = std::min(mSpawnCap, mParams.maxEnemiesSoft);
@@ -1551,8 +1590,10 @@ void Game::startRoom(int index) {
     buildSpawnPlan();
     // 精英房：精英开场即在场（不计入 budget）
     if (node.elite) spawnElite();
-    // 进入节点立即刷第一批
-    spawnBatch();
+    // 进入节点立即整批刷出第一波（进节点本身就是一次加载停顿，不必再分摊）
+    spawnBatch(true);
+    // 波次边界：按新节点的同屏数评估一次降级（刚进节点通常回开描边/阴影）
+    evaluatePerformance();
 
     char buf[160];
     std::snprintf(buf, sizeof(buf), "节点 %d/%d · %s（%s）· 生命已回满", mRoomIndex + 1, roomNodeCount(), node.name,
@@ -1565,26 +1606,34 @@ void Game::spawnElite() {
     spawnEnemyAt(EnemyType::Elite, base + glm::vec3(0.0f, 0.0f, -2.4f), false);
 }
 
-void Game::spawnBatch() {
+void Game::spawnBatch(bool wholeBatch) {
     if (!mSpawningEnabled) return;
     const auto& nodes = roomNodes();
     if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return;
     const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
     if (mSpawnBudget <= 0) return;
 
-    const int room = mSpawnCap - enemiesAlive();
-    if (room <= 0) return;
-    const int planned = static_cast<int>(mSpawnPlan.size()) - mSpawnPlanIndex;
-    int n = std::min({node.batch, mSpawnBudget, room, std::max(planned, 0)});
-    if (n <= 0) {
-        // 计划耗尽但预算没走完（理论上不会发生）：按编成第一个类型补齐
-        if (planned <= 0 && !node.mix.empty()) {
-            mSpawnPlan.push_back(node.mix.front().type);
-            mSpawnPlanIndex = static_cast<int>(mSpawnPlan.size()) - 1;
-            n = std::min({node.batch, mSpawnBudget, room});
+    // 当前批还没刷完：接着刷（V1.4.3：一批怪分摊到多帧，避免一帧内建一堆敌人/拖慢 AI）
+    if (mBatchRemaining <= 0) {
+        const int room = mSpawnCap - enemiesAlive();
+        if (room <= 0) return;
+        const int planned = static_cast<int>(mSpawnPlan.size()) - mSpawnPlanIndex;
+        int n = std::min({node.batch, mSpawnBudget, room, std::max(planned, 0)});
+        if (n <= 0) {
+            // 计划耗尽但预算没走完（理论上不会发生）：按编成第一个类型补齐
+            if (planned <= 0 && !node.mix.empty()) {
+                mSpawnPlan.push_back(node.mix.front().type);
+                mSpawnPlanIndex = static_cast<int>(mSpawnPlan.size()) - 1;
+                n = std::min({node.batch, mSpawnBudget, room});
+            }
+            if (n <= 0) return;
         }
-        if (n <= 0) return;
+        mBatchRemaining = n;
     }
+
+    // wholeBatch：进节点首帧整批刷；否则每帧最多 spawnPerFrame 只
+    const int perFrame = wholeBatch ? mBatchRemaining : std::max(1, mParams.spawnPerFrame);
+    const int n = std::min(mBatchRemaining, perFrame);
 
     for (int k = 0; k < n; ++k) {
         EnemyType type = EnemyType::Grunt;
@@ -1600,8 +1649,12 @@ void Game::spawnBatch() {
                                                -1.8f + 1.2f * static_cast<float>(k % 3));
         spawnEnemyAt(type, pos, false);
     }
+    mBatchRemaining -= n;
     mSpawnBudget -= n;
-    mSpawnTimer = node.gap;
+    // 批没刷完：把冷却清零，下一帧继续；刷完才进入正常批间隔
+    mSpawnTimer = (mBatchRemaining > 0) ? 0.0f : node.gap;
+    // 波次边界：同屏数变化只在这里评估降级（带滞回），不在渲染循环里逐帧跳
+    evaluatePerformance();
 }
 
 void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
@@ -2115,7 +2168,10 @@ void Game::updateRoom(float dt) {
     if (mSpawnBudget > 0) {
         if (enemiesAlive() < mSpawnCap) {
             mSpawnTimer -= dt;
-            if (mSpawnTimer <= 0.0f) spawnBatch();
+            if (mSpawnTimer <= 0.0f) {
+                ScopedStage stage("spawn");
+                spawnBatch();
+            }
         } else {
             mSpawnTimer = 0.25f;
         }

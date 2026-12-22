@@ -1,5 +1,6 @@
 #include "gfx/Pipeline.h"
 #include "core/Log.h"
+#include "core/Profiler.h"
 
 #include <chrono>
 #include <cstdio>
@@ -186,6 +187,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     uploadCameraBlock(cb);
 
     // —— 0. 阴影（硬边）——
+    // V1.4.3：各 pass 单独计时，卡顿时能看出是阴影 / 主几何 / 描边 / 后处理哪一段
+    auto tPass = FrameProfiler::Clock::now();
     if (params.shadows) {
         mShadow.bindForWrite();
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -200,6 +203,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
         glCullFace(GL_BACK);
         checkGl("阴影");
     }
+    frameProfiler().add("pass:shadow", FrameProfiler::elapsedMs(tPass));
+    tPass = FrameProfiler::Clock::now();
 
     // —— 1. Opaque：写全部 MRT ——
     glBindFramebuffer(GL_FRAMEBUFFER, mTargets.mrtFbo);
@@ -231,6 +236,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glBindTexture(GL_TEXTURE_2D, mShadow.texture());
     drawObjects(scene.opaque);
     checkGl("Opaque/MRT");
+    frameProfiler().add("pass:opaque", FrameProfiler::elapsedMs(tPass));
+    tPass = FrameProfiler::Clock::now();
 
     // —— 2. Transparent：远到近、关深度写、只写颜色（不写 MRT 法线/深度）——
     glDrawBuffers(1, mrtBuffers);
@@ -243,6 +250,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     checkGl("透明");
+    frameProfiler().add("pass:transparent", FrameProfiler::elapsedMs(tPass));
+    tPass = FrameProfiler::Clock::now();
 
     // —— 3. 全屏描边（只采样 Opaque 的深度与法线）——
     // flat 调试模式不做描边，便于和 toon（色阶 + 描边）形成对照
@@ -273,6 +282,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
         drawFullscreen();
         checkGl("描边");
     }
+    frameProfiler().add("pass:outline", FrameProfiler::elapsedMs(tPass));
+    tPass = FrameProfiler::Clock::now();
 
     // —— 4. FXAA（MSAA 关闭，保持 1x）——
     glBindFramebuffer(GL_FRAMEBUFFER, mTargets.fxaaFbo);
@@ -305,6 +316,7 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glEnable(GL_CULL_FACE);
+    frameProfiler().add("pass:post", FrameProfiler::elapsedMs(tPass));
 
     const auto t1 = std::chrono::steady_clock::now();
     mCpuMs = std::chrono::duration<float, std::milli>(t1 - t0).count();

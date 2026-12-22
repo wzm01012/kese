@@ -1,5 +1,6 @@
 #include "app/App.h"
 #include "core/Log.h"
+#include "core/Profiler.h"
 
 #include <algorithm>
 #include <cctype>
@@ -381,20 +382,78 @@ void App::setCompareMode(bool on, int distance) {
 
 void App::renderFrame(int width, int height) {
     SceneView scene;
-    if (mCompareMode) {
-        mGame->buildScene(scene, false);
-        scene.camera = compareCamera(mCompareDistance);
-    } else {
-        mGame->buildScene(scene, true);
+    {
+        ScopedStage stage("scene");   // 每帧重建 RenderObject 列表
+        if (mCompareMode) {
+            mGame->buildScene(scene, false);
+            scene.camera = compareCamera(mCompareDistance);
+        } else {
+            mGame->buildScene(scene, true);
+        }
     }
-    // GDD v0.9 §1.6 降级阶梯：同屏 >12 关描边、>16 关阴影
+    // GDD v0.9 §1.6 降级阶梯：状态由 Game 在波次边界评估（带滞回），这里只读缓存
     GameParams renderParams = mParams;
     if (mGame) {
         if (mGame->degradeOutline()) renderParams.outlines = false;
         if (mGame->degradeShadow()) renderParams.shadows = false;
     }
+    ScopedStage stage("render");
     mPipeline.render(scene, width, height, renderParams);
     mPipeline.present(width, height);
+}
+
+// 启动预热：首帧隐藏成本很高（字体图集上传、驱动侧管线变体编译、MRT/阴影 FBO 创建），
+// 先跑两帧把它们吃掉，避免「开局卡一下」，也让后面的 hitch 统计只反映真实运行期
+void App::warmup() {
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    if (fbW <= 0 || fbH <= 0) return;
+
+    frameProfiler().beginFrame();
+    const auto start = FrameProfiler::Clock::now();
+    for (int i = 0; i < 2; ++i) {
+        mUi.beginFrame();
+        mUi.endFrame();
+        renderFrame(fbW, fbH);
+        glfwSwapBuffers(mWindow);
+    }
+    const double ms = FrameProfiler::elapsedMs(start);
+    logInfo("启动预热完成：2 帧共 %.1f ms（含字体图集/管线变体/渲染目标创建），后续 hitch 统计不计预热",
+            ms);
+    frameProfiler().reset();
+}
+
+// 卡顿日志：整帧超过阈值就把分阶段耗时、同屏规模、降级状态一并写进日志，便于定位
+void App::logHitchIfNeeded(double totalMs, double cpuMs, const UiContext& ctx) {
+    ++mFrameNo;
+    if (mFrameNo <= mParams.warmupFrames) return;   // 预热期不计
+    mWorstFrameMs = std::max(mWorstFrameMs, totalMs);
+    mWorstCpuMs = std::max(mWorstCpuMs, cpuMs);
+    if (totalMs < static_cast<double>(mParams.hitchThresholdMs)) return;
+    if (mHitchLogs >= mParams.hitchLogMax) return;
+    ++mHitchLogs;
+
+    const FrameProfiler& p = frameProfiler();
+    char stages[512];
+    int used = 0;
+    stages[0] = '\0';
+    for (int i = 0; i < p.count(); ++i) {
+        const FrameStageSample& s = p.at(i);
+        if (s.ms < 0.5) continue;   // 只打有意义的阶段
+        const int written = std::snprintf(stages + used, sizeof(stages) - static_cast<size_t>(used),
+                                          "%s%s %.1f", used > 0 ? " / " : "", s.name, s.ms);
+        if (written <= 0) break;
+        used += written;
+        if (used >= static_cast<int>(sizeof(stages)) - 1) break;
+    }
+    logWarn("卡顿 hitch #%d：整帧 %.1f ms（CPU %.1f ms，阈值 %.0f）｜阶段：%s｜同屏 %d（预算剩 %d）"
+            "｜伤害数字 %d｜描边 %s 阴影 %s｜drawcall %d 三角 %d｜%dx%d%s",
+            mHitchLogs, totalMs, cpuMs, static_cast<double>(mParams.hitchThresholdMs),
+            used > 0 ? stages : "无", mGame->enemiesAlive(), mGame->spawnRemaining(),
+            mGame->debugDamageNumbersAlive(), mGame->outlineOn() ? "开" : "关",
+            mGame->shadowOn() ? "开" : "关", ctx.drawCalls, mPipeline.triangles(), ctx.width, ctx.height,
+            mParams.safeRender ? "｜兼容渲染" : "");
 }
 
 bool App::saveScreenshot(const std::string& path) {
@@ -410,12 +469,18 @@ int App::runDemo() {
     if (!mParams.vncMouseMode) mInput.setMouseCaptured(true);
 
 
+    // 启动预热：把首帧的字体图集/管线变体/渲染目标创建成本提前吃掉
+    warmup();
+
     int frameNo = 0;
     int probeCount = 0;
     int blackProbes = 0;
     int nextProbeFrame = 30;
 
     while (!glfwWindowShouldClose(mWindow) && !mQuitRequested) {
+        const auto frameStart = FrameProfiler::Clock::now();
+        frameProfiler().beginFrame();
+        const auto inputStart = FrameProfiler::Clock::now();
         glfwPollEvents();
 
         const double now = glfwGetTime();
@@ -475,6 +540,8 @@ int App::runDemo() {
         if (mInput.mouseCaptured() && glfwGetWindowAttrib(mWindow, GLFW_FOCUSED) == 0) {
             mInput.setMouseCaptured(false);
         }
+        // 输入阶段：含 glfwPollEvents、raw motion 回退、非 raw 模式每帧回中（Windows/VNC 上可能很慢）
+        frameProfiler().add("input", FrameProfiler::elapsedMs(inputStart));
 
         rebuildRoomIfNeeded();
 
@@ -543,6 +610,7 @@ int App::runDemo() {
         }
         mAudio.setMuted(!mParams.audio);
         if (!mCompareMode) {
+            ScopedStage stage("update");
             mGame->update(dt, gi);   // 对比场景下暂停战斗，保证固定机位画面稳定
         }
 
@@ -554,40 +622,48 @@ int App::runDemo() {
             continue;
         }
 
-        mUi.beginFrame();
         UiContext ctx;
-        ctx.fps = mFps;
-        ctx.frameMs = mFrameMs;
-        ctx.cpuMs = mPipeline.cpuSubmitMs();
-        ctx.drawCalls = mPipeline.drawCalls();
-        ctx.width = fbW;
-        ctx.height = fbH;
-        ctx.compareMode = mCompareMode;
-        ctx.compareDistance = mCompareDistance;
-        ctx.mouseCaptured = mInput.mouseCaptured();
-        ctx.vncMouseMode = mParams.vncMouseMode;
-        ctx.safeRender = mParams.safeRender;
+        UiActions actions;
+        {
+            ScopedStage stage("ui");
+            mUi.beginFrame();
+            ctx.fps = mFps;
+            ctx.frameMs = mFrameMs;
+            ctx.cpuMs = mPipeline.cpuSubmitMs();
+            ctx.drawCalls = mPipeline.drawCalls();
+            ctx.width = fbW;
+            ctx.height = fbH;
+            ctx.compareMode = mCompareMode;
+            ctx.compareDistance = mCompareDistance;
+            ctx.mouseCaptured = mInput.mouseCaptured();
+            ctx.vncMouseMode = mParams.vncMouseMode;
+            ctx.safeRender = mParams.safeRender;
 
-        const UiActions actions = mUi.drawPanel(&mPanelOpen, mParams, *mGame, ctx);
-        mUi.drawHud(*mGame, mParams, ctx, !mCompareMode);
-        if (actions.requestRestart) mGame->restart();
-        if (actions.requestQuit) mQuitRequested = true;
-        if (actions.requestTierApply) applyTier(mParams, actions.requestTier);
-        if (actions.requestCompareDistance > 0) setCompareMode(true, actions.requestCompareDistance);
-        if (actions.requestExitCompare) setCompareMode(false, mCompareDistance);
-        if (actions.requestWeapon >= 0) mGame->debugSwitchWeapon(actions.requestWeapon);
-        // 覆盖层（商店 / 槽满替换 / 三选一）的键盘与鼠标请求
-        if (actions.requestCardChoice >= 0) mGame->chooseCard(actions.requestCardChoice);
-        if (mUi.cardChoice() >= 0) mGame->chooseCard(mUi.cardChoice());
-        if (mUi.cardReroll()) mGame->rerollCards();
-        if (mUi.shopBuy() >= 0) mGame->buyShopItem(mUi.shopBuy());
-        if (mUi.shopReroll()) mGame->rerollShop();
-        if (mUi.shopContinue()) mGame->continueAfterShop();
-        if (mUi.replaceSlot() >= 0) mGame->chooseReplacement(mUi.replaceSlot());
-        if (mUi.replaceCancel()) mGame->cancelReplacement();
-        mUi.clearOverlayRequests();
+            actions = mUi.drawPanel(&mPanelOpen, mParams, *mGame, ctx);
+            mUi.drawHud(*mGame, mParams, ctx, !mCompareMode);
+            if (actions.requestRestart) mGame->restart();
+            if (actions.requestQuit) mQuitRequested = true;
+            if (actions.requestTierApply) applyTier(mParams, actions.requestTier);
+            if (actions.requestCompareDistance > 0) setCompareMode(true, actions.requestCompareDistance);
+            if (actions.requestExitCompare) setCompareMode(false, mCompareDistance);
+            if (actions.requestWeapon >= 0) mGame->debugSwitchWeapon(actions.requestWeapon);
+            // 覆盖层（商店 / 槽满替换 / 三选一）的键盘与鼠标请求
+            if (actions.requestCardChoice >= 0) mGame->chooseCard(actions.requestCardChoice);
+            if (mUi.cardChoice() >= 0) mGame->chooseCard(mUi.cardChoice());
+            if (mUi.cardReroll()) mGame->rerollCards();
+            if (mUi.shopBuy() >= 0) mGame->buyShopItem(mUi.shopBuy());
+            if (mUi.shopReroll()) mGame->rerollShop();
+            if (mUi.shopContinue()) mGame->continueAfterShop();
+            if (mUi.replaceSlot() >= 0) mGame->chooseReplacement(mUi.replaceSlot());
+            if (mUi.replaceCancel()) mGame->cancelReplacement();
+            mUi.clearOverlayRequests();
+        }
 
         renderFrame(fbW, fbH);
+
+        // V1.4.3：把真实 CPU 成本（不含 vsync 等待）喂给游戏侧做动态降级/伤害数字上限
+        const double cpuMs = FrameProfiler::elapsedMs(frameStart);
+        mGame->noteFrameCost(static_cast<float>(cpuMs));
 
         // 渲染目标不可用时管线会内部降级：同步到参数，HUD 显示“兼容渲染”
         if (mPipeline.safeMode() && !mParams.safeRender) {
@@ -622,14 +698,20 @@ int App::runDemo() {
             exportCompareSequence("screenshots", 1920, 1080);
         }
 
-        mUi.endFrame();
-        glfwSwapBuffers(mWindow);
+        {
+            ScopedStage stage("swap");   // ImGui 合批 + 上屏（含 vsync 等待，卡顿时这一段会明显偏大）
+            mUi.endFrame();
+            glfwSwapBuffers(mWindow);
+        }
+        const double totalMs = frameProfiler().endFrame();
+        logHitchIfNeeded(totalMs, cpuMs, ctx);
     }
     return 0;
 }
 
 int App::runStability(float seconds) {
     logInfo("稳定性测试：%.0f 秒自动交战（自动瞄准 + 自动移动 + 自动冲刺）", seconds);
+    warmup();
     const long startKb = residentSetKb();
     long peakKb = startKb;
     double lastTime = glfwGetTime();

@@ -1,5 +1,6 @@
 #include "gfx/RenderTargets.h"
 #include "core/Log.h"
+#include "core/Profiler.h"
 
 namespace kese {
 
@@ -49,6 +50,8 @@ bool RenderTargets::ensureSize(int width, int height) {
     if (width <= 0 || height <= 0) return false;
     if (width == mWidth && height == mHeight && mrtFbo != 0) return true;
 
+    // 渲染目标（重新）创建：一整条 MRT 链的纹理/帧缓冲分配，属于典型卡顿点，单独计时
+    ScopedStage stage("rt-create");
     destroy();
     mWidth = width;
     mHeight = height;
