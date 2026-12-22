@@ -2,6 +2,7 @@
 #include "core/Audio.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/norm.hpp>
 
@@ -80,57 +81,65 @@ glm::mat4 segmentMatrix(const glm::vec3& a, const glm::vec3& b, float thickness)
     return m;
 }
 
-} // namespace
-
-Game::Game(Room& room, const GameParams& params) : mRoom(room), mParams(params) {
-    reset();
+const char* tierLabel(int tier) {
+    static const char* kLabels[kMaxTier] = {"T1", "T2", "T3"};
+    return kLabels[std::clamp(tier, 0, kMaxTier - 1)];
 }
 
+} // namespace
+
+Game::Game(Room& room, const GameParams& params) : mRoom(room), mParams(params) { reset(); }
+
 void Game::reset() {
+    mMods = RunMods{};
+
     mPlayer = PlayerState{};
     mPlayer.pos = mRoom.playerSpawn();
     mPlayer.pos.y = 0.0f;
     mPlayer.yawDeg = 0.0f;
     mPlayer.pitchDeg = 0.0f;
     mPlayer.maxHp = mParams.playerMaxHp;
-    mPlayer.hp = mParams.playerMaxHp;
+    mPlayer.hp = mPlayer.maxHp;
     mPlayer.alive = true;
 
-    mWeapon = WeaponState{};
-    mWeapon.index = 0;
-    mWeapon.ammoSlot[0] = mParams.magSize;
-    mWeapon.ammoSlot[1] = mParams.cannonMagSize;
-    mWeapon.ammoSlot[2] = -1;   // 刀不耗弹药
-    mWeapon.ammoSlot[3] = 0;    // 激光不用弹匣
-    mWeapon.ammo = mWeapon.ammoSlot[0];
-    mWeapon.energySlot[3] = mParams.laserEnergyMax;
-    mWeapon.energy = mWeapon.energySlot[0];
-    mWeapon.fireTimer = 0.0f;
+    mWeapons = WeaponState{};
+    mWeapons.unlocked = maxSlotsForLevel(1, mParams);
+    mWeapons.selected = 0;
+    equipWeapon(0, WeaponId::Rifle, 0);
+    equipWeapon(1, WeaponId::Pistol, 0);
 
     mEnemies.clear();
     mShotRecords.clear();
     mTracers.clear();
     mImpacts.clear();
     mExplosions.clear();
+    mBeams.clear();
     mStats = GameStats{};
     mHitmarkerTime = 0.0f;
     mHitmarkerKill = false;
     mHitmarkerTick = -1;
 
+    mLevel = 1;
+    mXp = 0.0f;
+    mXpNeed = xpNeedForLevel(1, mParams);
+    mPendingCards = 0;
+    mCardOpen = false;
+    mCards.clear();
+    mCardsTaken = 0;
+    mCardFlash = 0.0f;
+
     mElapsed = 0.0f;
-    mDemoTimer = mParams.demoLength;
-    mDemoFinished = false;
-    mSpawnTimer = 0.0f;
     mFrameIndex = 0;
     mRng = 0x9E3779B9u;
+    mVictory = false;
+    mBannerText.clear();
+    mBannerTimer = 0.0f;
 
-    for (int i = 0; i < mParams.aliveEnemyTarget; ++i) {
-        spawnEnemy(i);
-    }
+    startRoom(0);
     updateCamera();
 }
 
-float Game::randomRange(float lo, float hi) {
+float Game::randomRange(float lo, float hi) const {
     mRng = mRng * 1664525u + 1013904223u;
     const float unit = static_cast<float>((mRng >> 8) & 0xFFFFFFu) / static_cast<float>(0xFFFFFFu);
     return lo + (hi - lo) * unit;
@@ -144,17 +153,34 @@ void Game::debugPlacePlayer(const glm::vec3& pos, float yawDeg) {
     mPlayer.yawDeg = yawDeg;
     mPlayer.pitchDeg = 0.0f;
     mPlayer.alive = true;
-    mPlayer.hp = mParams.playerMaxHp;
-    mWeapon.recoilPitch = 0.0f;
-    mWeapon.recoilYaw = 0.0f;
+    mPlayer.hp = mPlayer.maxHp;
+    mWeapons.recoilPitch = 0.0f;
+    mWeapons.recoilYaw = 0.0f;
+    mWeapons.punchPitch = 0.0f;
+    mWeapons.punchYaw = 0.0f;
     updateCamera();
+}
+
+void Game::debugSpawnEnemyOfType(EnemyType type, const glm::vec3& pos, bool reinforce) {
+    spawnEnemyAt(type, pos, reinforce);
+}
+
+void Game::debugClearSlots() {
+    for (int i = 0; i < kMaxSlots; ++i) mWeapons.slots[i] = WeaponSlot{};
+    mWeapons.selected = 0;
+    mWeapons.equipped = 0;
 }
 
 void Game::debugSpawnEnemyAt(const glm::vec3& pos) {
     Enemy e;
+    e.type = EnemyType::Grunt;
     e.slot = 1;
     e.maxHp = mParams.enemyMaxHp;
     e.hp = mParams.enemyMaxHp;
+    e.damage = mParams.enemyDamage;
+    e.speed = 0.0f;   // 假人不移动，保持射击/后坐力测试稳定
+    e.attackRange = mParams.enemyRange;
+    e.xp = 0.0f;
     e.pos = pos;
     e.pos.y = 0.0f;
     e.spawnAnim = 1.0f;
@@ -163,20 +189,84 @@ void Game::debugSpawnEnemyAt(const glm::vec3& pos) {
 
 void Game::debugClearEnemies() { mEnemies.clear(); }
 
+void Game::debugEquipWeapon(int slot, WeaponId id, int tier) { equipWeapon(slot, id, tier); }
+
+void Game::debugSetLevel(int level) {
+    mLevel = std::max(level, 1);
+    mXp = 0.0f;
+    mXpNeed = xpNeedForLevel(mLevel, mParams);
+    mWeapons.unlocked = maxSlotsForLevel(mLevel, mParams);
+}
+
+void Game::debugStartRoom(int index) { startRoom(std::clamp(index, 0, roomNodeCount() - 1)); }
+
+void Game::debugKillAll() {
+    for (size_t i = 0; i < mEnemies.size(); ++i) {
+        if (!mEnemies[i].alive) continue;
+        damageEnemy(static_cast<int>(i), mEnemies[i].hp + 1.0f, glm::vec3(0.0f, 0.0f, 1.0f));
+    }
+}
+
 void Game::clampToRoom() {
     mPlayer.pos.y = 0.0f;
     mRoom.resolveCircle(mPlayer.pos, mParams.playerRadius);
     for (Enemy& e : mEnemies) {
         e.pos.y = 0.0f;
-        mRoom.resolveCircle(e.pos, mParams.enemyRadius);
+        mRoom.resolveCircle(e.pos, e.radius);
     }
     updateCamera();
 }
 
+// ============================================================================
+//  武器槽
+// ============================================================================
+void Game::equipWeapon(int slot, WeaponId id, int tier) {
+    if (slot < 0 || slot >= kMaxSlots) return;
+    const WeaponDef def = weaponDef(id, mParams);
+    WeaponSlot fresh;
+    fresh.weaponId = static_cast<int>(id);
+    fresh.tier = std::clamp(tier, 0, kMaxTier - 1);
+    fresh.ammo = def.magSize;
+    fresh.energy = def.energyMax;
+    fresh.sinceShot = 99.0f;
+    mWeapons.slots[slot] = fresh;
+    recomputeEquipped();
+}
+
+void Game::recomputeEquipped() {
+    int n = 0;
+    for (int i = 0; i < kMaxSlots; ++i) {
+        if (mWeapons.slots[i].occupied()) n = i + 1;
+    }
+    mWeapons.equipped = n;
+}
+
+WeaponId Game::activeWeaponId() const {
+    const WeaponSlot& s = mWeapons.slots[mWeapons.selected];
+    if (!s.occupied()) return WeaponId::Rifle;
+    return static_cast<WeaponId>(s.weaponId);
+}
+
+WeaponDef Game::activeWeaponDef() const { return weaponDef(activeWeaponId(), mParams); }
+
+void Game::selectSlot(int index) {
+    if (index < 0 || index >= kMaxSlots) return;
+    if (index == mWeapons.selected) return;
+    if (!mWeapons.slots[index].occupied()) return;
+    mWeapons.selected = index;
+    mWeapons.switchTimer = 0.18f;
+    mWeapons.slots[index].fireTimer = glm::max(mWeapons.slots[index].fireTimer, 0.18f);
+    mWeapons.slots[index].sinceShot = 0.0f;
+    if (mAudio) mAudio->play(Sfx::Switch, 0.5f);
+}
+
+// ============================================================================
+//  玩家 / 相机
+// ============================================================================
 void Game::updateCamera() {
     mCamera.position = mPlayer.pos + glm::vec3(0.0f, mParams.eyeHeight, 0.0f);
-    mCamera.yawDeg = mPlayer.yawDeg + mWeapon.recoilYaw + mWeapon.punchYaw;
-    mCamera.pitchDeg = clampPitch(mPlayer.pitchDeg + mWeapon.recoilPitch + mWeapon.punchPitch);
+    mCamera.yawDeg = mPlayer.yawDeg + mWeapons.recoilYaw + mWeapons.punchYaw;
+    mCamera.pitchDeg = clampPitch(mPlayer.pitchDeg + mWeapons.recoilPitch + mWeapons.punchPitch);
     mCamera.fovYDeg = mParams.fovYDeg;
 }
 
@@ -215,41 +305,27 @@ void Game::updatePlayer(float dt, const GameInput& input) {
     mRoom.resolveCircle(mPlayer.pos, mParams.playerRadius);
 }
 
-float Game::weaponInterval() const {
-    return 1.0f / glm::max(currentWeaponDef().fireRate, 0.05f);
-}
-
-void Game::switchWeapon(int index) {
-    if (index < 0 || index >= kWeaponCount || index == mWeapon.index) return;
-
-    // 各武器独立记账：切走时把自己的弹药/能量存回去，切回来不会补满
-    mWeapon.ammoSlot[mWeapon.index] = mWeapon.ammo;
-    mWeapon.energySlot[mWeapon.index] = mWeapon.energy;
-
-    mWeapon.index = index;
-    mWeapon.ammo = mWeapon.ammoSlot[index];
-    mWeapon.energy = mWeapon.energySlot[index];
-    mWeapon.reloading = false;
-    mWeapon.reloadTimer = 0.0f;
-    mWeapon.beamActive = false;
-
-    // 切枪硬直 0.18s：滚轮连滚不会瞬发，也不会有切枪瞬间的后坐力叠加
-    mWeapon.switchTimer = 0.18f;
-    mWeapon.fireTimer = glm::max(mWeapon.fireTimer, 0.18f);
-    mWeapon.sinceShot = 0.0f;
-    if (mAudio) {
-        mAudio->setLaser(false);
-        mAudio->play(Sfx::Switch, 0.5f);
+// ============================================================================
+//  瞄准 / 射线
+// ============================================================================
+Game::AimTarget Game::pickTarget(float range, bool requireLos) const {
+    AimTarget best;
+    const glm::vec3 eye = mCamera.position;
+    float bestDist = 1.0e9f;
+    for (size_t i = 0; i < mEnemies.size(); ++i) {
+        const Enemy& e = mEnemies[i];
+        if (!e.alive) continue;
+        const glm::vec3 aim = e.pos + glm::vec3(0.0f, 1.05f * e.scale, 0.0f);
+        const float dist = glm::length(aim - eye);
+        if (dist > range || dist >= bestDist) continue;
+        if (requireLos && !mRoom.lineOfSight(eye, aim)) continue;
+        bestDist = dist;
+        best.valid = true;
+        best.point = aim;
+        best.enemyIndex = static_cast<int>(i);
+        best.distance = dist;
     }
-}
-
-void Game::startReload() {
-    const WeaponDef def = currentWeaponDef();
-    if (def.magSize <= 0) return;
-    if (mWeapon.reloading) return;
-    if (mWeapon.ammo >= def.magSize) return;
-    mWeapon.reloading = true;
-    mWeapon.reloadTimer = def.reloadTime;
+    return best;
 }
 
 glm::vec3 Game::spreadDirection(const glm::vec3& forward, float spreadDeg) {
@@ -277,10 +353,10 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
     for (size_t i = 0; i < mEnemies.size(); ++i) {
         const Enemy& e = mEnemies[i];
         if (!e.alive) continue;
-        const glm::vec3 feet = e.pos + glm::vec3(0.0f, 0.25f, 0.0f);
-        const glm::vec3 head = e.pos + glm::vec3(0.0f, 1.72f, 0.0f);
+        const glm::vec3 feet = e.pos + glm::vec3(0.0f, 0.25f * e.scale, 0.0f);
+        const glm::vec3 head = e.pos + glm::vec3(0.0f, 1.72f * e.scale, 0.0f);
         float th = 0.0f;
-        if (!rayCapsule(origin, dir, feet, head, 0.44f, th)) continue;
+        if (!rayCapsule(origin, dir, feet, head, 0.44f * e.scale, th)) continue;
         if (th > range) continue;
         if (th < best.t) {
             best.hit = true;
@@ -293,292 +369,28 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
     return best;
 }
 
-void Game::fireHitscan(const WeaponDef& def, bool explosive) {
-    mWeapon.ammo -= 1;
-    mStats.shots += 1;
-
-    updateCamera();
-    const glm::vec3 origin = mCamera.position;
-    const glm::vec3 dir = spreadDirection(mCamera.forward(), def.spreadDeg);
-    const RayHit hit = castShot(origin, dir, def.range);
-
-    ShotRecord rec;
-    rec.camPos = mCamera.position;
-    rec.yawDeg = mCamera.yawDeg;
-    rec.pitchDeg = mCamera.pitchDeg;
-    rec.impact = hit.hit ? hit.point : origin + dir * def.range;
-    rec.hitEnemy = hit.enemyIndex >= 0;
-    rec.time = mElapsed;
-    mShotRecords.push_back(rec);
-    if (mShotRecords.size() > 400) mShotRecords.erase(mShotRecords.begin());
-
-    const float muzzleFwd = explosive ? 0.52f : 0.35f;
-    const glm::vec3 muzzle = origin + mCamera.forward() * muzzleFwd + mCamera.right() * 0.18f -
-                             mCamera.up() * (explosive ? 0.17f : 0.12f);
-
-    TracerFx tracer;
-    tracer.a = muzzle;
-    tracer.b = hit.hit ? hit.point : origin + dir * def.range;
-    tracer.color = def.tracerColor;
-    tracer.thickness = explosive ? 0.05f : 0.012f;
-    tracer.life = explosive ? 0.14f : 0.055f;
-    mTracers.push_back(tracer);
-
-    if (hit.enemyIndex >= 0) {
-        mStats.hits += 1;
-        damageEnemy(hit.enemyIndex, def.damage, dir);
-        mHitmarkerTime = glm::max(mHitmarkerTime, 0.16f);   // 击杀标记时长更久，不被覆盖
-        mHitmarkerTick = mFrameIndex;
-
-        ImpactFx fx;
-        fx.pos = hit.point;
-        fx.normal = hit.normal;
-        fx.onEnemy = true;
-        mImpacts.push_back(fx);
-        if (mAudio) mAudio->play(Sfx::Hit, 0.5f);
-    } else if (hit.hit) {
-        ImpactFx fx;
-        fx.pos = hit.point;
-        fx.normal = hit.normal;
-        mImpacts.push_back(fx);
-    }
-
-    if (explosive) {
-        // 炮：命中点（含地面/墙）炸开，主目标只吃直击伤害，避免双重结算
-        explodeAt(hit.hit ? hit.point : origin + dir * def.range, def, hit.enemyIndex);
-        mWeapon.muzzleTimer = 0.12f;
-        mWeapon.punchPitch += randomRange(-1.6f, 2.4f);
-        mWeapon.punchYaw += randomRange(-1.1f, 1.1f);
-        if (mAudio) mAudio->play(Sfx::Cannon, 0.95f);
-    } else {
-        mWeapon.muzzleTimer = 0.05f;
-        if (mAudio) mAudio->play(Sfx::Rifle, 0.5f);
-    }
-
-    // 后坐力：抬枪 + 轻微左右抖动，停火 0.25s 后回正；炮的抖动明显更大
-    mWeapon.recoilPitch += def.recoilKickDeg + (explosive ? randomRange(-0.12f, 0.12f) : randomRange(-0.03f, 0.03f));
-    mWeapon.recoilYaw += (explosive ? randomRange(-0.35f, 0.35f) : randomRange(-0.07f, 0.07f));
-    mWeapon.sinceShot = 0.0f;
-    updateCamera();
+glm::vec3 Game::enemyEye(const Enemy& enemy) const {
+    return enemy.pos + glm::vec3(0.0f, 1.2f * enemy.scale, 0.0f);
 }
 
-void Game::explodeAt(const glm::vec3& center, const WeaponDef& def, int excludeIndex) {
-    if (def.explosionRadius <= 0.0f) return;
-
-    ExplosionFx fx;
-    fx.pos = center;
-    fx.radius = def.explosionRadius;
-    mExplosions.push_back(fx);
-
-    // 统一按水平距离判定：贴地爆炸也能打到站在旁边的敌人
-    const glm::vec3 c(center.x, 0.0f, center.z);
-    for (int i = 0; i < static_cast<int>(mEnemies.size()); ++i) {
-        if (i == excludeIndex) continue;
-        const Enemy& e = mEnemies[static_cast<size_t>(i)];
-        if (!e.alive) continue;
-        glm::vec3 delta = e.pos - c;
-        delta.y = 0.0f;
-        const float d = glm::length(delta);
-        if (d > def.explosionRadius) continue;
-        const float falloff = 1.0f - 0.65f * (d / def.explosionRadius);
-        const glm::vec3 dir = d > 1.0e-4f ? delta / d : glm::vec3(0.0f, 1.0f, 0.0f);
-        damageEnemy(i, def.splashDamage * falloff, dir);
+// ============================================================================
+//  伤害结算
+// ============================================================================
+float Game::damageMultiplier(const WeaponDef& def, const Enemy& enemy) const {
+    float mul = mMods.dmgMul;
+    const bool isElite = (enemy.type == EnemyType::Elite || enemy.type == EnemyType::Boss);
+    if (isElite) {
+        mul *= mMods.eliteMul;
+    } else if (def.area) {
+        mul *= mMods.areaMul;
     }
+    if (mPlayer.hp < mPlayer.maxHp * 0.3f) mul *= mMods.lowHpDmg;
+    return mul;
 }
 
-void Game::knifeSwing() {
-    const WeaponDef def = currentWeaponDef();
-
-    mStats.shots += 1;
-    mWeapon.swingTimer = 0.22f;
-    mWeapon.sinceShot = 0.0f;
-    mWeapon.punchYaw += randomRange(-1.0f, 1.0f);
-    mWeapon.punchPitch += randomRange(-0.6f, 0.8f);
-    if (mAudio) mAudio->play(Sfx::Knife, 0.7f);
-
-    updateCamera();
-    const glm::vec3 eye = mCamera.position;
-    const glm::vec3 fwd = mCamera.forward();
-    const float cosHalfArc = std::cos(glm::radians(def.arcDeg * 0.5f));
-
-    bool anyHit = false;
-    for (int i = 0; i < static_cast<int>(mEnemies.size()); ++i) {
-        const Enemy& e = mEnemies[static_cast<size_t>(i)];
-        if (!e.alive) continue;
-        const glm::vec3 to = (e.pos + glm::vec3(0.0f, 1.0f, 0.0f)) - eye;
-        const float dist = glm::length(to);
-        if (dist > def.range + 0.45f) continue;   // +0.45 ≈ 敌人胶囊半径，擦肩也算
-        const glm::vec3 dir = dist > 1.0e-4f ? to / dist : fwd;
-        if (glm::dot(dir, fwd) < cosHalfArc) continue;
-        if (!mRoom.lineOfSight(eye, enemyEye(e))) continue;
-        damageEnemy(i, def.damage, dir);
-        anyHit = true;
-    }
-
-    if (anyHit) {
-        mStats.hits += 1;
-        mHitmarkerTime = glm::max(mHitmarkerTime, 0.16f);
-        mHitmarkerTick = mFrameIndex;
-        if (mAudio) mAudio->play(Sfx::Hit, 0.55f);
-    }
-}
-
-void Game::updateLaser(float dt, bool firing) {
-    const WeaponDef def = currentWeaponDef();
-
-    if (mWeapon.overheated) {
-        // 过热锁死：能回能但不能开火
-        mWeapon.beamActive = false;
-        mWeapon.energy = glm::min(def.energyMax, mWeapon.energy + def.energyRecover * dt);
-        if (mAudio) mAudio->setLaser(false);
-        return;
-    }
-
-    if (!firing) {
-        mWeapon.beamActive = false;
-        mWeapon.energy = glm::min(def.energyMax, mWeapon.energy + def.energyRecover * dt);
-        if (mAudio) mAudio->setLaser(false);
-        return;
-    }
-
-    if (mWeapon.energy <= 0.0f) {
-        mWeapon.beamActive = false;
-        if (mAudio) mAudio->setLaser(false);
-        return;
-    }
-
-    mWeapon.beamActive = true;
-    mWeapon.sinceShot = 0.0f;
-    mWeapon.energy = glm::max(0.0f, mWeapon.energy - def.energyDrain * dt);
-    mWeapon.recoilPitch += 0.55f * dt;   // 持续射击缓慢抬枪，逼玩家点射
-    mWeapon.punchYaw += randomRange(-0.05f, 0.05f);
-
-    updateCamera();
-    const glm::vec3 origin = mCamera.position;
-    const glm::vec3 dir = mCamera.forward();
-    const RayHit hit = castShot(origin, dir, def.range);
-    const glm::vec3 muzzle = origin + dir * 0.90f + mCamera.right() * 0.10f - mCamera.up() * 0.06f;
-    mWeapon.beamStart = muzzle;
-    mWeapon.beamEnd = hit.hit ? hit.point : origin + dir * def.range;
-
-    if (hit.enemyIndex >= 0) {
-        damageEnemy(hit.enemyIndex, def.damage * dt, dir);
-        mHitmarkerTime = glm::max(mHitmarkerTime, 0.10f);
-        mHitmarkerTick = mFrameIndex;
-    }
-
-    // 统计按 10 Hz 采样：持续光束不会把命中率算成 60 次/秒
-    if (mWeapon.fireTimer <= 0.0f) {
-        mWeapon.fireTimer += 0.1f;
-        mStats.shots += 1;
-        if (hit.enemyIndex >= 0) {
-            mStats.hits += 1;
-            if (mAudio) mAudio->play(Sfx::Hit, 0.28f);
-        } else if (hit.hit) {
-            ImpactFx fx;
-            fx.pos = hit.point;
-            fx.normal = hit.normal;
-            fx.life = 0.2f;
-            mImpacts.push_back(fx);
-        }
-    }
-
-    if (mWeapon.energy <= 0.0f) {
-        mWeapon.overheated = true;
-        mWeapon.overheatTimer = def.overheatLock;
-        mWeapon.beamActive = false;
-        mWeapon.recoilPitch += 1.6f;
-        if (mAudio) {
-            mAudio->setLaser(false);
-            mAudio->play(Sfx::Overheat, 0.8f);
-        }
-    } else if (mAudio) {
-        mAudio->setLaser(true);
-    }
-}
-
-void Game::updateWeapon(float dt, const GameInput& input) {
-    mWeapon.sinceShot += dt;
-    mWeapon.muzzleTimer = glm::max(0.0f, mWeapon.muzzleTimer - dt);
-    mWeapon.switchTimer = glm::max(0.0f, mWeapon.switchTimer - dt);
-    mWeapon.swingTimer = glm::max(0.0f, mWeapon.swingTimer - dt);
-
-    // 切换武器：数字键优先，滚轮次之
-    int target = -1;
-    if (input.weaponSwitch >= 0 && input.weaponSwitch < kWeaponCount) {
-        target = input.weaponSwitch;
-    } else if (input.weaponCycle != 0) {
-        const int step = input.weaponCycle % kWeaponCount;
-        target = (mWeapon.index + step + kWeaponCount) % kWeaponCount;
-    }
-    if (target >= 0 && target != mWeapon.index) switchWeapon(target);
-
-    const WeaponDef def = currentWeaponDef();
-
-    if (mWeapon.reloading) {
-        mWeapon.reloadTimer -= dt;
-        if (mWeapon.reloadTimer <= 0.0f) {
-            mWeapon.reloading = false;
-            mWeapon.reloadTimer = 0.0f;
-            mWeapon.ammo = def.magSize;
-            // 换弹完成不会在当帧立刻多打一发：按射速间隔恢复节奏
-            mWeapon.fireTimer = glm::max(mWeapon.fireTimer, weaponInterval());
-        }
-    }
-
-    if (def.magSize > 0 && input.reload && !mWeapon.reloading) startReload();
-
-    if (mWeapon.overheated) {
-        mWeapon.overheatTimer -= dt;
-        if (mWeapon.overheatTimer <= 0.0f) {
-            mWeapon.overheated = false;
-            mWeapon.overheatTimer = 0.0f;
-        }
-    }
-
-    mWeapon.fireTimer = glm::max(mWeapon.fireTimer - dt, -0.25f);
-    mWeapon.beamActive = false;
-
-    const bool canAct = mWeapon.switchTimer <= 0.0f && !mWeapon.reloading;
-    const bool wantFire = input.fire && canAct;
-
-    switch (def.kind) {
-        case WeaponKind::Hitscan:
-        case WeaponKind::Explosive: {
-            if (wantFire && mWeapon.ammo > 0 && mWeapon.fireTimer <= 0.0f) {
-                mWeapon.fireTimer += weaponInterval();
-                if (mWeapon.fireTimer < 0.0f) mWeapon.fireTimer = 0.0f;
-                fireHitscan(def, def.kind == WeaponKind::Explosive);
-            } else if (input.fire && mWeapon.ammo <= 0 && !mWeapon.reloading) {
-                startReload();
-            }
-            if (mAudio) mAudio->setLaser(false);
-            break;
-        }
-        case WeaponKind::Melee: {
-            if (wantFire && mWeapon.fireTimer <= 0.0f) {
-                mWeapon.fireTimer += weaponInterval();
-                if (mWeapon.fireTimer < 0.0f) mWeapon.fireTimer = 0.0f;
-                knifeSwing();
-            }
-            if (mAudio) mAudio->setLaser(false);
-            break;
-        }
-        case WeaponKind::Beam: {
-            updateLaser(dt, wantFire);
-            break;
-        }
-    }
-
-    // 后坐力回正
-    if (mWeapon.sinceShot > 0.25f) {
-        const float k = 1.0f - std::exp(-16.0f * dt);
-        mWeapon.recoilPitch += (0.0f - mWeapon.recoilPitch) * k;
-        mWeapon.recoilYaw += (0.0f - mWeapon.recoilYaw) * k;
-    }
-    const float kp = 1.0f - std::exp(-11.0f * dt);
-    mWeapon.punchPitch += (0.0f - mWeapon.punchPitch) * kp;
-    mWeapon.punchYaw += (0.0f - mWeapon.punchYaw) * kp;
+float Game::rollCrit(float base) const {
+    if (mMods.critAdd > 0.0f && randomRange(0.0f, 1.0f) < mMods.critAdd) return base * mMods.critMul;
+    return base;
 }
 
 void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
@@ -595,7 +407,7 @@ void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
         e.alive = false;
         e.state = Enemy::State::Dead;
         e.deathTime = mElapsed;
-        mStats.kills += 1;
+        onEnemyKilled(e);
 
         const float ttk = mElapsed - e.firstHitTime;
         mStats.lastTtk = ttk;
@@ -603,35 +415,417 @@ void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
 
         mHitmarkerKill = true;
         mHitmarkerTime = 0.22f;
-        mSpawnTimer = glm::max(mSpawnTimer, 1.2f);
+        if (mAudio) mAudio->play(Sfx::Hit, 0.35f);
         (void)dir;
     } else {
         mHitmarkerKill = false;
     }
 }
 
+void Game::onEnemyKilled(Enemy& enemy) {
+    mStats.kills += 1;
+    const float mul = enemy.reinforce ? mParams.reinforceXpMul : 1.0f;
+    addXp(enemy.xp * mul);
+}
+
 void Game::damagePlayer(float amount) {
     if (!mPlayer.alive) return;
-    mPlayer.hp -= amount;
-    mStats.damageTaken += amount;
+    float incoming = amount * (1.0f - std::clamp(mMods.dmgReduce, 0.0f, 0.85f));
+    if (mPlayer.shield > 0.0f) {
+        const float absorbed = glm::min(mPlayer.shield, incoming);
+        mPlayer.shield -= absorbed;
+        incoming -= absorbed;
+    }
+    if (incoming <= 0.0f) return;
+
+    mPlayer.hp -= incoming;
+    mStats.damageTaken += incoming;
     mPlayer.hurtFlash = 0.45f;
-    mWeapon.punchPitch += randomRange(-1.6f, 1.2f);
-    mWeapon.punchYaw += randomRange(-1.8f, 1.8f);
+    mWeapons.punchPitch += randomRange(-1.6f, 1.2f);
+    mWeapons.punchYaw += randomRange(-1.8f, 1.8f);
     if (mPlayer.hp <= 0.0f) {
         mPlayer.hp = 0.0f;
         mPlayer.alive = false;
     }
 }
 
-glm::vec3 Game::enemyEye(const Enemy& enemy) const {
-    return enemy.pos + glm::vec3(0.0f, 1.2f, 0.0f);
+void Game::healPlayer(float amount) {
+    mPlayer.hp = glm::min(mPlayer.maxHp, mPlayer.hp + amount);
 }
 
+// ============================================================================
+//  开火
+// ============================================================================
+void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, const glm::vec3& dirBase,
+                           bool manual) {
+    (void)slotIndex;
+    if (def.magSize > 0) slot.ammo -= 1;
+    mStats.shots += 1;
+
+    const glm::vec3 origin = mCamera.position;
+    const bool explosive = (def.kind == WeaponKind::Explosive);
+    const int pellets = std::max(def.pellets, 1);
+    const float spread = def.spreadDeg / std::max(mMods.accuracyMul, 0.1f);
+
+    bool anyHit = false;
+    RayHit first;
+    for (int p = 0; p < pellets; ++p) {
+        const glm::vec3 dir = spreadDirection(dirBase, spread);
+        const RayHit hit = castShot(origin, dir, def.range);
+        if (p == 0) first = hit;
+
+        TracerFx tracer;
+        const float muzzleFwd = explosive ? 0.52f : 0.35f;
+        tracer.a = origin + mCamera.forward() * muzzleFwd + mCamera.right() * 0.18f -
+                   mCamera.up() * (explosive ? 0.17f : 0.12f);
+        tracer.b = hit.hit ? hit.point : origin + dir * def.range;
+        tracer.color = def.tracerColor;
+        tracer.thickness = explosive ? 0.05f : (pellets > 1 ? 0.008f : 0.012f);
+        tracer.life = explosive ? 0.14f : 0.055f;
+        mTracers.push_back(tracer);
+
+        if (hit.enemyIndex >= 0) {
+            anyHit = true;
+            const Enemy& target = mEnemies[static_cast<size_t>(hit.enemyIndex)];
+            const float base = def.damageAt(slot.tier) * damageMultiplier(def, target);
+            damageEnemy(hit.enemyIndex, rollCrit(base), dir);
+
+            ImpactFx fx;
+            fx.pos = hit.point;
+            fx.normal = hit.normal;
+            fx.onEnemy = true;
+            mImpacts.push_back(fx);
+
+            // 电磁枪：向命中点附近的敌人连锁
+            if (def.chain > 0) {
+                int chained = 0;
+                std::vector<std::pair<float, int>> neighbors;
+                for (size_t i = 0; i < mEnemies.size(); ++i) {
+                    if (static_cast<int>(i) == hit.enemyIndex) continue;
+                    if (!mEnemies[i].alive) continue;
+                    const float d = glm::distance(mEnemies[i].pos, hit.point);
+                    if (d <= 8.0f) neighbors.emplace_back(d, static_cast<int>(i));
+                }
+                std::sort(neighbors.begin(), neighbors.end());
+                for (const auto& n : neighbors) {
+                    if (chained >= def.chain) break;
+                    ++chained;
+                    const Enemy& other = mEnemies[static_cast<size_t>(n.second)];
+                    const float chainBase = def.damageAt(slot.tier) * 0.7f * damageMultiplier(def, other);
+                    damageEnemy(n.second, rollCrit(chainBase), dir);
+
+                    TracerFx arc;
+                    arc.a = hit.point;
+                    arc.b = mEnemies[static_cast<size_t>(n.second)].pos + glm::vec3(0.0f, 1.0f, 0.0f);
+                    arc.color = glm::vec3(0.6f, 0.9f, 1.0f);
+                    arc.thickness = 0.02f;
+                    arc.life = 0.09f;
+                    mTracers.push_back(arc);
+                }
+            }
+        } else if (hit.hit) {
+            ImpactFx fx;
+            fx.pos = hit.point;
+            fx.normal = hit.normal;
+            mImpacts.push_back(fx);
+        }
+    }
+
+    if (anyHit) {
+        mStats.hits += 1;
+        mHitmarkerTime = glm::max(mHitmarkerTime, 0.16f);
+        mHitmarkerTick = mFrameIndex;
+    }
+
+    if (explosive) {
+        explodeAt(first.hit ? first.point : origin + dirBase * def.range, def, slot.tier, first.enemyIndex);
+        slot.muzzleTimer = 0.12f;
+        mWeapons.punchPitch += randomRange(-1.6f, 2.4f) * (manual ? 1.0f : 0.3f);
+        mWeapons.punchYaw += randomRange(-1.1f, 1.1f) * (manual ? 1.0f : 0.3f);
+    } else {
+        slot.muzzleTimer = 0.05f;
+    }
+
+    // 后坐力：自动槽只有 25%，保证 6 槽齐开时准星不会乱飘
+    const float recoilScale = manual ? 1.0f : 0.25f;
+    mWeapons.recoilPitch += def.recoilKickDeg * recoilScale;
+    mWeapons.recoilYaw += randomRange(-0.07f, 0.07f) * recoilScale;
+    slot.sinceShot = 0.0f;
+    mWeapons.sinceShot = 0.0f;
+
+    if (manual) {
+        ShotRecord rec;
+        rec.camPos = mCamera.position;
+        rec.yawDeg = mCamera.yawDeg;
+        rec.pitchDeg = mCamera.pitchDeg;
+        rec.impact = first.hit ? first.point : origin + dirBase * def.range;
+        rec.hitEnemy = first.enemyIndex >= 0;
+        rec.time = mElapsed;
+        mShotRecords.push_back(rec);
+        if (mShotRecords.size() > 400) mShotRecords.erase(mShotRecords.begin());
+    }
+
+    if (mAudio) mAudio->play(def.sfx, manual ? 0.6f : 0.3f);
+}
+
+void Game::explodeAt(const glm::vec3& center, const WeaponDef& def, int tier, int excludeIndex) {
+    if (def.explosionRadius <= 0.0f) return;
+
+    ExplosionFx fx;
+    fx.pos = center;
+    fx.radius = def.explosionRadius;
+    mExplosions.push_back(fx);
+
+    const glm::vec3 c(center.x, 0.0f, center.z);
+    for (int i = 0; i < static_cast<int>(mEnemies.size()); ++i) {
+        if (i == excludeIndex) continue;
+        const Enemy& e = mEnemies[static_cast<size_t>(i)];
+        if (!e.alive) continue;
+        glm::vec3 delta = e.pos - c;
+        delta.y = 0.0f;
+        const float d = glm::length(delta);
+        if (d > def.explosionRadius) continue;
+        const float falloff = 1.0f - 0.65f * (d / def.explosionRadius);
+        const glm::vec3 dir = d > 1.0e-4f ? delta / d : glm::vec3(0.0f, 1.0f, 0.0f);
+        const float base = def.splashDamage * kTierMul[std::clamp(tier, 0, kMaxTier - 1)] *
+                           damageMultiplier(def, e) * falloff;
+        damageEnemy(i, rollCrit(base), dir);
+    }
+}
+
+void Game::meleeSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, const glm::vec3& dir,
+                     bool manual) {
+    (void)slotIndex;
+    mStats.shots += 1;
+    slot.swingTimer = 0.22f;
+    slot.sinceShot = 0.0f;
+    mWeapons.sinceShot = 0.0f;
+    mWeapons.punchYaw += randomRange(-1.0f, 1.0f) * (manual ? 1.0f : 0.3f);
+    mWeapons.punchPitch += randomRange(-0.6f, 0.8f) * (manual ? 1.0f : 0.3f);
+    if (mAudio) mAudio->play(Sfx::Knife, manual ? 0.7f : 0.4f);
+
+    const glm::vec3 eye = mCamera.position;
+    const float len = glm::length(dir);
+    const glm::vec3 fwd = len > 1.0e-4f ? dir / len : mCamera.forward();
+    const float cosHalfArc = std::cos(glm::radians(def.arcDeg * 0.5f));
+
+    bool anyHit = false;
+    for (int i = 0; i < static_cast<int>(mEnemies.size()); ++i) {
+        const Enemy& e = mEnemies[static_cast<size_t>(i)];
+        if (!e.alive) continue;
+        const glm::vec3 to = (e.pos + glm::vec3(0.0f, 1.0f * e.scale, 0.0f)) - eye;
+        const float dist = glm::length(to);
+        if (dist > def.range + 0.45f * e.scale) continue;
+        const glm::vec3 d = dist > 1.0e-4f ? to / dist : fwd;
+        if (glm::dot(d, fwd) < cosHalfArc) continue;
+        if (!mRoom.lineOfSight(eye, enemyEye(e))) continue;
+        const float base = def.damageAt(slot.tier) * damageMultiplier(def, e);
+        damageEnemy(i, rollCrit(base), d);
+        anyHit = true;
+    }
+
+    if (anyHit) {
+        mStats.hits += 1;
+        mHitmarkerTime = glm::max(mHitmarkerTime, 0.16f);
+        mHitmarkerTick = mFrameIndex;
+        if (mAudio) mAudio->play(Sfx::Hit, 0.4f);
+    }
+}
+
+void Game::updateBeamSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, float dt, bool wantFire) {
+    (void)slotIndex;
+    if (slot.overheated) {
+        slot.energy = glm::min(def.energyMax, slot.energy + def.energyRecover * dt);
+        slot.overheatTimer = glm::max(0.0f, slot.overheatTimer - dt);
+        if (slot.overheatTimer <= 0.0f && slot.energy > def.energyMax * 0.25f) slot.overheated = false;
+        return;
+    }
+
+    if (!wantFire) {
+        slot.energy = glm::min(def.energyMax, slot.energy + def.energyRecover * dt);
+        return;
+    }
+    if (slot.energy <= 0.0f) {
+        slot.overheated = true;
+        slot.overheatTimer = def.overheatLock;
+        mWeapons.recoilPitch += 0.8f;
+        if (mAudio) mAudio->play(Sfx::Overheat, 0.6f);
+        return;
+    }
+
+    slot.energy = glm::max(0.0f, slot.energy - def.energyDrain * dt);
+    slot.sinceShot = 0.0f;
+    mWeapons.sinceShot = 0.0f;
+
+    const glm::vec3 eye = mCamera.position;
+    glm::vec3 dir = mCamera.forward();
+    if (slotIndex != mWeapons.selected) {
+        const AimTarget target = pickTarget(def.range, true);
+        if (target.valid) dir = glm::normalize(target.point - eye);
+    }
+
+    const RayHit hit = castShot(eye, dir, def.range);
+    BeamFx beam;
+    beam.a = eye + dir * 0.9f + mCamera.right() * 0.10f - mCamera.up() * 0.06f;
+    beam.b = hit.hit ? hit.point : eye + dir * def.range;
+    beam.color = def.tracerColor;
+    beam.power = 1.0f;
+    mBeams.push_back(beam);
+
+    if (hit.enemyIndex >= 0) {
+        const Enemy& e = mEnemies[static_cast<size_t>(hit.enemyIndex)];
+        const float base = def.damageAt(slot.tier) * damageMultiplier(def, e) * dt;
+        damageEnemy(hit.enemyIndex, rollCrit(base), dir);
+        mHitmarkerTime = glm::max(mHitmarkerTime, 0.10f);
+        mHitmarkerTick = mFrameIndex;
+    }
+
+    // 统计按 10 Hz 采样：持续光束不会把命中率算成 60 次/秒
+    slot.fireTimer -= dt;
+    if (slot.fireTimer <= 0.0f) {
+        slot.fireTimer += 0.1f;
+        mStats.shots += 1;
+        if (hit.enemyIndex >= 0) {
+            mStats.hits += 1;
+            if (mAudio) mAudio->play(Sfx::Hit, 0.2f);
+        }
+    }
+
+    if (slot.energy <= 0.0f) {
+        slot.overheated = true;
+        slot.overheatTimer = def.overheatLock;
+        mWeapons.recoilPitch += 1.2f;
+        if (mAudio) mAudio->play(Sfx::Overheat, 0.8f);
+    }
+}
+
+void Game::updateWeapons(float dt, const GameInput& input) {
+    for (int i = 0; i < kMaxSlots; ++i) {
+        WeaponSlot& s = mWeapons.slots[i];
+        s.muzzleTimer = glm::max(0.0f, s.muzzleTimer - dt);
+        s.swingTimer = glm::max(0.0f, s.swingTimer - dt);
+        s.sinceShot += dt;
+        s.fireTimer = glm::max(s.fireTimer - dt, -0.25f);
+    }
+    mWeapons.switchTimer = glm::max(0.0f, mWeapons.switchTimer - dt);
+    mWeapons.sinceShot += dt;
+    mBeams.clear();
+
+    // 切槽：数字键优先，滚轮只在已装备槽之间循环
+    int target = -1;
+    if (input.weaponSwitch >= 0 && input.weaponSwitch < kMaxSlots) {
+        target = input.weaponSwitch;
+    } else if (input.weaponCycle != 0) {
+        int step = input.weaponCycle > 0 ? 1 : -1;
+        int idx = mWeapons.selected;
+        for (int guard = 0; guard < kMaxSlots; ++guard) {
+            idx = (idx + step + kMaxSlots) % kMaxSlots;
+            if (mWeapons.slots[idx].occupied() && idx < mWeapons.unlocked) {
+                target = idx;
+                break;
+            }
+        }
+    }
+    if (target >= 0 && target != mWeapons.selected && mWeapons.slots[target].occupied()) selectSlot(target);
+
+    bool anyBeam = false;
+    for (int i = 0; i < kMaxSlots; ++i) {
+        WeaponSlot& s = mWeapons.slots[i];
+        if (!s.occupied()) continue;
+        const WeaponDef def = weaponDef(static_cast<WeaponId>(s.weaponId), mParams);
+        const float rate = std::max(def.fireRate * mMods.rateMul, 0.05f);
+        const float interval = 1.0f / rate;
+        const bool manual = (i == mWeapons.selected);
+
+        if (s.reloading) {
+            s.reloadTimer -= dt;
+            if (s.reloadTimer <= 0.0f) {
+                s.reloading = false;
+                s.reloadTimer = 0.0f;
+                s.ammo = def.magSize;
+                s.fireTimer = glm::max(s.fireTimer, interval);
+            }
+        }
+        if (s.overheated && def.kind != WeaponKind::Beam) {
+            s.overheatTimer = glm::max(0.0f, s.overheatTimer - dt);
+            if (s.overheatTimer <= 0.0f) s.overheated = false;
+        }
+
+        const bool canAct = !s.reloading && (!manual || mWeapons.switchTimer <= 0.0f);
+
+        if (manual && input.reload && def.magSize > 0 && !s.reloading && s.ammo < def.magSize) {
+            s.reloading = true;
+            s.reloadTimer = def.reloadTime;
+        }
+
+        // 自动槽：只打射程内有视线的目标（没目标不开火，省弹药也避免空放）
+        glm::vec3 aimDir = mCamera.forward();
+        bool hasTarget = false;
+        if (!manual) {
+            const AimTarget t = pickTarget(def.range, true);
+            if (t.valid) {
+                hasTarget = true;
+                const glm::vec3 d = t.point - mCamera.position;
+                if (glm::length2(d) > 1.0e-5f) aimDir = glm::normalize(d);
+            }
+        }
+        const bool wantFire = manual ? input.fire : hasTarget;
+
+        switch (def.kind) {
+            case WeaponKind::Beam:
+                if (wantFire && canAct) {
+                    updateBeamSlot(i, s, def, dt, true);
+                    anyBeam = true;
+                } else {
+                    updateBeamSlot(i, s, def, dt, false);
+                }
+                break;
+            case WeaponKind::Melee: {
+                if (wantFire && canAct && s.fireTimer <= 0.0f) {
+                    s.fireTimer += interval;
+                    if (s.fireTimer < 0.0f) s.fireTimer = 0.0f;
+                    meleeSlot(i, s, def, aimDir, manual);
+                }
+                break;
+            }
+            case WeaponKind::Hitscan:
+            case WeaponKind::Explosive: {
+                if (wantFire && canAct && s.fireTimer <= 0.0f) {
+                    if (s.ammo > 0) {
+                        s.fireTimer += interval;
+                        if (s.fireTimer < 0.0f) s.fireTimer = 0.0f;
+                        fireHitscanSlot(i, s, def, aimDir, manual);
+                    } else if (!s.reloading && def.magSize > 0) {
+                        s.reloading = true;
+                        s.reloadTimer = def.reloadTime;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    if (mAudio) mAudio->setLaser(anyBeam);
+
+    // 后坐力回正
+    if (mWeapons.sinceShot > 0.25f) {
+        const float k = 1.0f - std::exp(-16.0f * dt);
+        mWeapons.recoilPitch += (0.0f - mWeapons.recoilPitch) * k;
+        mWeapons.recoilYaw += (0.0f - mWeapons.recoilYaw) * k;
+    }
+    const float kp = 1.0f - std::exp(-11.0f * dt);
+    mWeapons.punchPitch += (0.0f - mWeapons.punchPitch) * kp;
+    mWeapons.punchYaw += (0.0f - mWeapons.punchYaw) * kp;
+}
+
+// ============================================================================
+//  敌人
+// ============================================================================
 void Game::resolveAttack(Enemy& enemy) {
     const glm::vec3 toPlayer = mPlayer.pos - enemy.pos;
     const float dist = glm::length(glm::vec2(toPlayer.x, toPlayer.z));
-    const bool inRange = dist <= mParams.enemyRange + 0.25f;
     const bool visible = mRoom.lineOfSight(enemyEye(enemy), mCamera.position);
+    const bool inRange = dist <= enemy.attackRange + 0.35f;
 
     enemy.attackCd = mParams.enemyAttackCd;
     if (!inRange || !visible) return;
@@ -639,26 +833,128 @@ void Game::resolveAttack(Enemy& enemy) {
     if (mPlayer.invulnTimer > 0.0f) {
         mStats.dodges += 1;
         mPlayer.dodgeFlash = 0.65f;
-        return;
+    } else {
+        damagePlayer(enemy.damage);
     }
-    damagePlayer(mParams.enemyDamage);
+
+    // 自爆体：贴近后引爆自身，伤害更高但只炸一次
+    if (enemy.type == EnemyType::Bomber) {
+        if (dist <= 3.0f && mPlayer.invulnTimer <= 0.0f) damagePlayer(enemy.damage * 1.2f);
+        enemy.hp = 0.0f;
+        enemy.alive = false;
+        enemy.state = Enemy::State::Dead;
+        enemy.deathTime = mElapsed;
+        onEnemyKilled(enemy);
+        ExplosionFx fx;
+        fx.pos = enemy.pos + glm::vec3(0.0f, 0.8f, 0.0f);
+        fx.radius = 2.6f;
+        fx.life = 0.35f;
+        mExplosions.push_back(fx);
+        if (mAudio) mAudio->play(Sfx::Cannon, 0.5f);
+    }
 }
 
-void Game::spawnEnemy(int slot) {
-    Enemy e;
-    e.slot = slot;
-    e.maxHp = mParams.enemyMaxHp;
-    e.hp = mParams.enemyMaxHp;
+void Game::updateEnemies(float dt) {
+    const glm::vec3 playerEye = mCamera.position;
+    const float windup = std::max(0.15f, mParams.enemyWindup + mMods.windowAdd);
 
-    const glm::vec3 a = mRoom.enemySpawn(0);
-    const glm::vec3 b = mRoom.enemySpawn(1);
-    const glm::vec3 base = glm::distance2(a, mPlayer.pos) > glm::distance2(b, mPlayer.pos) ? a : b;
-    const float lateral = (slot % 2 == 0) ? -1.0f : 1.0f;
-    e.pos = base + glm::vec3(lateral * (0.9f + 0.35f * static_cast<float>(slot % 3)), 0.0f,
-                             (slot % 3) * 0.9f - 0.6f);
-    e.pos.y = 0.0f;
-    mRoom.resolveCircle(e.pos, mParams.enemyRadius);
-    mEnemies.push_back(e);
+    for (size_t i = 0; i < mEnemies.size(); ++i) {
+        Enemy& e = mEnemies[i];
+        if (!e.alive) continue;
+
+        e.hitFlash = glm::max(0.0f, e.hitFlash - dt);
+        e.spawnAnim = glm::min(1.0f, e.spawnAnim + dt * 4.0f);
+
+        glm::vec3 toPlayer = mPlayer.pos - e.pos;
+        toPlayer.y = 0.0f;
+        const float distXZ = glm::length(toPlayer);
+        const glm::vec3 dir = distXZ > 1.0e-4f ? toPlayer / distXZ : glm::vec3(0.0f, 0.0f, -1.0f);
+        e.yawDeg = glm::degrees(std::atan2(toPlayer.x, -toPlayer.z));
+
+        if (e.attackCd > 0.0f) e.attackCd = glm::max(0.0f, e.attackCd - dt);
+
+        // 远程敌人保持距离
+        const float keepDist = e.ranged ? e.attackRange * 0.55f : e.attackRange * 0.95f;
+
+        switch (e.state) {
+            case Enemy::State::Windup: {
+                e.stateTime += dt;
+                if (e.stateTime >= windup) {
+                    resolveAttack(e);
+                    if (e.alive) {
+                        e.state = Enemy::State::Recover;
+                        e.stateTime = 0.0f;
+                    }
+                }
+                break;
+            }
+            case Enemy::State::Recover: {
+                e.stateTime += dt;
+                if (e.stateTime >= 0.3f) {
+                    e.state = Enemy::State::Chase;
+                    e.stateTime = 0.0f;
+                }
+                break;
+            }
+            case Enemy::State::Chase:
+                break;
+            case Enemy::State::Dead:
+                break;
+        }
+        if (!e.alive) continue;
+
+        if (e.state == Enemy::State::Chase) {
+            const bool visible = mRoom.lineOfSight(enemyEye(e), playerEye);
+            if (distXZ <= e.attackRange && e.attackCd <= 0.0f && visible) {
+                e.state = Enemy::State::Windup;
+                e.stateTime = 0.0f;
+            } else if (distXZ > keepDist) {
+                const float step = e.speed * dt;
+                const glm::vec3 tangent(-dir.z, 0.0f, dir.x);
+
+                if (e.slideTimer > 0.0f) {
+                    // 沿掩体滑行：一直滑到能继续接近为止，避免贴着墙原地抖动
+                    e.slideTimer -= dt;
+                    e.pos += tangent * e.slideSign * step;
+                    mRoom.resolveCircle(e.pos, e.radius);
+                    e.pos += dir * (step * 0.30f);
+                    mRoom.resolveCircle(e.pos, e.radius);
+                } else {
+                    const glm::vec3 before = e.pos;
+                    e.pos += dir * step;
+                    mRoom.resolveCircle(e.pos, e.radius);
+                    if (glm::length(e.pos - before) < step * 0.5f) {
+                        // 被挡住：选离玩家更近的一侧开始滑行
+                        glm::vec3 probeA = e.pos + tangent * (step * 4.0f);
+                        glm::vec3 probeB = e.pos - tangent * (step * 4.0f);
+                        mRoom.resolveCircle(probeA, e.radius);
+                        mRoom.resolveCircle(probeB, e.radius);
+                        e.slideSign = glm::distance2(probeA, mPlayer.pos) < glm::distance2(probeB, mPlayer.pos)
+                                          ? 1.0f
+                                          : -1.0f;
+                        e.slideTimer = 0.8f;
+                    }
+                }
+            }
+        }
+
+        // 相互分离，避免叠在一起
+        for (size_t j = 0; j < mEnemies.size(); ++j) {
+            if (j == i) continue;
+            const Enemy& other = mEnemies[j];
+            if (!other.alive) continue;
+            glm::vec3 delta = e.pos - other.pos;
+            delta.y = 0.0f;
+            const float d = glm::length(delta);
+            const float minDist = (e.radius + other.radius) * 1.15f;
+            if (d > 1.0e-4f && d < minDist) {
+                e.pos += (delta / d) * ((minDist - d) * 0.5f);
+            }
+        }
+        e.pos.y = 0.0f;
+    }
+
+    trimCorpses();
 }
 
 void Game::trimCorpses() {
@@ -675,105 +971,11 @@ void Game::trimCorpses() {
     }
 }
 
-void Game::updateEnemies(float dt) {
-    const glm::vec3 playerEye = mCamera.position;
-
-    for (size_t i = 0; i < mEnemies.size(); ++i) {
-        Enemy& e = mEnemies[i];
-        if (!e.alive) continue;
-
-        e.hitFlash = glm::max(0.0f, e.hitFlash - dt);
-        e.spawnAnim = glm::min(1.0f, e.spawnAnim + dt * 4.0f);
-
-        glm::vec3 toPlayer = mPlayer.pos - e.pos;
-        toPlayer.y = 0.0f;
-        const float distXZ = glm::length(toPlayer);
-        const glm::vec3 dir = distXZ > 1.0e-4f ? toPlayer / distXZ : glm::vec3(0.0f, 0.0f, -1.0f);
-
-        // 面向玩家
-        e.yawDeg = glm::degrees(std::atan2(toPlayer.x, -toPlayer.z));
-
-        if (e.attackCd > 0.0f) e.attackCd = glm::max(0.0f, e.attackCd - dt);
-
-        switch (e.state) {
-            case Enemy::State::Windup: {
-                // 前摇期间不移动，玩家能看到预警并选择冲刺/走位
-                e.stateTime += dt;
-                if (e.stateTime >= mParams.enemyWindup) {
-                    resolveAttack(e);
-                    e.state = Enemy::State::Recover;
-                    e.stateTime = 0.0f;
-                }
-                break;
-            }
-            case Enemy::State::Recover: {
-                e.stateTime += dt;
-                if (e.stateTime >= 0.3f) {
-                    e.state = Enemy::State::Chase;
-                    e.stateTime = 0.0f;
-                }
-                break;
-            }
-            case Enemy::State::Chase:
-            case Enemy::State::Dead: {
-                if (e.state == Enemy::State::Dead) break;
-                const bool visible = mRoom.lineOfSight(enemyEye(e), playerEye);
-                if (distXZ <= mParams.enemyRange && e.attackCd <= 0.0f && visible) {
-                    e.state = Enemy::State::Windup;
-                    e.stateTime = 0.0f;
-                    break;
-                }
-                if (distXZ > mParams.enemyRange * 0.95f) {
-                    const float step = mParams.enemySpeed * dt;
-                    const glm::vec3 before = e.pos;
-                    e.pos += dir * step;
-                    mRoom.resolveCircle(e.pos, mParams.enemyRadius);
-                    const float moved = glm::length(e.pos - before);
-                    if (moved < step * 0.35f) {
-                        const float sideSign = (e.slot % 2 == 0) ? 1.0f : -1.0f;
-                        const glm::vec3 tangent(-dir.z, 0.0f, dir.x);
-                        e.pos += tangent * sideSign * step;
-                        mRoom.resolveCircle(e.pos, mParams.enemyRadius);
-                    }
-                }
-                break;
-            }
-        }
-
-        // 相互分离，避免叠在一起
-        for (size_t j = 0; j < mEnemies.size(); ++j) {
-            if (j == i) continue;
-            const Enemy& other = mEnemies[j];
-            if (!other.alive) continue;
-            glm::vec3 delta = e.pos - other.pos;
-            delta.y = 0.0f;
-            const float d = glm::length(delta);
-            const float minDist = mParams.enemyRadius * 2.4f;
-            if (d > 1.0e-4f && d < minDist) {
-                e.pos += (delta / d) * ((minDist - d) * 0.5f);
-            }
-        }
-        e.pos.y = 0.0f;
-    }
-
-    // 保持场上敌人数量
-    int aliveCount = 0;
-    for (const Enemy& e : mEnemies) {
-        if (e.alive) ++aliveCount;
-    }
-    if (aliveCount < mParams.aliveEnemyTarget) {
-        mSpawnTimer -= dt;
-        if (mSpawnTimer <= 0.0f) {
-            spawnEnemy(aliveCount);
-            mSpawnTimer = 1.2f;
-        }
-    }
-    trimCorpses();
-}
-
 void Game::updateFx(float dt) {
     mHitmarkerTime = glm::max(0.0f, mHitmarkerTime - dt);
     if (mHitmarkerTime <= 0.0f) mHitmarkerKill = false;
+    mCardFlash = glm::max(0.0f, mCardFlash - dt);
+    mBannerTimer = glm::max(0.0f, mBannerTimer - dt);
 
     for (TracerFx& t : mTracers) t.time += dt;
     mTracers.erase(std::remove_if(mTracers.begin(), mTracers.end(),
@@ -791,6 +993,9 @@ void Game::updateFx(float dt) {
                       mExplosions.end());
 }
 
+// ============================================================================
+//  主循环
+// ============================================================================
 void Game::update(float dt, const GameInput& input) {
     ++mFrameIndex;
     dt = glm::clamp(dt, 0.0f, 0.05f);
@@ -801,14 +1006,20 @@ void Game::update(float dt, const GameInput& input) {
         return;
     }
 
-    if (mDemoFinished || !mPlayer.alive) {
+    // 三选一打开时战斗完全暂停，只接受选卡输入
+    if (mCardOpen) {
+        if (input.cardChoice >= 0) chooseCard(input.cardChoice);
+        updateCamera();
+        return;
+    }
+
+    if (!mPlayer.alive || mVictory) {
         updateCamera();
         return;
     }
 
     mElapsed += dt;
-    mDemoTimer = glm::max(0.0f, mDemoTimer - dt);
-    if (mDemoTimer <= 0.0f) mDemoFinished = true;
+    mRoomElapsed += dt;
 
     mPlayer.yawDeg += input.look.x;
     mPlayer.pitchDeg = clampPitch(mPlayer.pitchDeg + input.look.y);
@@ -830,21 +1041,447 @@ void Game::update(float dt, const GameInput& input) {
         }
         if (target) {
             const glm::vec3 eye = mCamera.position;
-            const glm::vec3 aim = target->pos + glm::vec3(0.0f, 1.15f, 0.0f);
+            const glm::vec3 aim = target->pos + glm::vec3(0.0f, 1.15f * target->scale, 0.0f);
             const glm::vec3 delta = aim - eye;
             const float len = glm::length(delta);
             const float desiredYaw = glm::degrees(std::atan2(delta.x, -delta.z));
-            const float desiredPitch = glm::degrees(std::asin(glm::clamp(delta.y / glm::max(len, 0.001f), -1.0f, 1.0f)));
+            const float desiredPitch =
+                glm::degrees(std::asin(glm::clamp(delta.y / glm::max(len, 0.001f), -1.0f, 1.0f)));
             mPlayer.yawDeg = desiredYaw;
-            mPlayer.pitchDeg = clampPitch(desiredPitch - mWeapon.recoilPitch - mWeapon.punchPitch);
+            mPlayer.pitchDeg =
+                clampPitch(desiredPitch - mWeapons.recoilPitch - mWeapons.punchPitch);
             updateCamera();
         }
     }
 
-    updateWeapon(dt, input);
+    updateWeapons(dt, input);
     updateEnemies(dt);
+    updateRoom(dt);
 }
 
+// ============================================================================
+//  房间流程
+// ============================================================================
+const char* Game::roomName() const {
+    const auto& nodes = roomNodes();
+    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return "";
+    return nodes[static_cast<size_t>(mRoomIndex)].name;
+}
+
+bool Game::roomIsElite() const {
+    const auto& nodes = roomNodes();
+    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return false;
+    return nodes[static_cast<size_t>(mRoomIndex)].elite;
+}
+
+bool Game::roomIsBoss() const {
+    const auto& nodes = roomNodes();
+    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return false;
+    return nodes[static_cast<size_t>(mRoomIndex)].boss;
+}
+
+int Game::enemiesAlive() const {
+    int n = 0;
+    for (const Enemy& e : mEnemies) {
+        if (e.alive) ++n;
+    }
+    return n;
+}
+
+float Game::minTimeRemaining() const {
+    const auto& nodes = roomNodes();
+    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return 0.0f;
+    return glm::max(0.0f, nodes[static_cast<size_t>(mRoomIndex)].minTime - mRoomElapsed);
+}
+
+void Game::setBanner(const char* text, float seconds) {
+    mBannerText = text ? text : "";
+    mBannerTimer = seconds;
+}
+
+void Game::startRoom(int index) {
+    const auto& nodes = roomNodes();
+    mRoomIndex = std::clamp(index, 0, static_cast<int>(nodes.size()) - 1);
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    mZone = node.zone;
+
+    mRoomElapsed = 0.0f;
+    mWave = 0;
+    mWaveGap = 0.0f;
+    mReinforce = 0;
+    mWaveTotal = 0;
+
+    mEnemies.clear();
+    // 每房开局：回复 + 护盾
+    healPlayer(mMods.healPerRoom);
+    mPlayer.shield = mMods.shieldMax;
+
+    spawnWave(0);
+
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "节点 %d/%d · %s（%s）", mRoomIndex + 1, roomNodeCount(), node.name,
+                  zoneDef(mZone).name);
+    setBanner(buf, 3.0f);
+}
+
+void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
+    const EnemyArchetype& a = enemyArchetype(type);
+    const ZoneDef& z = zoneDef(mZone);
+    const bool boss = (type == EnemyType::Boss);
+
+    Enemy e;
+    e.type = type;
+    e.maxHp = boss ? a.hp : a.hp * z.hpMul;
+    e.hp = e.maxHp;
+    e.damage = a.damage * z.dmgMul;
+    e.speed = a.speed;
+    e.radius = a.radius;
+    e.attackRange = a.attackRange;
+    e.ranged = a.ranged;
+    e.xp = a.xp;
+    e.scale = a.scale;
+    e.color = a.color;
+    e.reinforce = reinforce;
+    e.pos = pos;
+    e.pos.y = 0.0f;
+    e.spawnAnim = 0.0f;
+    e.slot = static_cast<int>(mEnemies.size());
+    mRoom.resolveCircle(e.pos, e.radius);
+    mEnemies.push_back(e);
+}
+
+void Game::spawnWave(int wave) {
+    const auto& nodes = roomNodes();
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    const std::vector<SpawnEntry>& entries =
+        (wave == 1 && !node.waveB.empty()) ? node.waveB : node.waveA;
+
+    int total = 0;
+    for (const SpawnEntry& s : entries) total += s.count;
+    mWaveTotal = total;
+
+    int index = 0;
+    for (const SpawnEntry& entry : entries) {
+        for (int k = 0; k < entry.count; ++k, ++index) {
+            const glm::vec3 base = mRoom.enemySpawn(index % 2);
+            const float lateral = (index % 2 == 0) ? -1.0f : 1.0f;
+            glm::vec3 pos = base + glm::vec3(lateral * (0.9f + 0.55f * static_cast<float>(index % 3)), 0.0f,
+                                             static_cast<float>(index % 3) * 0.9f - 0.9f);
+            spawnEnemyAt(entry.type, pos, false);
+        }
+    }
+
+    if (wave == 1) setBanner("第二波 · 精英出现", 2.0f);
+}
+
+void Game::spawnReinforce() {
+    const auto& nodes = roomNodes();
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+
+    int added = 0;
+    int index = 0;
+    for (const SpawnEntry& entry : node.waveA) {
+        const int n = std::max(1, static_cast<int>(std::ceil(entry.count * mParams.reinforceRatio)));
+        for (int k = 0; k < n; ++k, ++index) {
+            const glm::vec3 base = mRoom.enemySpawn(index % 2);
+            const float lateral = (index % 2 == 0) ? -1.0f : 1.0f;
+            glm::vec3 pos = base + glm::vec3(lateral * (0.8f + 0.5f * static_cast<float>(index % 3)), 0.0f,
+                                             static_cast<float>(index % 3) * 0.9f - 0.9f);
+            spawnEnemyAt(entry.type, pos, true);
+            ++added;
+        }
+    }
+    mWaveTotal += added;
+    setBanner("警报：敌方增援", 2.0f);
+    if (mAudio) mAudio->play(Sfx::Alarm, 0.8f);
+}
+
+void Game::completeRoom() {
+    const auto& nodes = roomNodes();
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    if (node.boss) {
+        mVictory = true;
+        setBanner("通关！熔炉之核已被摧毁", 8.0f);
+        return;
+    }
+
+    if (mRoomIndex + 1 >= roomNodeCount()) return;
+
+    if (node.elite) {
+        healPlayer(mPlayer.maxHp * mParams.layerSupply);
+        if (mPlayer.maxHp > 0.0f) {
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "层间补给：回复 %d 生命", static_cast<int>(mPlayer.maxHp * mParams.layerSupply));
+            setBanner(buf, 2.0f);
+        }
+    }
+
+    const int next = mRoomIndex + 1;
+    const bool nextIsBoss = nodes[static_cast<size_t>(next)].boss;
+    if (nextIsBoss) healPlayer(mPlayer.maxHp * mParams.bossSupply);
+
+    startRoom(next);
+    if (nextIsBoss) setBanner("首领房 · 熔炉之核", 4.0f);
+}
+
+void Game::updateRoom(float dt) {
+    if (!mRoomsEnabled) return;
+    if (mVictory || !mPlayer.alive) return;
+
+    if (mWaveGap > 0.0f) {
+        mWaveGap -= dt;
+        if (mWaveGap <= 0.0f) {
+            mWaveGap = 0.0f;
+            mWave = 1;
+            spawnWave(1);
+        }
+        return;
+    }
+
+    if (enemiesAlive() > 0) return;
+
+    const auto& nodes = roomNodes();
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+
+    // 精英房：第一波清完，缓冲 1.5s 再出第二波
+    if (node.elite && mWave == 0 && !node.waveB.empty()) {
+        mWaveGap = mParams.waveGap;
+        setBanner("第一波已清 · 准备迎击精英", mParams.waveGap);
+        return;
+    }
+
+    // B3 护栏：清太快 → 补刷增援（经验 60%），最多 2 次
+    if (!node.boss && mRoomElapsed < node.minTime && mReinforce < mParams.maxReinforce) {
+        ++mReinforce;
+        spawnReinforce();
+        return;
+    }
+
+    completeRoom();
+}
+
+// ============================================================================
+//  经验 / 升级 / 三选一
+// ============================================================================
+void Game::addXp(float amount) {
+    if (amount <= 0.0f) return;
+    mXp += amount * mMods.xpMul;
+
+    while (mXp >= mXpNeed && mLevel < 99) {
+        mXp -= mXpNeed;
+        ++mLevel;
+        mXpNeed = xpNeedForLevel(mLevel, mParams);
+        ++mPendingCards;
+        mWeapons.unlocked = maxSlotsForLevel(mLevel, mParams);
+        if (mAudio) mAudio->play(Sfx::LevelUp, 0.7f);
+    }
+
+    if (mPendingCards > 0 && !mCardOpen) openCards();
+}
+
+void Game::openCards() {
+    if (mPendingCards <= 0) return;
+    mCards = rollCards();
+    mCardOpen = true;
+}
+
+CardChoice Game::debugMakeCard(const CardDef& def) {
+    CardChoice c;
+    c.kind = def.kind;
+    c.name = def.name;
+    c.desc = def.desc;
+    c.rarity = def.rarity;
+    c.def = &def;
+    return c;
+}
+
+std::vector<CardChoice> Game::buildWeaponCards() const {
+    std::vector<CardChoice> out;
+    for (int i = 0; i < kWeaponCount; ++i) {
+        const WeaponId id = static_cast<WeaponId>(i);
+        const WeaponDef def = weaponDef(id, mParams);
+
+        int ownedSlot = -1;
+        for (int s = 0; s < kMaxSlots; ++s) {
+            if (mWeapons.slots[s].weaponId == i) {
+                ownedSlot = s;
+                break;
+            }
+        }
+        // 满阶不再出（GDD v0.5 §4）
+        if (ownedSlot >= 0 && mWeapons.slots[ownedSlot].tier >= kMaxTier - 1) continue;
+
+        CardChoice c;
+        c.kind = CardKind::Weapon;
+        c.weaponId = i;
+        c.name = def.name;
+        c.targetSlot = ownedSlot;
+
+        if (ownedSlot >= 0) {
+            const int nextTier = mWeapons.slots[ownedSlot].tier + 1;
+            c.action = 1;
+            c.rarity = 2;
+            c.name += std::string(" ") + tierLabel(nextTier);
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "阶数 %s → %s：DPS ×%.2f", tierLabel(nextTier - 1), tierLabel(nextTier),
+                          kTierMul[nextTier] / kTierMul[nextTier - 1]);
+            c.desc = buf;
+        } else if (mWeapons.equipped < mWeapons.unlocked) {
+            c.action = 0;
+            c.rarity = 1;
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "占用空槽：基础 DPS %.0f（%s）", def.baseDps,
+                          def.area ? "群战" : "单体");
+            c.desc = buf;
+        } else {
+            c.action = 2;
+            c.rarity = 1;
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "替换当前最弱武器：基础 DPS %.0f（%s）", def.baseDps,
+                          def.area ? "群战" : "单体");
+            c.desc = buf;
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
+std::vector<CardChoice> Game::rollCards() {
+    std::vector<CardChoice> attrPool;
+    std::vector<CardChoice> mechPool;
+    std::vector<CardChoice> weaponPool = buildWeaponCards();
+    for (const CardDef& d : attrCards()) attrPool.push_back(debugMakeCard(d));
+    for (const CardDef& d : mechCards()) mechPool.push_back(debugMakeCard(d));
+
+    auto drawFrom = [this](std::vector<CardChoice>& pool) -> CardChoice {
+        const int idx = static_cast<int>(randomRange(0.0f, static_cast<float>(pool.size()) - 0.001f));
+        CardChoice c = pool[static_cast<size_t>(std::clamp(idx, 0, static_cast<int>(pool.size()) - 1))];
+        pool.erase(pool.begin() + std::clamp(idx, 0, static_cast<int>(pool.size()) - 1));
+        return c;
+    };
+    auto drawFallback = [&](std::vector<CardChoice>& pool) -> bool { return !pool.empty(); };
+
+    std::vector<CardChoice> out;
+    for (int i = 0; i < 3; ++i) {
+        // 权重：属性 50% / 武器 30% / 机制 20%
+        const float roll = randomRange(0.0f, 100.0f);
+        std::vector<CardChoice>* pool = &attrPool;
+        if (roll >= 50.0f && roll < 80.0f) pool = &weaponPool;
+        else if (roll >= 80.0f) pool = &mechPool;
+
+        if (!drawFallback(*pool)) {
+            if (!attrPool.empty()) pool = &attrPool;
+            else if (!weaponPool.empty()) pool = &weaponPool;
+            else if (!mechPool.empty()) pool = &mechPool;
+            else break;
+        }
+        out.push_back(drawFrom(*pool));
+    }
+
+    // 保底 1：有未解锁的空槽却没抽到武器卡 → 补一张
+    const bool hasWeapon = std::any_of(out.begin(), out.end(),
+                                       [](const CardChoice& c) { return c.kind == CardKind::Weapon; });
+    if (!hasWeapon && mWeapons.equipped < mWeapons.unlocked && !weaponPool.empty()) {
+        CardChoice c = drawFrom(weaponPool);
+        if (out.empty()) out.push_back(c);
+        else out.back() = c;
+    }
+
+    // 保底 2：三张全是属性 → 换一张机制，保证选择有类型差异
+    const bool allAttr = std::all_of(out.begin(), out.end(),
+                                     [](const CardChoice& c) { return c.kind == CardKind::Attr; });
+    if (allAttr && !mechPool.empty() && !out.empty()) out.back() = drawFrom(mechPool);
+
+    return out;
+}
+
+void Game::applyCard(const CardChoice& card) {
+    if (card.kind == CardKind::Weapon) {
+        const WeaponId wid = static_cast<WeaponId>(card.weaponId);
+        if (card.action == 1) {
+            for (int s = 0; s < kMaxSlots; ++s) {
+                if (mWeapons.slots[s].weaponId == card.weaponId) {
+                    mWeapons.slots[s].tier = std::min(kMaxTier - 1, mWeapons.slots[s].tier + 1);
+                    return;
+                }
+            }
+        }
+        int slot = -1;
+        if (card.action == 2) {
+            float worst = 1.0e9f;
+            for (int s = 0; s < mWeapons.unlocked; ++s) {
+                const WeaponSlot& ws = mWeapons.slots[s];
+                if (!ws.occupied()) continue;
+                const WeaponDef wd = weaponDef(static_cast<WeaponId>(ws.weaponId), mParams);
+                const float dps = wd.baseDps * kTierMul[std::clamp(ws.tier, 0, kMaxTier - 1)];
+                if (dps < worst) {
+                    worst = dps;
+                    slot = s;
+                }
+            }
+        } else {
+            for (int s = 0; s < mWeapons.unlocked; ++s) {
+                if (!mWeapons.slots[s].occupied()) {
+                    slot = s;
+                    break;
+                }
+            }
+        }
+        if (slot < 0) {
+            // 兜底：没有空槽也不是替换卡 → 找最低 DPS 的槽
+            float worst = 1.0e9f;
+            for (int s = 0; s < kMaxSlots; ++s) {
+                const WeaponSlot& ws = mWeapons.slots[s];
+                if (!ws.occupied()) continue;
+                const WeaponDef wd = weaponDef(static_cast<WeaponId>(ws.weaponId), mParams);
+                const float dps = wd.baseDps * kTierMul[std::clamp(ws.tier, 0, kMaxTier - 1)];
+                if (dps < worst) {
+                    worst = dps;
+                    slot = s;
+                }
+            }
+        }
+        if (slot >= 0) equipWeapon(slot, wid, 0);
+        return;
+    }
+
+    if (!card.def) return;
+    const CardEffect& e = card.def->effect;
+    mMods.dmgMul *= e.dmgMul;
+    mMods.rateMul *= e.rateMul;
+    mMods.critAdd += e.critAdd;
+    mMods.critMul += e.critMul;
+    mMods.accuracyMul *= e.accuracyMul;
+    if (e.maxHp > 0.0f) {
+        mPlayer.maxHp += e.maxHp;
+        healPlayer(e.maxHp);
+    }
+    mMods.healPerRoom += e.healPerRoom;
+    mMods.shieldMax += e.shieldMax;
+    mMods.dmgReduce = std::min(0.85f, mMods.dmgReduce + e.dmgReduce);
+    mMods.windowAdd += e.window;
+    mMods.xpMul *= e.xpMul;
+    if (e.lowHpDmg > 1.0f) mMods.lowHpDmg = std::max(mMods.lowHpDmg, e.lowHpDmg);
+    mMods.areaMul *= e.areaMul;
+    mMods.eliteMul *= e.eliteMul;
+}
+
+void Game::chooseCard(int index) {
+    if (!mCardOpen) return;
+    if (index < 0 || index >= static_cast<int>(mCards.size())) return;
+
+    applyCard(mCards[static_cast<size_t>(index)]);
+    ++mCardsTaken;
+    mCardFlash = 0.6f;
+    mCards.clear();
+    mCardOpen = false;
+    if (mPendingCards > 0) --mPendingCards;
+    if (mPendingCards > 0) openCards();
+}
+
+// ============================================================================
+//  场景
+// ============================================================================
 void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     out.opaque.clear();
     out.transparent.clear();
@@ -852,7 +1489,6 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     out.camera = mCamera;
     out.worldExtent = mRoom.worldExtent();
 
-    // 房间
     mRoom.buildRenderObjects(out.opaque);
 
     // 出生点 / 出怪点标记（透明）
@@ -880,17 +1516,17 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             const float windupT = (e.state == Enemy::State::Windup)
                                       ? glm::clamp(e.stateTime / glm::max(mParams.enemyWindup, 0.01f), 0.0f, 1.0f)
                                       : 0.0f;
-            glm::vec3 bodyColor(0.78f, 0.36f, 0.30f);
-            bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT);
+            glm::vec3 bodyColor = e.color;
+            bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
             if (e.hitFlash > 0.0f) bodyColor = glm::mix(bodyColor, glm::vec3(1.0f), 0.65f);
 
-            const float scale = 0.35f + 0.65f * e.spawnAnim;
+            const float scale = e.scale * (0.35f + 0.65f * e.spawnAnim);
             glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
 
             RenderObject body;
             body.mesh = &prims::cube();
             body.color = glm::vec4(bodyColor, 1.0f);
-            glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 0.95f, 0.0f));
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 0.95f * scale, 0.0f));
             m = m * rot;
             m = glm::scale(m, glm::vec3(0.66f, 1.5f, 0.48f) * scale);
             body.model = m;
@@ -899,11 +1535,24 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             RenderObject head;
             head.mesh = &prims::cube();
             head.color = glm::vec4(glm::vec3(bodyColor) * 1.12f, 1.0f);
-            glm::mat4 hm = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 1.86f, 0.0f));
+            glm::mat4 hm = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 1.86f * scale, 0.0f));
             hm = hm * rot;
             hm = glm::scale(hm, glm::vec3(0.38f, 0.36f, 0.38f) * scale);
             head.model = hm;
             out.opaque.push_back(head);
+
+            // 远程/精英的识别标记
+            if (e.ranged || e.type == EnemyType::Elite || e.type == EnemyType::Boss) {
+                RenderObject crest;
+                crest.mesh = &prims::cube();
+                const glm::vec3 crestColor =
+                    e.type == EnemyType::Boss ? glm::vec3(1.0f, 0.25f, 0.2f) : glm::vec3(1.0f, 0.85f, 0.35f);
+                crest.color = glm::vec4(crestColor, 0.9f);
+                crest.emissive = 0.8f;
+                crest.model = boxMatrix(e.pos + glm::vec3(0.0f, 2.25f * scale, 0.0f),
+                                        glm::vec3(0.22f, 0.10f, 0.22f) * std::max(scale, 0.6f));
+                out.transparent.push_back(crest);
+            }
 
             if (windupT > 0.0f) {
                 RenderObject ring;
@@ -911,9 +1560,8 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 ring.color = glm::vec4(1.0f, 0.34f, 0.16f, 0.16f + 0.42f * windupT);
                 ring.alpha = 0.16f + 0.42f * windupT;
                 ring.emissive = 0.6f;
-                const float radius = 1.4f + 2.2f * windupT;
-                ring.model = boxMatrix(glm::vec3(e.pos.x, 0.02f, e.pos.z),
-                                       glm::vec3(radius, 0.024f, radius));
+                const float radius = (1.4f + 2.2f * windupT) * std::max(e.scale, 0.8f);
+                ring.model = boxMatrix(glm::vec3(e.pos.x, 0.02f, e.pos.z), glm::vec3(radius, 0.024f, radius));
                 out.transparent.push_back(ring);
             }
         } else {
@@ -924,19 +1572,13 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 0.22f, 0.0f));
             m = m * glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
             m = m * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-            m = glm::scale(m, glm::vec3(0.66f, 0.42f, 1.5f));
+            m = glm::scale(m, glm::vec3(0.66f, 0.42f, 1.5f) * std::min(e.scale, 1.6f));
             corpse.model = m;
             out.opaque.push_back(corpse);
-
-            RenderObject head;
-            head.mesh = &prims::cube();
-            head.color = glm::vec4(0.42f, 0.33f, 0.30f, 1.0f);
-            head.model = boxMatrix(e.pos + glm::vec3(0.0f, 0.2f, -0.95f), glm::vec3(0.36f, 0.34f, 0.36f));
-            out.opaque.push_back(head);
         }
     }
 
-    // 视角模型：四把武器各自一套几何（不投影阴影）
+    // 视角模型：8 把武器各自的几何
     if (includeViewmodel) {
         const glm::vec3 fwd = mCamera.forward();
         const glm::vec3 right = mCamera.right();
@@ -947,15 +1589,15 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         basis[1] = glm::vec4(up, 0.0f);
         basis[2] = glm::vec4(fwd, 0.0f);
 
-        // 切枪时枪身下沉再抬起
-        const float raise = 1.0f - glm::clamp(mWeapon.switchTimer / 0.18f, 0.0f, 1.0f);
-        const float kick = mWeapon.muzzleTimer > 0.0f ? 0.035f : 0.0f;
+        const WeaponSlot& slot = mWeapons.slots[mWeapons.selected];
+        const float raise = 1.0f - glm::clamp(mWeapons.switchTimer / 0.18f, 0.0f, 1.0f);
+        const float kick = slot.muzzleTimer > 0.0f ? 0.035f : 0.0f;
         const glm::vec3 base =
             mCamera.position + fwd * (0.55f - kick) + right * 0.175f - up * (0.155f + 0.12f * raise);
 
-        const WeaponDef def = currentWeaponDef();
-        auto pushBox = [&](const glm::vec3& pos, const glm::vec3& size, const glm::vec4& color,
-                           float specular, bool transparent, float emissive) {
+        const WeaponDef def = activeWeaponDef();
+        auto pushBox = [&](const glm::vec3& pos, const glm::vec3& size, const glm::vec4& color, float specular,
+                           bool transparent, float emissive) {
             RenderObject obj;
             obj.mesh = &prims::cube();
             obj.color = color;
@@ -974,41 +1616,51 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             }
         };
 
-        switch (def.kind) {
-            case WeaponKind::Hitscan: {
-                pushBox(base, glm::vec3(0.075f, 0.09f, 0.50f), glm::vec4(0.20f, 0.21f, 0.24f, 1.0f), 0.5f,
-                        false, 0.0f);
+        const WeaponId wid = slot.occupied() ? static_cast<WeaponId>(slot.weaponId) : WeaponId::Rifle;
+        switch (wid) {
+            case WeaponId::Rifle:
+                pushBox(base, glm::vec3(0.075f, 0.09f, 0.50f), glm::vec4(0.20f, 0.21f, 0.24f, 1.0f), 0.5f, false,
+                        0.0f);
                 pushBox(base + up * 0.06f - fwd * 0.05f, glm::vec3(0.05f, 0.045f, 0.36f),
                         glm::vec4(0.33f, 0.34f, 0.37f, 1.0f), 0.7f, false, 0.0f);
-                if (mWeapon.muzzleTimer > 0.0f) {
+                if (slot.muzzleTimer > 0.0f) {
                     pushBox(base + fwd * 0.32f, glm::vec3(0.055f, 0.055f, 0.11f),
                             glm::vec4(1.0f, 0.78f, 0.32f, 0.85f), 0.0f, true, 1.2f);
                 }
                 break;
-            }
-            case WeaponKind::Explosive: {
-                // 炮：粗短炮身 + 炮口加粗 + 大团火光
-                pushBox(base - up * 0.02f, glm::vec3(0.15f, 0.17f, 0.46f), glm::vec4(0.21f, 0.27f, 0.23f, 1.0f),
-                        0.35f, false, 0.0f);
-                pushBox(base + fwd * 0.26f, glm::vec3(0.12f, 0.13f, 0.20f), glm::vec4(0.34f, 0.38f, 0.33f, 1.0f),
-                        0.5f, false, 0.0f);
-                if (mWeapon.muzzleTimer > 0.0f) {
-                    pushBox(base + fwd * 0.44f, glm::vec3(0.22f, 0.22f, 0.22f),
-                            glm::vec4(1.0f, 0.66f, 0.24f, 0.9f), 0.0f, true, 1.1f);
-                    pushBox(base + fwd * 0.40f, glm::vec3(0.34f, 0.34f, 0.10f),
-                            glm::vec4(1.0f, 0.85f, 0.45f, 0.55f), 0.0f, true, 1.0f);
+            case WeaponId::Pistol:
+                pushBox(base + up * 0.02f, glm::vec3(0.055f, 0.075f, 0.22f),
+                        glm::vec4(0.26f, 0.26f, 0.29f, 1.0f), 0.6f, false, 0.0f);
+                pushBox(base - up * 0.07f, glm::vec3(0.045f, 0.10f, 0.06f), glm::vec4(0.18f, 0.18f, 0.20f, 1.0f),
+                        0.3f, false, 0.0f);
+                if (slot.muzzleTimer > 0.0f) {
+                    pushBox(base + fwd * 0.14f, glm::vec3(0.05f, 0.05f, 0.08f),
+                            glm::vec4(1.0f, 0.85f, 0.45f, 0.8f), 0.0f, true, 1.1f);
                 }
                 break;
-            }
-            case WeaponKind::Melee: {
-                const float swing = glm::clamp(mWeapon.swingTimer / 0.22f, 0.0f, 1.0f);
+            case WeaponId::Shotgun:
+                pushBox(base, glm::vec3(0.11f, 0.10f, 0.52f), glm::vec4(0.30f, 0.22f, 0.17f, 1.0f), 0.4f, false,
+                        0.0f);
+                pushBox(base + fwd * 0.12f - up * 0.02f, glm::vec3(0.075f, 0.055f, 0.30f),
+                        glm::vec4(0.20f, 0.15f, 0.12f, 1.0f), 0.5f, false, 0.0f);
+                if (slot.muzzleTimer > 0.0f) {
+                    pushBox(base + fwd * 0.36f, glm::vec3(0.14f, 0.12f, 0.14f),
+                            glm::vec4(1.0f, 0.70f, 0.35f, 0.85f), 0.0f, true, 1.2f);
+                }
+                break;
+            case WeaponId::Laser:
+                pushBox(base + up * 0.03f, glm::vec3(0.055f, 0.075f, 0.62f),
+                        glm::vec4(0.22f, 0.30f, 0.42f, 1.0f), 0.5f, false, 0.0f);
+                pushBox(base + fwd * 0.33f + up * 0.03f, glm::vec3(0.05f, 0.05f, 0.14f),
+                        glm::vec4(0.35f, 0.92f, 1.0f, 1.0f), 0.2f, false, 1.2f);
+                break;
+            case WeaponId::Blade: {
+                const float swing = glm::clamp(slot.swingTimer / 0.22f, 0.0f, 1.0f);
                 const float sweep = 1.0f - swing;
                 const glm::vec3 hand = mCamera.position + fwd * 0.45f + right * (0.18f - 0.12f * sweep) -
                                        up * (0.19f + 0.10f * raise);
-                // 刀柄
                 pushBox(hand, glm::vec3(0.05f, 0.06f, 0.18f), glm::vec4(0.17f, 0.15f, 0.13f, 1.0f), 0.2f, false,
                         0.0f);
-                // 刀身：绕相机上轴横扫
                 const float yawRad = glm::radians(52.0f - 104.0f * sweep);
                 RenderObject blade;
                 blade.mesh = &prims::cube();
@@ -1024,7 +1676,6 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 blade.model = bm;
                 out.opaque.push_back(blade);
 
-                // 挥砍残影：三道低透明度弧面
                 if (swing > 0.0f) {
                     for (int k = 0; k < 3; ++k) {
                         const float a = yawRad + glm::radians(18.0f * static_cast<float>(k + 1));
@@ -1046,17 +1697,37 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 }
                 break;
             }
-            case WeaponKind::Beam: {
-                // 激光枪：细长枪身 + 青色发射口
-                pushBox(base + up * 0.03f, glm::vec3(0.055f, 0.075f, 0.62f), glm::vec4(0.22f, 0.30f, 0.42f, 1.0f),
-                        0.5f, false, 0.0f);
-                pushBox(base + fwd * 0.33f + up * 0.03f, glm::vec3(0.05f, 0.05f, 0.14f),
-                        glm::vec4(0.35f, 0.92f, 1.0f, 1.0f), 0.2f, false, 1.2f);
-                pushBox(base + fwd * 0.34f + up * 0.03f, glm::vec3(0.09f, 0.09f, 0.03f),
-                        glm::vec4(0.35f, 0.92f, 1.0f, 0.35f), 0.0f, true, 1.0f);
+            case WeaponId::Tesla:
+                pushBox(base, glm::vec3(0.06f, 0.07f, 0.40f), glm::vec4(0.20f, 0.24f, 0.34f, 1.0f), 0.5f, false,
+                        0.0f);
+                for (int k = 0; k < 3; ++k) {
+                    pushBox(base + fwd * (0.10f + 0.07f * static_cast<float>(k)),
+                            glm::vec3(0.10f, 0.10f, 0.02f), glm::vec4(0.55f, 0.85f, 1.0f, 0.75f), 0.0f, true, 1.0f);
+                }
+                break;
+            case WeaponId::Grenade:
+                pushBox(base - up * 0.02f, glm::vec3(0.15f, 0.17f, 0.46f),
+                        glm::vec4(0.21f, 0.27f, 0.23f, 1.0f), 0.35f, false, 0.0f);
+                pushBox(base + fwd * 0.26f, glm::vec3(0.12f, 0.13f, 0.20f),
+                        glm::vec4(0.34f, 0.38f, 0.33f, 1.0f), 0.5f, false, 0.0f);
+                if (slot.muzzleTimer > 0.0f) {
+                    pushBox(base + fwd * 0.44f, glm::vec3(0.22f, 0.22f, 0.22f),
+                            glm::vec4(1.0f, 0.66f, 0.24f, 0.9f), 0.0f, true, 1.1f);
+                }
+                break;
+            case WeaponId::Drone: {
+                // 无人机悬浮在右前方，机体随开火轻微后坐
+                const glm::vec3 pos = base + right * 0.10f + up * 0.12f + fwd * (0.10f - kick * 2.0f);
+                pushBox(pos, glm::vec3(0.14f, 0.09f, 0.14f), glm::vec4(0.28f, 0.34f, 0.30f, 1.0f), 0.6f, false,
+                        0.0f);
+                pushBox(pos + fwd * 0.09f, glm::vec3(0.06f, 0.05f, 0.06f),
+                        glm::vec4(0.62f, 1.0f, 0.78f, 1.0f), 0.2f, false, 1.2f);
                 break;
             }
+            case WeaponId::Count:
+                break;
         }
+        (void)def;
     }
 
     // 对比场景用的静态展示假人
@@ -1083,7 +1754,6 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         head.model = hm;
         out.opaque.push_back(head);
 
-        // 显示用底座
         RenderObject base;
         base.mesh = &prims::cylinder();
         base.color = glm::vec4(0.30f, 0.32f, 0.35f, 1.0f);
@@ -1105,16 +1775,16 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         out.transparent.push_back(tracer);
     }
 
-    // 激光光束：外发光 + 高亮核心
-    if (mWeapon.beamActive) {
+    // 光束：外发光 + 高亮核心
+    for (const BeamFx& beam : mBeams) {
         const float pulse = 0.85f + 0.15f * std::sin(mElapsed * 46.0f);
         RenderObject glow;
         glow.mesh = &prims::cube();
-        glow.color = glm::vec4(0.30f, 0.85f, 1.0f, 0.20f * pulse);
+        glow.color = glm::vec4(beam.color, 0.20f * pulse);
         glow.alpha = 0.20f * pulse;
         glow.emissive = 1.0f;
         glow.castShadow = false;
-        glow.model = segmentMatrix(mWeapon.beamStart, mWeapon.beamEnd, 0.075f);
+        glow.model = segmentMatrix(beam.a, beam.b, 0.075f);
         out.transparent.push_back(glow);
 
         RenderObject core;
@@ -1123,11 +1793,11 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         core.alpha = 0.92f;
         core.emissive = 1.5f;
         core.castShadow = false;
-        core.model = segmentMatrix(mWeapon.beamStart, mWeapon.beamEnd, 0.022f);
+        core.model = segmentMatrix(beam.a, beam.b, 0.022f);
         out.transparent.push_back(core);
     }
 
-    // 炮的爆炸：中心火团 + 地面冲击波
+    // 爆炸：中心火团 + 地面冲击波
     for (const ExplosionFx& e : mExplosions) {
         const float t = glm::clamp(e.time / e.life, 0.0f, 1.0f);
         const float alpha = 1.0f - t;

@@ -30,6 +30,7 @@ struct UiActions {
     bool requestToggleToon = false;
     int requestCompareDistance = 0;
     bool requestExitCompare = false;
+    int requestCardChoice = -1;
     PowerTier requestTier = PowerTier::Base;
     bool requestTierApply = false;
     int requestWeapon = -1;   // 面板里点武器按钮
@@ -47,8 +48,15 @@ public:
 
     bool wantsMouse() const;
 
+    // 三选一面板里点击卡片的返回值（-1 = 没点）
+    int cardChoice() const { return mCardChoice; }
+    void clearCardChoice() { mCardChoice = -1; }
+
 private:
+    void drawCardPanel(Game& game, const UiContext& ctx);
+
     float mScale = 1.0f;
+    int mCardChoice = -1;
 };
 
 } // namespace kese

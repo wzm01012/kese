@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V0 灰盒启动完成：30x20m 房间 / 4 把武器（步枪·炮·刀·激光枪）/ 3 个假人 / 60 秒 demo");
+    kese::logInfo("V1 循环启动完成：30x20m 房间 / 6 武器槽 / 8 把武器 / 19 节点 / 升级三选一");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

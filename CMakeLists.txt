@@ -51,6 +51,7 @@ set(KESE_SOURCES
     src/gfx/ShadowMap.cpp
     src/gfx/Pipeline.cpp
     src/game/Room.cpp
+    src/game/Run.cpp
     src/game/Weapon.cpp
     src/game/Game.cpp
     src/ui/Ui.cpp

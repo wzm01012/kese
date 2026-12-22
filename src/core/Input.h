@@ -29,6 +29,8 @@ enum class Action {
     Weapon2,
     Weapon3,
     Weapon4,
+    Weapon5,
+    Weapon6,
     SafeToggle,
     Count
 };

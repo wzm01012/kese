@@ -383,7 +383,7 @@ bool App::saveScreenshot(const std::string& path) {
 }
 
 int App::runDemo() {
-    logInfo("操作：WASD 移动 · 鼠标左键射击 · 1-4 / 滚轮 换武器 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · F9 兼容渲染 · Enter 重开 · Esc 释放鼠标 · F10 退出");
+    logInfo("操作：WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · F9 兼容渲染 · Enter 重开 · Esc 释放鼠标 · F10 退出");
 
     int frameNo = 0;
     int probeCount = 0;
@@ -471,20 +471,29 @@ int App::runDemo() {
                         (mInput.down(Action::Left) ? 1.0f : 0.0f);
             gi.move.y = (mInput.down(Action::Forward) ? 1.0f : 0.0f) -
                         (mInput.down(Action::Back) ? 1.0f : 0.0f);
-            gi.fire = mInput.down(Action::Fire);
+            gi.fire = mInput.down(Action::Fire) && !mGame->cardOpen();
             gi.dash = mInput.pressed(Action::Dash);
             gi.reload = mInput.pressed(Action::Reload);
             gi.restart = mInput.pressed(Action::Restart);
 
-            // 武器切换：1-4 直选，滚轮循环（滚轮上 = 上一把）
-            if (mInput.pressed(Action::Weapon1)) gi.weaponSwitch = 0;
-            else if (mInput.pressed(Action::Weapon2)) gi.weaponSwitch = 1;
-            else if (mInput.pressed(Action::Weapon3)) gi.weaponSwitch = 2;
-            else if (mInput.pressed(Action::Weapon4)) gi.weaponSwitch = 3;
-
-            const int scroll = mInput.scrollSteps();
-            if (scroll > 0) gi.weaponCycle = -1;
-            else if (scroll < 0) gi.weaponCycle = 1;
+            if (mGame->cardOpen()) {
+                // 三选一：1/2/3 选卡，不吃武器切换
+                if (mInput.pressed(Action::Weapon1)) gi.cardChoice = 0;
+                else if (mInput.pressed(Action::Weapon2)) gi.cardChoice = 1;
+                else if (mInput.pressed(Action::Weapon3)) gi.cardChoice = 2;
+            } else {
+                // 武器槽：1-6 直选，滚轮在已装备槽之间循环（滚轮上 = 上一槽）
+                for (int i = 0; i < kMaxSlots; ++i) {
+                    const Action key = static_cast<Action>(static_cast<int>(Action::Weapon1) + i);
+                    if (mInput.pressed(key)) {
+                        gi.weaponSwitch = i;
+                        break;
+                    }
+                }
+                const int scroll = mInput.scrollSteps();
+                if (scroll > 0) gi.weaponCycle = -1;
+                else if (scroll < 0) gi.weaponCycle = 1;
+            }
         }
         mAudio.setMuted(!mParams.audio);
         if (!mCompareMode) {
@@ -521,6 +530,12 @@ int App::runDemo() {
         if (actions.requestCompareDistance > 0) setCompareMode(true, actions.requestCompareDistance);
         if (actions.requestExitCompare) setCompareMode(false, mCompareDistance);
         if (actions.requestWeapon >= 0) mGame->debugSwitchWeapon(actions.requestWeapon);
+        // 三选一：面板按钮或 HUD 上的卡片点击
+        if (actions.requestCardChoice >= 0) mGame->chooseCard(actions.requestCardChoice);
+        if (mUi.cardChoice() >= 0) {
+            mGame->chooseCard(mUi.cardChoice());
+            mUi.clearCardChoice();
+        }
 
         renderFrame(fbW, fbH);
 
@@ -589,12 +604,12 @@ int App::runStability(float seconds) {
         gi.move.x = std::sin(elapsed * 0.9f);
         gi.move.y = std::cos(elapsed * 0.63f);
         gi.dash = std::fmod(elapsed, 1.35f) < dt;
-        // 每 8 秒换一把武器：稳定性测试同时覆盖四把武器的开火/换弹/过热路径
-        gi.weaponSwitch = static_cast<int>(elapsed / 8.0f) % kWeaponCount;
-        if (mGame->demoFinished() || !mGame->player().alive) {
-            gi.restart = true;
-        }
+        // 每 6 秒换一个槽：稳定性测试覆盖 8 把武器的自动/手动开火、换弹、过热
+        gi.weaponSwitch = static_cast<int>(elapsed / 6.0f) % kMaxSlots;
+        if (mGame->runOver()) gi.restart = true;
         mGame->update(dt, gi);
+        // 三选一：自动选第一张，保证稳定性测试能跑完整个成长循环
+        if (mGame->cardOpen()) mGame->chooseCard(0);
 
         int fbW = 0;
         int fbH = 0;

@@ -12,6 +12,11 @@ enum class Sfx {
     Hit,
     Overheat,
     Switch,
+    Shotgun,    // 霰弹枪
+    Tesla,      // 电磁枪
+    Drone,      // 无人机
+    LevelUp,    // 升级
+    Alarm,      // 增援警报
     Count
 };
 

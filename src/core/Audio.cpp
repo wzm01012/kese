@@ -142,6 +142,61 @@ std::vector<float> makeHitTick() {
     return out;
 }
 
+// 电磁枪：60 Hz 调制的锯齿噪声，像电弧放电
+std::vector<float> makeBuzz() {
+    const int n = static_cast<int>(0.16f * kSampleRate);
+    std::vector<float> out(static_cast<size_t>(n), 0.0f);
+    unsigned s = 0x7E51Au;
+    float prev = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        s = s * 1664525u + 1013904223u;
+        const float noise = static_cast<float>((s >> 8) & 0xFFFFu) / 32768.0f - 1.0f;
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float mod = std::sin(2.0f * kPi * 60.0f * t) > 0.0f ? 1.0f : 0.25f;
+        const float bright = noise - prev * 0.85f;
+        prev = noise;
+        const float env = std::exp(-16.0f * t) * std::min(1.0f, t * 400.0f);
+        out[static_cast<size_t>(i)] = bright * mod * env * 0.7f;
+    }
+    fadeEdges(out);
+    return out;
+}
+
+// 升级：上行的三音提示
+std::vector<float> makeChime() {
+    const int n = static_cast<int>(0.45f * kSampleRate);
+    std::vector<float> out(static_cast<size_t>(n), 0.0f);
+    const float notes[3] = {523.25f, 659.25f, 880.0f};
+    for (int k = 0; k < 3; ++k) {
+        const int start = static_cast<int>(static_cast<float>(k) * 0.10f * static_cast<float>(kSampleRate));
+        const int len = static_cast<int>(0.30f * static_cast<float>(kSampleRate));
+        for (int i = 0; i < len && start + i < n; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+            const float env = std::exp(-9.0f * t) * std::min(1.0f, t * 250.0f);
+            out[static_cast<size_t>(start + i)] += std::sin(2.0f * kPi * notes[k] * t) * env * 0.32f;
+        }
+    }
+    fadeEdges(out);
+    return out;
+}
+
+// 增援警报：两声下行方波
+std::vector<float> makeAlarm() {
+    const int n = static_cast<int>(0.55f * kSampleRate);
+    std::vector<float> out(static_cast<size_t>(n), 0.0f);
+    float phase = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float u = static_cast<float>(i) / static_cast<float>(n);
+        const float freq = (std::fmod(t, 0.27f) < 0.135f) ? 760.0f : 520.0f;
+        phase += 2.0f * kPi * freq / static_cast<float>(kSampleRate);
+        const float square = std::sin(phase) >= 0.0f ? 1.0f : -1.0f;
+        out[static_cast<size_t>(i)] = square * 0.16f * (1.0f - u) * std::min(1.0f, t * 300.0f);
+    }
+    fadeEdges(out);
+    return out;
+}
+
 } // namespace
 
 struct AudioSystem::Impl {
@@ -215,6 +270,11 @@ bool AudioSystem::init() {
     impl->samples[static_cast<size_t>(Sfx::Hit)] = makeHitTick();
     impl->samples[static_cast<size_t>(Sfx::Overheat)] = makeOverheat();
     impl->samples[static_cast<size_t>(Sfx::Switch)] = makeClick();
+    impl->samples[static_cast<size_t>(Sfx::Shotgun)] = makeImpact(0.22f, 20.0f, 95.0f, 0.80f, 0x2468u);
+    impl->samples[static_cast<size_t>(Sfx::Tesla)] = makeBuzz();
+    impl->samples[static_cast<size_t>(Sfx::Drone)] = makeImpact(0.07f, 88.0f, 420.0f, 0.30f, 0x1357u);
+    impl->samples[static_cast<size_t>(Sfx::LevelUp)] = makeChime();
+    impl->samples[static_cast<size_t>(Sfx::Alarm)] = makeAlarm();
 
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_f32;
@@ -235,7 +295,7 @@ bool AudioSystem::init() {
         return false;
     }
     impl->ready = true;
-    logInfo("音频就绪：%d Hz 单声道程序化音效（步枪/炮/刀/激光/命中/过热）", kSampleRate);
+    logInfo("音频就绪：%d Hz 单声道程序化音效（8 把武器 + 命中/过热/升级/警报）", kSampleRate);
     return true;
 }
 

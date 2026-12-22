@@ -33,6 +33,8 @@ constexpr KeyPair kKeys[] = {
     {GLFW_KEY_2, GLFW_KEY_UNKNOWN},           // Weapon2
     {GLFW_KEY_3, GLFW_KEY_UNKNOWN},           // Weapon3
     {GLFW_KEY_4, GLFW_KEY_UNKNOWN},           // Weapon4
+    {GLFW_KEY_5, GLFW_KEY_UNKNOWN},           // Weapon5
+    {GLFW_KEY_6, GLFW_KEY_UNKNOWN},           // Weapon6
     {GLFW_KEY_F9, GLFW_KEY_UNKNOWN},          // SafeToggle（兼容渲染）
 };
 

@@ -19,7 +19,7 @@ struct GameParams {
     int   magSize        = 24;
     float reloadTime     = 1.1f;
     float spreadDeg      = 0.9f;
-    float playerMaxHp    = 100.0f;
+    float playerMaxHp    = 190.0f;   // GDD v0.5：三层生命 ×4.40 的基准
     float dashCooldown   = 1.0f;
     float dashInvuln     = 0.25f;
     float dashDuration   = 0.16f;
@@ -42,28 +42,40 @@ struct GameParams {
     float demoLength     = 60.0f;
     int   aliveEnemyTarget = 3;
 
-    // —— 武器：炮 / 刀 / 激光枪（步枪沿用上面「单发伤害 / 射速 / 后坐力 / 弹匣 / 换弹 / 散布」）——
-    // 炮：低射速、高伤害、范围爆炸、弹药少、换弹慢
-    float cannonDamage        = 50.0f;
-    float cannonFireRate      = 0.9f;
-    int   cannonMagSize       = 4;
-    float cannonReloadTime    = 2.6f;
-    float cannonSpreadDeg     = 1.1f;
-    float cannonRecoilKickDeg = 2.1f;
-    float cannonSplashDamage  = 26.0f;   // 爆心边缘伤害，按距离线性衰减到 35%
-    float cannonSplashRadius  = 3.4f;
-    // 刀：近战、短距离、快速、不耗弹药（只有挥砍冷却）
-    float knifeDamage   = 22.0f;
-    float knifeFireRate = 2.0f;
-    float knifeRange    = 2.4f;
-    float knifeArcDeg   = 60.0f;
+    // —— 武器：榴弹 / 振动刀 / 激光枪（步枪沿用上面「单发伤害 / 射速 / 后坐力 / 弹匣 / 换弹 / 散布」）——
+    // 榴弹发射器：低射速、高伤害、范围爆炸、弹药少、换弹慢
+    float grenadeDamage        = 62.0f;
+    float grenadeFireRate      = 1.1f;
+    int   grenadeMagSize       = 4;
+    float grenadeReloadTime    = 2.6f;
+    float grenadeSpreadDeg     = 1.1f;
+    float grenadeRecoilKickDeg = 2.1f;
+    float grenadeSplashDamage  = 26.0f;   // 爆心边缘伤害，按距离线性衰减到 35%
+    float grenadeSplashRadius  = 3.4f;
+    // 振动刀：近战、短距离、快速、不耗弹药（只有挥砍冷却）
+    float bladeDamage   = 30.0f;
+    float bladeFireRate = 2.0f;
+    float bladeRange    = 2.6f;
+    float bladeArcDeg   = 65.0f;
     // 激光枪：持续光束、能量条、过热锁死，不能无限扫射
-    float laserDps           = 55.0f;
+    float laserDps           = 77.0f;
     float laserEnergyMax     = 100.0f;
-    float laserEnergyDrain   = 24.0f;   // 每秒耗能 → 满能量 4.17s 喷射
-    float laserEnergyRecover = 24.0f;   // 每秒回能
-    float laserOverheatLock  = 0.9f;    // 过热后强制停机
+    float laserEnergyDrain   = 30.0f;   // 每秒耗能 → 满能量 3.33s 喷射
+    float laserEnergyRecover = 26.0f;   // 每秒回能
+    float laserOverheatLock  = 0.8f;    // 过热后强制停机
     float laserRange         = 45.0f;
+
+    // —— 成长循环（GDD v0.5 B 方案）——
+    int   startSlots      = 2;      // LV1 起手槽数；每 3 级 +1，LV13 满 6
+    int   tierCap         = 3;      // T1–T3 封顶
+    float xpBase          = 70.0f;  // 升级所需经验 = xpBase + xpPerLevel × (等级-1)
+    float xpPerLevel      = 12.0f;
+    float reinforceXpMul  = 0.60f;  // 增援经验只给 60%
+    float layerSupply     = 0.32f;  // 精英房通关后层间补给（生命上限比例）
+    float bossSupply      = 0.40f;  // 首领房前补给
+    float waveGap         = 1.5f;   // 精英房两波之间的缓冲
+    int   maxReinforce    = 2;      // 单房最多补刷次数
+    float reinforceRatio  = 0.5f;   // 补刷编制比例
 
     // —— 音频 ——
     bool  audio           = true;    // 程序化音效（无音频设备时自动静音）
