@@ -29,6 +29,10 @@ constexpr KeyPair kKeys[] = {
     {GLFW_KEY_ENTER, GLFW_KEY_UNKNOWN},       // Restart
     {GLFW_KEY_F10, GLFW_KEY_UNKNOWN},         // Quit
     {GLFW_KEY_ESCAPE, GLFW_KEY_UNKNOWN},      // Cancel
+    {GLFW_KEY_1, GLFW_KEY_UNKNOWN},           // Weapon1
+    {GLFW_KEY_2, GLFW_KEY_UNKNOWN},           // Weapon2
+    {GLFW_KEY_3, GLFW_KEY_UNKNOWN},           // Weapon3
+    {GLFW_KEY_4, GLFW_KEY_UNKNOWN},           // Weapon4
 };
 
 } // namespace
@@ -46,6 +50,10 @@ void Input::latchMousePress(int button) {
     if (button >= 0 && button < 8) mPendingMousePress[button] = true;
 }
 
+void Input::latchScroll(double dy) {
+    mScrollAccum += dy;
+}
+
 namespace {
 void keyCallbackThunk(GLFWwindow* window, int key, int scancode, int action, int mods) {
     (void)scancode;
@@ -61,6 +69,12 @@ void mouseButtonCallbackThunk(GLFWwindow* window, int button, int action, int mo
     auto* self = static_cast<Input*>(glfwGetWindowUserPointer(window));
     if (self) self->latchMousePress(button);
 }
+
+void scrollCallbackThunk(GLFWwindow* window, double xoffset, double yoffset) {
+    (void)xoffset;
+    auto* self = static_cast<Input*>(glfwGetWindowUserPointer(window));
+    if (self) self->latchScroll(yoffset);
+}
 } // namespace
 
 void Input::init(GLFWwindow* window) {
@@ -72,9 +86,12 @@ void Input::init(GLFWwindow* window) {
     mPendingPress.fill(false);
     mMouseJustPressed.fill(false);
     mPendingMousePress.fill(false);
+    mScrollAccum = 0.0;
+    mScrollSteps = 0;
     glfwSetWindowUserPointer(window, this);
     glfwSetKeyCallback(window, keyCallbackThunk);
     glfwSetMouseButtonCallback(window, mouseButtonCallbackThunk);
+    glfwSetScrollCallback(window, scrollCallbackThunk);
 }
 
 void Input::setMouseCaptured(bool captured) {
@@ -121,6 +138,17 @@ void Input::newFrame(bool blockMouseButtons) {
         mPressed[i] = (mKeys[i] && !mPrevKeys[i]) || mPendingPress[i];
         mReleased[i] = !mKeys[i] && mPrevKeys[i];
         mPendingPress[i] = false;
+    }
+
+    // 滚轮按整格取用，余量留到下一帧（触控板会产生小数增量）
+    mScrollSteps = 0;
+    while (mScrollAccum >= 1.0) {
+        ++mScrollSteps;
+        mScrollAccum -= 1.0;
+    }
+    while (mScrollAccum <= -1.0) {
+        --mScrollSteps;
+        mScrollAccum += 1.0;
     }
 
     double x = 0.0;

@@ -42,6 +42,32 @@ struct GameParams {
     float demoLength     = 60.0f;
     int   aliveEnemyTarget = 3;
 
+    // —— 武器：炮 / 刀 / 激光枪（步枪沿用上面「单发伤害 / 射速 / 后坐力 / 弹匣 / 换弹 / 散布」）——
+    // 炮：低射速、高伤害、范围爆炸、弹药少、换弹慢
+    float cannonDamage        = 50.0f;
+    float cannonFireRate      = 0.9f;
+    int   cannonMagSize       = 4;
+    float cannonReloadTime    = 2.6f;
+    float cannonSpreadDeg     = 1.1f;
+    float cannonRecoilKickDeg = 2.1f;
+    float cannonSplashDamage  = 26.0f;   // 爆心边缘伤害，按距离线性衰减到 35%
+    float cannonSplashRadius  = 3.4f;
+    // 刀：近战、短距离、快速、不耗弹药（只有挥砍冷却）
+    float knifeDamage   = 22.0f;
+    float knifeFireRate = 2.0f;
+    float knifeRange    = 2.4f;
+    float knifeArcDeg   = 60.0f;
+    // 激光枪：持续光束、能量条、过热锁死，不能无限扫射
+    float laserDps           = 55.0f;
+    float laserEnergyMax     = 100.0f;
+    float laserEnergyDrain   = 24.0f;   // 每秒耗能 → 满能量 4.17s 喷射
+    float laserEnergyRecover = 24.0f;   // 每秒回能
+    float laserOverheatLock  = 0.9f;    // 过热后强制停机
+    float laserRange         = 45.0f;
+
+    // —— 音频 ——
+    bool  audio           = true;    // 程序化音效（无音频设备时自动静音）
+
     // —— 渲染 ——
     bool  toonShading     = true;
     float outlineWidthPx  = 1.5f;

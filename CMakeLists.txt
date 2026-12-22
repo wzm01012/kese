@@ -42,6 +42,7 @@ target_link_libraries(imgui PUBLIC ${KESE_GLFW_TARGET} OpenGL::GL)
 # ---------- 游戏本体 ----------
 set(KESE_SOURCES
     src/main.cpp
+    src/core/Audio.cpp
     src/core/Input.cpp
     src/gfx/Shader.cpp
     src/gfx/Mesh.cpp
@@ -49,6 +50,7 @@ set(KESE_SOURCES
     src/gfx/ShadowMap.cpp
     src/gfx/Pipeline.cpp
     src/game/Room.cpp
+    src/game/Weapon.cpp
     src/game/Game.cpp
     src/ui/Ui.cpp
     src/app/App.cpp
@@ -60,12 +62,16 @@ add_executable(kese_v0 ${KESE_SOURCES})
 target_include_directories(kese_v0 PRIVATE
     src
     third_party/glad/include
+    third_party/miniaudio
     third_party/stb
     ${GLM_INCLUDE_DIR}
 )
 target_link_libraries(kese_v0 PRIVATE glad imgui ${KESE_GLFW_TARGET} OpenGL::GL)
 if(UNIX)
     target_link_libraries(kese_v0 PRIVATE m pthread dl)
+elseif(WIN32)
+    # miniaudio 的 WASAPI/WinMM 后端
+    target_link_libraries(kese_v0 PRIVATE ole32 uuid winmm)
 endif()
 
 # 运行期资源：shader 与字体复制到可执行文件旁边

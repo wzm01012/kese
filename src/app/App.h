@@ -1,6 +1,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include "core/Audio.h"
 #include "core/Input.h"
 #include "core/Params.h"
 #include "game/Game.h"
@@ -59,6 +60,7 @@ private:
     Pipeline mPipeline;
     Ui mUi;
     Input mInput;
+    AudioSystem mAudio;
 
     bool mCompareMode = false;
     int mCompareDistance = 5;

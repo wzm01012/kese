@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
         kese::logInfo("已按命令行关闭阴影（调试）");
     }
 
-    kese::logInfo("V0 灰盒启动完成：30x20m 房间 / 自动步枪 / 3 个假人 / 60 秒 demo");
+    kese::logInfo("V0 灰盒启动完成：30x20m 房间 / 4 把武器（步枪·炮·刀·激光枪）/ 3 个假人 / 60 秒 demo");
     kese::logInfo("当前为软件渲染（Mesa llvmpipe），帧率不代表真机；画面正确性与逻辑可在本环境验收");
 
     int code = 0;

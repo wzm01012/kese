@@ -3,6 +3,7 @@
 #include "core/Params.h"
 #include "game/Game.h"
 #include "game/Room.h"
+#include "game/Weapon.h"
 
 #include <algorithm>
 #include <cmath>
@@ -458,6 +459,212 @@ void testDashCooldown() {
           cdAfterFirst, blocked ? "是" : "否", total);
 }
 
+// 12. 武器切换：数字键直选 + 滚轮循环，各武器弹药独立
+void testWeaponSwitch() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+
+    GameInput fire;
+    fire.fire = true;
+    f.game->update(kDt, fire);
+    f.game->update(kDt, fire);
+    const int rifleAmmo = f.game->weapon().ammo;
+
+    // 数字键 2 → 炮
+    GameInput sw;
+    sw.weaponSwitch = 1;
+    f.game->update(kDt, sw);
+    const bool toCannon = f.game->weaponId() == WeaponId::Cannon;
+    const int cannonAmmo = f.game->weapon().ammo;
+
+    // 滚轮向下：炮 → 刀 → 激光枪 → 步枪
+    GameInput cyc;
+    cyc.weaponCycle = 1;
+    f.game->update(kDt, cyc);
+    const bool c1 = f.game->weaponId() == WeaponId::Knife;
+    f.game->update(kDt, cyc);
+    const bool c2 = f.game->weaponId() == WeaponId::Laser;
+    f.game->update(kDt, cyc);
+    const bool c3 = f.game->weaponId() == WeaponId::Rifle;
+
+    // 滚轮向上：反向循环，三次回到步枪
+    GameInput back;
+    back.weaponCycle = -1;
+    f.game->update(kDt, back);
+    const bool c4 = f.game->weaponId() == WeaponId::Laser;
+    f.game->update(kDt, back);
+    f.game->update(kDt, back);
+    f.game->update(kDt, back);
+    const bool backToRifle = f.game->weaponId() == WeaponId::Rifle;
+
+    const bool ammoKept =
+        backToRifle && f.game->weapon().ammo == rifleAmmo && rifleAmmo < f.params.magSize;
+    const bool ok = toCannon && cannonAmmo == f.params.cannonMagSize && c1 && c2 && c3 && c4 && ammoKept;
+    check("武器切换 1-4 / 滚轮", ok,
+          "步枪剩 %d/%d → 炮 %d 发，滚轮 %s，反向 %s，切回步枪仍 %d 发（不补弹）", rifleAmmo,
+          f.params.magSize, cannonAmmo, (c1 && c2 && c3) ? "循环正常" : "循环异常",
+          (c4 && backToRifle) ? "正常" : "异常", f.game->weapon().ammo);
+}
+
+// 13. 炮：直击高伤害 + 命中点范围爆炸，弹药少换弹慢
+void testCannonExplosion() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    f.game->debugSpawnEnemyAt(glm::vec3(0.0f, 0.0f, -1.0f));   // 直击目标
+    f.game->debugSpawnEnemyAt(glm::vec3(1.7f, 0.0f, -1.0f));   // 蹭溅射
+
+    GameInput sw;
+    sw.weaponSwitch = 1;
+    f.game->update(kDt, sw);
+    for (int i = 0; i < 20; ++i) f.game->update(kDt, GameInput{});
+
+    GameInput fire;
+    fire.fire = true;
+    fire.autoAim = true;
+    f.game->update(kDt, fire);
+
+    const int n = static_cast<int>(f.game->enemies().size());
+    const float directLoss = n > 0 ? f.params.enemyMaxHp - f.game->enemies()[0].hp : 0.0f;
+    const float splashLoss = n > 1 ? f.params.enemyMaxHp - f.game->enemies()[1].hp : 0.0f;
+    const bool exploded = !f.game->explosions().empty();
+    const bool ammoOk = f.game->weapon().ammo == f.params.cannonMagSize - 1;
+
+    const bool ok = std::abs(directLoss - f.params.cannonDamage) < 1.0f && splashLoss > 8.0f &&
+                    splashLoss < directLoss && exploded && ammoOk;
+    check("炮：直击 + 范围爆炸", ok,
+          "直击 %.0f，1.7m 处溅射 %.0f（爆心 %.0f / 半径 %.1fm）· 爆炸 FX %zu · 剩弹 %d/%d", directLoss,
+          splashLoss, f.params.cannonDamage, f.params.cannonSplashRadius, f.game->explosions().size(),
+          f.game->weapon().ammo, f.params.cannonMagSize);
+}
+
+// 14. 刀：短距扇形命中、远处打不到、不耗弹药、受挥砍冷却限制
+void testKnifeMelee() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f);
+    f.game->debugSpawnEnemyAt(glm::vec3(0.0f, 0.0f, -1.6f));   // 近战范围内
+    f.game->debugSpawnEnemyAt(glm::vec3(0.0f, 0.0f, -9.0f));   // 射程外
+
+    GameInput sw;
+    sw.weaponSwitch = 2;
+    f.game->update(kDt, sw);
+    for (int i = 0; i < 20; ++i) f.game->update(kDt, GameInput{});
+
+    const int ammoBefore = f.game->weapon().ammo;
+    GameInput fire;
+    fire.fire = true;
+    for (int i = 0; i < 60; ++i) f.game->update(kDt, fire);
+
+    const int shots = f.game->stats().shots;
+    const float nearLoss =
+        f.game->enemies().empty() ? 0.0f : f.params.enemyMaxHp - f.game->enemies()[0].hp;
+    const float farLoss =
+        f.game->enemies().size() > 1 ? f.params.enemyMaxHp - f.game->enemies()[1].hp : 0.0f;
+    const int ammoAfter = f.game->weapon().ammo;
+
+    const bool ok = nearLoss >= f.params.knifeDamage * 1.5f && farLoss <= 0.01f && shots >= 2 && shots <= 3 &&
+                    ammoBefore == -1 && ammoAfter == -1;
+    check("刀：近战命中 / 不耗弹药", ok,
+          "1s 挥砍 %d 次，1.6m 目标掉血 %.0f（单次 %.0f），9m 外掉血 %.0f，弹药 %d→%d", shots, nearLoss,
+          f.params.knifeDamage, farLoss, ammoBefore, ammoAfter);
+}
+
+// 15. 激光枪：持续输出耗能 → 过热锁死 → 回能后恢复，不能无限扫射
+void testLaserOverheat() {
+    // (1) 光束持续造成伤害
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    f.game->debugSpawnEnemyAt(glm::vec3(0.0f, 0.0f, -1.0f));
+
+    GameInput sw;
+    sw.weaponSwitch = 3;
+    f.game->update(kDt, sw);
+    for (int i = 0; i < 20; ++i) f.game->update(kDt, GameInput{});
+
+    const float hpBefore = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hp;
+    GameInput fire;
+    fire.fire = true;
+    fire.autoAim = true;
+    bool beamSeen = false;
+    for (int i = 0; i < 30; ++i) {
+        f.game->update(kDt, fire);
+        beamSeen = beamSeen || f.game->weapon().beamActive;
+    }
+    const float hpAfter = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hp;
+    const float dealt = hpBefore - hpAfter;
+
+    // (2) 一直按住：能量耗尽 → 过热锁死，锁死期间打不出伤害
+    Fixture g;
+    g.clearAndPlace(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    GameInput sw2;
+    sw2.weaponSwitch = 3;
+    g.game->update(kDt, sw2);
+    for (int i = 0; i < 20; ++i) {
+        g.game->update(kDt, GameInput{});
+        g.game->debugClearEnemies();   // 只测能量循环，避免被打死干扰
+    }
+
+    bool overheated = false;
+    float overheatTime = 0.0f;
+    int shotsAtOverheat = 0;
+    for (int i = 0; i < 400 && !overheated; ++i) {
+        g.game->update(kDt, fire);
+        g.game->debugClearEnemies();
+        if (g.game->weapon().overheated) {
+            overheated = true;
+            overheatTime = static_cast<float>(i + 1) * kDt;
+            shotsAtOverheat = g.game->stats().shots;
+        }
+    }
+    const float energyAtOverheat = g.game->weapon().energy;
+
+    int shotsDuringLock = 0;
+    for (int i = 0; i < 30; ++i) {   // 0.5s < 过热锁死 0.9s
+        g.game->update(kDt, fire);
+        g.game->debugClearEnemies();
+        shotsDuringLock = g.game->stats().shots - shotsAtOverheat;
+    }
+    for (int i = 0; i < 90; ++i) {   // 等锁死结束并回能
+        g.game->update(kDt, fire);
+        g.game->debugClearEnemies();
+    }
+    const bool resumed = g.game->stats().shots > shotsAtOverheat;
+    const float energyAfter = g.game->weapon().energy;
+
+    const bool ok = beamSeen && dealt > 15.0f && overheated && energyAtOverheat <= 0.01f &&
+                    shotsDuringLock == 0 && resumed && energyAfter < g.params.laserEnergyMax;
+    check("激光：能量 / 过热锁死", ok,
+          "0.5s 光束造成 %.0f 伤害；%.2fs 过热（能量 %.0f），锁死 0.5s 内多打 %d 次，恢复后能量 %.0f%%",
+          dealt, overheatTime, energyAtOverheat, shotsDuringLock,
+          energyAfter / std::max(g.params.laserEnergyMax, 0.01f) * 100.0f);
+}
+
+// 16. 四把武器强度分布：摊入换弹/过热后不许一把彻底压过其他
+void testWeaponBalance() {
+    GameParams p;
+    float burst[kWeaponCount] = {0.0f};
+    float sustained[kWeaponCount] = {0.0f};
+    float minBurst = 1.0e9f;
+    float maxBurst = 0.0f;
+    float minSustained = 1.0e9f;
+    float maxSustained = 0.0f;
+    for (int i = 0; i < kWeaponCount; ++i) {
+        const WeaponDef d = weaponDef(static_cast<WeaponId>(i), p);
+        burst[i] = d.burstDps();
+        sustained[i] = d.sustainedDps();
+        minBurst = std::min(minBurst, burst[i]);
+        maxBurst = std::max(maxBurst, burst[i]);
+        minSustained = std::min(minSustained, sustained[i]);
+        maxSustained = std::max(maxSustained, sustained[i]);
+    }
+    const float burstRatio = maxBurst / std::max(minBurst, 0.01f);
+    const float sustainedRatio = maxSustained / std::max(minSustained, 0.01f);
+    const bool ok = minBurst >= 40.0f && burstRatio <= 1.8f && sustainedRatio <= 2.6f;
+    check("四武器 DPS 平衡", ok,
+          "爆发 %.0f/%.0f/%.0f/%.0f（极差 %.2fx）· 周期均值 %.0f/%.0f/%.0f/%.0f（极差 %.2fx，要求 ≤2.6x）",
+          burst[0], burst[1], burst[2], burst[3], burstRatio, sustained[0], sustained[1], sustained[2],
+          sustained[3], sustainedRatio);
+}
+
 } // namespace
 
 int runVerify() {
@@ -475,6 +682,11 @@ int runVerify() {
     testBounds();
     testCorpseAndRespawn();
     testDashCooldown();
+    testWeaponSwitch();
+    testCannonExplosion();
+    testKnifeMelee();
+    testLaserOverheat();
+    testWeaponBalance();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / 30 分钟稳定性 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

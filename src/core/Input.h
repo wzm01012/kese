@@ -25,6 +25,10 @@ enum class Action {
     Restart,
     Quit,
     Cancel,
+    Weapon1,
+    Weapon2,
+    Weapon3,
+    Weapon4,
     Count
 };
 
@@ -54,12 +58,16 @@ public:
     float mouseDx() const { return mMouseDx; }
     float mouseDy() const { return mMouseDy; }
 
+    // 滚轮：一帧内的步数（向上 +1 / 向下 -1），用于武器循环切换
+    int scrollSteps() const { return mScrollSteps; }
+
     void setMouseCaptured(bool captured);
     bool mouseCaptured() const { return mCaptured; }
 
     // 供 GLFW 回调置位：即使帧率很低也不会漏掉一次按下
     void latchPress(int key);
     void latchMousePress(int button);
+    void latchScroll(double dy);
 
 private:
     GLFWwindow* mWindow = nullptr;
@@ -79,6 +87,8 @@ private:
     bool mHasLast = false;
     float mMouseDx = 0.0f;
     float mMouseDy = 0.0f;
+    double mScrollAccum = 0.0;
+    int mScrollSteps = 0;
     bool mCaptured = false;
     bool mVncMode = true;
     bool mIgnoreNextDelta = false;

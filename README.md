@@ -1,11 +1,12 @@
 # kese · V0 灰盒（第一人称射击 Roguelite）
 
-从零搭建的可运行灰盒版本：一个房间、一把自动步枪、三个假人、一套玩家控制器、最小 HUD、参数面板、渲染对比场景。
+从零搭建的可运行灰盒版本：一个房间、四把可切换武器（自动步枪 / 炮 / 刀 / 激光枪）、三个假人、一套玩家控制器、最小 HUD、参数面板、渲染对比场景。
 全部模型为几何体 + 纯色材质，无贴图、无正式美术资产。
 
-- 技术栈：**OpenGL 4.5 Core**、C++20 + CMake、GLFW / glad / glm / ImGui（miniaudio 仅预留，V0 无音频内容）
+- 技术栈：**OpenGL 4.5 Core**、C++20 + CMake、GLFW / glad / glm / ImGui / miniaudio（程序化音效，无音频资产）
 - 目标：只验证三件事 —— 射击手感是否立住、单间节奏是否成立、强化是否可感知
 - 建设说明原文：[docs/V0_灰盒_建设说明.md](docs/V0_灰盒_建设说明.md)
+- 武器数值与设计意图：[docs/WEAPONS.md](docs/WEAPONS.md)
 - 验收结果：[docs/验收报告.md](docs/验收报告.md)
 
 ---
@@ -62,7 +63,7 @@ cd build
 | 命令 | 作用 |
 | --- | --- |
 | `./kese_v0` | 60 秒可玩 demo（默认） |
-| `./kese_v0 --verify` | 无窗口逻辑层验收自检（11 项） |
+| `./kese_v0 --verify` | 无窗口逻辑层验收自检（16 项，含 4 把武器切换/爆炸/近战/过热/平衡） |
 | `./kese_v0 --shot <目录>` | 导出 13 张 1920×1080 截图：3/5/10 m × flat/toon、0.8/3.0 px 描边宽度、掠射角/墙角/大房间/描边来源调试回归机位 |
 | `./kese_v0 --shot <目录> --shot-res 1280x720` | 指定截图分辨率（跨分辨率回归，已验证 720p / 1080p / 1440p） |
 | `./kese_v0 --stability <秒>` | 自动交战稳定性测试（隐藏窗口，采样内存） |
@@ -75,7 +76,9 @@ cd build
 | --- | --- |
 | 右键按住拖拽 | 转视角（默认方式，VNC / noVNC 可用） |
 | 方向键 / IJKL | 转视角（键盘兜底） |
-| 鼠标左键 | 射击（默认不锁定指针） |
+| 鼠标左键 | 射击（刀 = 挥砍，激光枪 = 持续光束） |
+| 1 / 2 / 3 / 4 | 切换武器：步枪 / 炮 / 刀 / 激光枪 |
+| 鼠标滚轮 | 循环切换武器（上 = 上一把，下 = 下一把） |
 | 鼠标移动（关闭 VNC 鼠标模式并点击锁定后） | 转视角（仅本地桌面） |
 | WASD | 移动 |
 | Shift | 冲刺（冷却 1.0s，无敌 0.25s） |
@@ -102,7 +105,8 @@ src/
   main.cpp              入口，命令行分发
   app/App.*             窗口、主循环、热重载、demo/稳定性/截图三种模式
   core/Params.h         全部可调数值（参数面板改这里，下一帧生效）
-  core/Input.*          键鼠输入（回调锁存，低帧率也不漏按键）
+  core/Input.*          键鼠输入（回调锁存，低帧率也不漏按键，含滚轮/数字键切武器）
+  core/Audio.*          程序化音效（miniaudio 单声道混音，无设备自动静音）
   gfx/Pipeline.*        固定渲染队列：阴影→Opaque(MRT)→Transparent→描边→FXAA→色阶/暗角
   gfx/RenderTargets.*   MRT 三张图 + 后处理中间图
   gfx/ShadowMap.*       2048 硬边平行光阴影
@@ -111,18 +115,19 @@ src/
   gfx/Camera.h          第一人称相机
   gfx/Scene.h           渲染对象与场景视图
   game/Room.*           房间几何、碰撞体、射线、出生点
-  game/Game.*           玩家/步枪/假人 AI/命中判定/统计/渲染列表
-  ui/Ui.*               HUD（准星、生命、弹药、闪避）+ 参数面板 + 对比提示
+  game/Weapon.*         四把武器的数值表与爆发/周期 DPS 推导
+  game/Game.*           玩家/武器切换与开火/爆炸/近战/激光过热/假人 AI/命中判定/统计/渲染列表
+  ui/Ui.*               HUD（准星、生命、武器栏、弹药/能量、闪避）+ 参数面板 + 对比提示
   ui/UiGlyphs.h         由 tools/gen_glyph_ranges.py 生成的字形表
   verify/Verify.cpp     逻辑层验收自检
   verify/Capture.cpp    1080p 固定机位对比图导出
 shaders/                toon/flat/transparent/shadow/outline/fxaa/grade
 assets/fonts/           UI 中文字体（Noto Sans CJK SC 子集，OFL）
-docs/                   建设说明存档、验收报告
+docs/                   建设说明存档、验收报告、武器数值与设计意图（WEAPONS.md）
 tools/                  字形生成、运行、打包、描边回归检查脚本
                         （check_outline_regress.py：黑带 / 成片填充 / 全局近黑兜底；
                          前两项阈值由 W0、FXAA 足迹、分块、分辨率推导，全局兜底按分辨率分档 720p 5% / 1080p·1440p 4%）
-third_party/            glad / imgui / stb_image_write / miniaudio（预留）
+third_party/            glad / imgui / stb_image_write / miniaudio（已接入程序化音效）
 ```
 
 ## 渲染管线（固定顺序，不可调换）
@@ -151,6 +156,9 @@ third_party/            glad / imgui / stb_image_write / miniaudio（预留）
 - 透明物体不写法线/深度 MRT，其身后不会产生正确描边（说明中已列为已知瑕疵，V0 不修）。
 - 描边粗判据按 depth² 放大，极远处（>25 m）与背景只差几厘米的薄片可能漏边。
 - 室内平行光下墙体/地面/天花不参与投影（否则整个室内全黑），只有掩体和敌人投影。
-- 没有音频、存档、关卡流程、升级卡牌、手柄、联机（说明明确不做）。
+- 音效是程序化合成的占位音（`src/core/Audio.cpp`），不是正式音效资产；无音频设备时自动静音。
+- 炮为“射线命中点爆炸”，没有实体抛射物/弹道下坠；刀没有耐久，只有挥砍冷却。
+- 参数面板的伤害/射速/后坐力只作用于步枪；炮/刀/激光的数值在 `core/Params.h` 独立字段中，面板暂无滑条。
+- 没有存档、关卡流程、升级卡牌、手柄、联机（说明明确不做）。
 - 无 MSAA / Bloom / SSAO / 软阴影。
 - 本仓库在 Linux + Mesa llvmpipe 软件渲染环境下开发与验证，帧率不代表真机。

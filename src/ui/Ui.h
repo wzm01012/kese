@@ -31,6 +31,7 @@ struct UiActions {
     bool requestExitCompare = false;
     PowerTier requestTier = PowerTier::Base;
     bool requestTierApply = false;
+    int requestWeapon = -1;   // 面板里点武器按钮
 };
 
 class Ui {

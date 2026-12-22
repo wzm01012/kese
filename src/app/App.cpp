@@ -139,6 +139,8 @@ bool App::init(int width, int height, const char* title, bool hidden) {
     mRoomWidthCached = mParams.roomWidth;
     mRoomDepthCached = mParams.roomDepth;
     mGame = std::make_unique<Game>(mRoom, mParams);
+    mAudio.init();                      // 没有音频设备就自动静音，不影响游戏
+    mGame->setAudio(&mAudio);
 
     mLastTime = glfwGetTime();
     return true;
@@ -146,6 +148,7 @@ bool App::init(int width, int height, const char* title, bool hidden) {
 
 void App::shutdown() {
     mGame.reset();
+    mAudio.shutdown();
     mUi.shutdown();
     mPipeline.shutdown();
     if (mWindow) glfwDestroyWindow(mWindow);
@@ -233,7 +236,7 @@ bool App::saveScreenshot(const std::string& path) {
 }
 
 int App::runDemo() {
-    logInfo("操作：WASD 移动 · 鼠标左键射击 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · Enter 重开 · Esc 释放鼠标 · F10 退出");
+    logInfo("操作：WASD 移动 · 鼠标左键射击 · 1-4 / 滚轮 换武器 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · Enter 重开 · Esc 释放鼠标 · F10 退出");
 
     while (!glfwWindowShouldClose(mWindow) && !mQuitRequested) {
         glfwPollEvents();
@@ -316,7 +319,18 @@ int App::runDemo() {
             gi.dash = mInput.pressed(Action::Dash);
             gi.reload = mInput.pressed(Action::Reload);
             gi.restart = mInput.pressed(Action::Restart);
+
+            // 武器切换：1-4 直选，滚轮循环（滚轮上 = 上一把）
+            if (mInput.pressed(Action::Weapon1)) gi.weaponSwitch = 0;
+            else if (mInput.pressed(Action::Weapon2)) gi.weaponSwitch = 1;
+            else if (mInput.pressed(Action::Weapon3)) gi.weaponSwitch = 2;
+            else if (mInput.pressed(Action::Weapon4)) gi.weaponSwitch = 3;
+
+            const int scroll = mInput.scrollSteps();
+            if (scroll > 0) gi.weaponCycle = -1;
+            else if (scroll < 0) gi.weaponCycle = 1;
         }
+        mAudio.setMuted(!mParams.audio);
         if (!mCompareMode) {
             mGame->update(dt, gi);   // 对比场景下暂停战斗，保证固定机位画面稳定
         }
@@ -349,6 +363,7 @@ int App::runDemo() {
         if (actions.requestTierApply) applyTier(mParams, actions.requestTier);
         if (actions.requestCompareDistance > 0) setCompareMode(true, actions.requestCompareDistance);
         if (actions.requestExitCompare) setCompareMode(false, mCompareDistance);
+        if (actions.requestWeapon >= 0) mGame->debugSwitchWeapon(actions.requestWeapon);
 
         renderFrame(fbW, fbH);
 
@@ -391,6 +406,8 @@ int App::runStability(float seconds) {
         gi.move.x = std::sin(elapsed * 0.9f);
         gi.move.y = std::cos(elapsed * 0.63f);
         gi.dash = std::fmod(elapsed, 1.35f) < dt;
+        // 每 8 秒换一把武器：稳定性测试同时覆盖四把武器的开火/换弹/过热路径
+        gi.weaponSwitch = static_cast<int>(elapsed / 8.0f) % kWeaponCount;
         if (mGame->demoFinished() || !mGame->player().alive) {
             gi.restart = true;
         }
