@@ -73,6 +73,8 @@ private:
     int mCompareDistance = 5;
     bool mPanelOpen = false;
     bool mUiModePrev = false;   // 上一帧是否有 UI 占用鼠标（用于关闭后自动重新锁定指针）
+    bool mWasFocused = true;        // V1.4.9：上一帧窗口是否聚焦
+    bool mCaptureBeforeBlur = false;// V1.4.9：失焦前是否处于锁定指针状态（回来后自动锁回）
     bool mQuitRequested = false;
     bool mUiReady = false;
     bool mGlInfoOnly = false;

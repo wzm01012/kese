@@ -521,10 +521,26 @@ int App::runDemo() {
                 setCompareMode(false, mCompareDistance);
             } else {
                 mInput.setMouseCaptured(false);
+                mCaptureBeforeBlur = false;   // Esc 是玩家主动释放，失焦回来也不抢
             }
         }
         if (mInput.pressed(Action::Quit)) mQuitRequested = true;
         const bool hotkeyScreenshot = mInput.pressed(Action::Screenshot);
+
+        // V1.4.9：窗口失焦会释放指针（Windows 上任何弹窗/切屏都会触发），V1.4.8 之后要手动点一下
+        // 才能重新锁定，玩家看到的就是「视角卡死、血条还在动」。现在记住失焦前的锁定意图，
+        // 重新获得焦点时自动锁回来；只有 Esc 主动释放过才不自动抢。
+        const bool focused = glfwGetWindowAttrib(mWindow, GLFW_FOCUSED) != 0;
+        if (mWasFocused && !focused) {
+            mCaptureBeforeBlur = mInput.mouseCaptured();
+        } else if (!mWasFocused && focused) {
+            if (mCaptureBeforeBlur && !mParams.vncMouseMode && !mInput.mouseCaptured()) {
+                mInput.setMouseCaptured(true);
+                logInfo("鼠标：窗口重新获得焦点，已自动重新锁定指针");
+            }
+            mCaptureBeforeBlur = false;
+        }
+        mWasFocused = focused;
 
         if (!uiMode) {
             // 默认锁定指针：点击画面即锁定（Esc 主动释放后不会自动抢回来）

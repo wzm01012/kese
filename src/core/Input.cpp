@@ -104,8 +104,9 @@ void Input::setMouseCaptured(bool captured) {
     mCaptured = captured;
     mHasLast = false;
     mSkipFrames = 2;   // 禁用/恢复光标的那一帧可能出现一次大跳变，先丢两帧
-    mSawRawDelta = false;
-    mRawIdleSeconds = 0.0;
+    mSawDelta = false;
+    mStallSeconds = 0.0;
+    mWarpsDuringStall = 0;
     mLastPollTime = 0.0;
     if (!captured) mRawFallback = false;
     glfwSetInputMode(mWindow, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
@@ -134,8 +135,9 @@ void Input::applyRawMouseMotion() {
     mRawMotion = wantRaw;
     if (wantRaw) {
         mRawFallback = false;
-        mSawRawDelta = false;
-        mRawIdleSeconds = 0.0;
+        mSawDelta = false;
+        mStallSeconds = 0.0;
+        mWarpsDuringStall = 0;
     }
 }
 
@@ -247,38 +249,51 @@ void Input::newFrame(bool blockMouseButtons) {
         dy = 0.0f;
     }
 
+    // V1.4.9：本帧增量算完（并已做跳变/限幅处理）之后再决定要不要把系统光标拉回中心。
+    // 两种模式都要做：raw 模式下 GLFW 只把 raw 增量累进它自己的 virtualCursorPos，
+    // glfwGetCursorPos 读到的仍是会被 ClipCursor 夹在窗口内的系统光标 —— 不主动回中就会
+    // 贴边锁死；兼容模式同样会贴边，以前只在那里做了 nearEdge 兜底，raw 模式是裸奔的。
+    const bool cursorNearCenter = !cursorNeedsRecenter(x, y, winW, winH) && !cursorPinnedAtEdge(x, y, winW, winH);
+
     if (mCaptured) {
-        // V1.4.8：回中交给 GLFW（CURSOR_DISABLED 下它每次 poll 都会把系统光标拉回中心）。
-        // 应用层以前在 raw 模式贴近边缘、以及非 raw 模式每一帧都调 glfwSetCursorPos，
-        // 高帧率下会和 GLFW 自己的回中相互覆盖、丢鼠标增量（表现就是视角突然卡死）。
-        // 现在只在兼容模式真正贴边时补一次，并丢弃回中带来的跳变。
-        if (!mRawMotion) {
-            const bool nearEdge = winW > 0 && winH > 0 &&
-                                  (std::abs(x - winW * 0.5) > winW * 0.35 || std::abs(y - winH * 0.5) > winH * 0.35);
-            if (nearEdge) {
-                mIgnoreNextDelta = true;
-                recenterCursor(winW, winH);
-            }
+        if (!cursorNearCenter && mSkipFrames == 0) {
+            recenterCursor(winW, winH);
+            mIgnoreNextDelta = true;
         }
 
-        // 健康鼠标静置（瞄准停顿 / 看怪堆）不算异常：只有本次锁定后从未收到 raw 增量、
-        // 且连续 2 秒零增量，才判定环境不支持 raw 并切到虚拟光标（VNC / Xvfb 等）。
-        if (mRawMotion) {
-            if (dx != 0.0f || dy != 0.0f) {
-                mSawRawDelta = true;
-                mRawIdleSeconds = 0.0;
-            } else {
-                mRawIdleSeconds += frameDt;
-                if (mouseRawFallbackNeeded(mRawMotion, mSawRawDelta, mRawIdleSeconds)) {
-                    mRawMotion = false;
-                    mRawFallback = true;
-                    mRawIdleSeconds = 0.0;
-                    glfwSetInputMode(mWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
-                    mHasLast = false;
-                    mSkipFrames = 2;
-                    logInfo("鼠标：raw motion 不可用（从未收到增量），切到虚拟光标兼容模式");
-                }
-            }
+        const bool moved = (dx != 0.0f || dy != 0.0f);
+        if (moved) {
+            mSawDelta = true;
+            mStallSeconds = 0.0;
+            mWarpsDuringStall = 0;
+        } else {
+            mStallSeconds += frameDt;
+        }
+        if (!cursorNearCenter) ++mWarpsDuringStall;
+
+        if (mouseRawFallbackNeeded(mRawMotion, mSawDelta, mStallSeconds, mWarpsDuringStall)) {
+            // 环境拿不到可用增量（Xvfb / VNC / 驱动吞消息 / 贴边回中无效）：退回普通光标模式并重设基线。
+            logWarn("鼠标：raw motion 无可用增量（停滞 %.1fs，回中 %d 次），切到普通光标兼容模式",
+                    mStallSeconds, mWarpsDuringStall);
+            mRawMotion = false;
+            mRawFallback = true;
+            mStallSeconds = 0.0;
+            mWarpsDuringStall = 0;
+            glfwSetInputMode(mWindow, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+            mHasLast = false;
+            mSkipFrames = 2;
+        } else if (captureRebuildNeeded(mRawMotion, mStallSeconds, mWarpsDuringStall) &&
+                   now - mLastRebuildTime > 10.0) {
+            // 最后一级兜底：普通光标模式也零增量、回中也没救回来 → 重建一次指针捕获
+            // （GLFW 重新进入 GLFW_CURSOR_DISABLED 时会强制回中并重设内部基线）。
+            mLastRebuildTime = now;
+            ++mRebuildCount;
+            logWarn("鼠标：输入通道 %.1fs 无增量（普通光标模式，回中 %d 次），重建指针捕获第 %d 次",
+                    mStallSeconds, mWarpsDuringStall, mRebuildCount);
+            mStallSeconds = 0.0;
+            mWarpsDuringStall = 0;
+            setMouseCaptured(false);
+            setMouseCaptured(true);
         }
     }
 
