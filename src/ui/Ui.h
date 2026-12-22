@@ -82,6 +82,8 @@ private:
 
     // —— 暂存区拖拽（GDD v0.9 §2）——
     int mDragStash = -1;        // 正在拖的暂存格
+    int mLastStashClickIndex = -1;   // V1.4.4：双击整理用的上次点击格
+    double mLastStashClickTime = -1.0;
     float mDropFlash[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     std::string mStashToast;
     float mStashToastTimer = 0.0f;

@@ -711,9 +711,12 @@ int App::runDemo() {
 
 int App::runStability(float seconds) {
     logInfo("稳定性测试：%.0f 秒自动交战（自动瞄准 + 自动移动 + 自动冲刺）", seconds);
+    logInfo("稳定性判定口径（V1.4.4）：① 进程不崩溃/不卡死 ② 30s 后的 RSS 增量 ≤ 64 MB ③ 帧数 > 0 且无 OpenGL 错误；"
+            "**帧率不作为判定项**（软渲染/云桌面帧率不代表真机）");
     warmup();
     const long startKb = residentSetKb();
     long peakKb = startKb;
+    long baselineKb = 0;      // 30s 稳态基线（一次性预热之后）
     double lastTime = glfwGetTime();
     double lastReport = 0.0;
     float elapsed = 0.0f;
@@ -763,17 +766,24 @@ int App::runStability(float seconds) {
 
         const long rss = residentSetKb();
         peakKb = std::max(peakKb, rss);
+        if (baselineKb == 0 && elapsed >= 30.0f) baselineKb = rss;
         if (elapsed - lastReport >= 30.0f) {
             lastReport = static_cast<double>(elapsed);
-            logInfo("稳定性 %.0fs：RSS %.1f MB（增量 %+.1f MB）帧数 %d", elapsed,
-                    rss / 1024.0, (rss - startKb) / 1024.0, frames);
+            logInfo("稳定性 %.0fs：RSS %.1f MB（距 30s 基线 %+.1f MB）帧数 %d", elapsed,
+                    rss / 1024.0, baselineKb > 0 ? (rss - baselineKb) / 1024.0 : 0.0, frames);
         }
         if (elapsed >= seconds) break;
     }
 
     const long endKb = residentSetKb();
+    if (baselineKb == 0) baselineKb = startKb;   // 测试时长不足 30s：退回起始值
+    const double steadyGrowthMb = static_cast<double>(peakKb - baselineKb) / 1024.0;
+    const bool ranEnough = frames > 0 && endKb > 0;
+    const bool memoryOk = steadyGrowthMb <= 64.0;
     logInfo("稳定性测试结束：运行 %.0fs，RSS 起始 %.1f MB，结束 %.1f MB，峰值 %.1f MB，增量 %+.1f MB，帧数 %d",
             elapsed, startKb / 1024.0, endKb / 1024.0, peakKb / 1024.0, (endKb - startKb) / 1024.0, frames);
+    logInfo("稳定性判定：%s（口径：无崩溃 + 30s 后 RSS 增量 %.1f MB ≤ 64 MB + 帧数 %d > 0；帧率不计入判定）",
+            (ranEnough && memoryOk) ? "通过" : "未通过", steadyGrowthMb, frames);
     return 0;
 }
 

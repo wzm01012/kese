@@ -10,8 +10,8 @@ namespace {
 
 void printUsage() {
     std::printf(
-        "V0 灰盒 demo（默认无参数直接进 60 秒可玩 demo）\n"
-        "  --verify              只跑逻辑层验收自检（不开窗口）\n"
+        "kese V1（默认无参数直接进入正式循环：19 个节点逐房推进，阵亡或通关结束，不是限时 demo）\n"
+        "  --verify              只跑逻辑层验收自检（不开窗口，66 项）\n"
         "  --stability <秒>      自动交战稳定性测试（含内存采样）\n"
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"

@@ -149,8 +149,10 @@ struct ExplosionFx {
 };
 
 // GDD v0.9 §2：获得武器先进 6 格暂存区，拖拽到槽位才装备/升阶
+// V1.4.4：暂存槽要记住阶数（商店/三选一的「T2」武器不能拖成 T1）
 struct StashSlot {
     int weaponId = -1;   // -1 = 空格
+    int tier = 0;        // 0/1/2 → T1/T2/T3
     bool occupied() const { return weaponId >= 0; }
 };
 
@@ -210,6 +212,7 @@ struct CardChoice {
     int rarity = 1;
     const CardDef* def = nullptr;   // 道具 / 机制
     int weaponId = -1;              // 武器卡：目标武器
+    int tier = 0;                   // 武器卡：进暂存区的阶数（V1.4.4，商店/卡池的 T2 不能降成 T1）
     int action = 0;                 // 0 装填空槽 / 1 升阶 / 2 替换最弱
     int targetSlot = -1;            // 升阶/替换时的槽位提示
     int stackCount = 0;             // 道具：当前层数
@@ -284,20 +287,27 @@ public:
     const StashSlot* stash() const { return mStash; }
     int stashCount() const;
     int stashWeaponId(int index) const;
+    int stashWeaponTier(int index) const;
     bool stashFull() const;
     // 只有商店 / 三选一 / 结算 / 死亡暂停时才可拖拽，战斗中只读
     bool stashEditable() const;
-    bool grantWeapon(WeaponId id);
+    bool grantWeapon(WeaponId id, int tier = 0);
     AttachResult attachWeapon(int stashIndex, int slot);
     void confirmStashReplace(bool accept);
-    void autoArrangeStash();
+    bool autoArrangeStash();   // 返回是否真的整理了东西（V1.4.4：UI 据此给提示）
     // —— 异名替换确认框 ——
     bool replaceOpen() const { return mReplaceOpen; }
     int pendingWeaponId() const { return mPendingWeapon.id; }
+    int pendingWeaponTier() const { return mPendingWeapon.tier; }
     int pendingTargetSlot() const { return mPendingWeapon.slot; }
     int pendingRefund() const { return mPendingWeapon.refund; }
     void chooseReplacement(int slot) { confirmStashReplace(slot >= 0); }
     void cancelReplacement() { confirmStashReplace(false); }
+
+    // —— 操作提示（V1.4.4：按键买不了 / 暂存满 / 货币不足时给可见反馈）——
+    const char* noticeText() const { return mNoticeText.c_str(); }
+    float noticeTimer() const { return mNoticeTimer; }
+    void setNotice(const char* text, float seconds = 1.8f);
 
     // —— 房间 / 节点 ——
     int roomIndex() const { return mRoomIndex; }
@@ -374,11 +384,18 @@ public:
     void clampToRoom();
     // —— V1.4 验证专用 ——
     void debugSetStash(int index, WeaponId id);
+    void debugSetStashTier(int index, int tier) {
+        if (index >= 0 && index < kStashSlots) mStash[index].tier = std::clamp(tier, 0, kMaxTier - 1);
+    }
     void debugClearStash();
     void debugSetSpawning(bool enabled) { mSpawningEnabled = enabled; }
     void debugForceRoomEnd() { mSpawnBudget = 0; }
     int debugDamageNumbersAlive() const;
     int debugDamageNumberCap() const { return mDamageNumberMax; }
+    int debugRefundValue(int weaponId, int tier) const { return weaponRefundValue(weaponId, tier); }
+    int debugShopNodesPassed() const { return shopNodesPassed(); }
+    // V1.4.4 测试用：把某个货架格强制放成武器（含阶数），用于验证「买 T2 / 暂存满」通路
+    void debugForceShopWeapon(int index, WeaponId id, int tier);
     void debugEnableStashEditing(bool on) { mStashEditingOverride = on ? 1 : 0; }
     void debugSpawnDamage(int enemyIndex, float value, bool crit) { spawnDamageNumber(enemyIndex, value, crit); }
     // —— V1.4.3 性能验证专用 ——
@@ -460,7 +477,7 @@ private:
     void buildShopItems();
     void finishCurrentCard();
     int shopNodesPassed() const;
-    int weaponRefundValue(int weaponId) const;
+    int weaponRefundValue(int weaponId, int tier) const;
     int weakestSlot() const;
 
     // 成长
@@ -547,6 +564,8 @@ private:
     } mPendingWeapon;
     bool mReplaceOpen = false;
     int mStashEditingOverride = 0;   // 1 = 强制可拖 / -1 = 强制只读（测试用）
+    std::string mNoticeText;         // V1.4.4：操作提示（暂存满 / 货币不足）
+    float mNoticeTimer = 0.0f;
 
     // 房间（预算式连续涌入）
     int mRoomIndex = 0;

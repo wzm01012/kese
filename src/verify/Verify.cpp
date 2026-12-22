@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -2073,8 +2074,167 @@ void testHitchProfiler() {
           static_cast<double>(gp.hitchThresholdMs), gp.warmupFrames, gp.degradeHysteresis, gp.spawnPerFrame);
 }
 
+// 53. 暂存区保留阶数（V1.4.4 BUG-1）：商店的「T2」武器拖到空槽仍是 T2，不能降成 T1
+void testStashTierKeepsTier() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugOpenShop();     // 让暂存区可拖
+    f.game->debugClearSlots();   // 6 槽全空
+
+    const bool granted = f.game->grantWeapon(WeaponId::Rifle, 1);
+    const int stashTier = f.game->stashWeaponTier(0);
+    const AttachResult r1 = f.game->attachWeapon(0, 0);
+    const bool emptyT2 = f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
+                         f.game->weapons().slots[0].tier == 1;
+
+    // 同名 T1 槽 + 暂存区 T2 → 升到 T2
+    f.game->debugEquipWeapon(1, WeaponId::Pistol, 0);
+    f.game->grantWeapon(WeaponId::Pistol, 1);
+    const AttachResult r2 = f.game->attachWeapon(0, 1);
+    const bool mergedToT2 = f.game->weapons().slots[1].tier == 1;
+
+    // 同名 T2 槽 + 暂存区 T3 → T3
+    f.game->debugEquipWeapon(2, WeaponId::Shotgun, 1);
+    f.game->grantWeapon(WeaponId::Shotgun, 2);
+    const AttachResult r3 = f.game->attachWeapon(0, 2);
+    const bool toT3 = f.game->weapons().slots[2].tier == 2;
+
+    // T3 再拖 → MaxTier，武器留在暂存区
+    f.game->grantWeapon(WeaponId::Shotgun, 2);
+    const AttachResult r4 = f.game->attachWeapon(0, 2);
+    const bool capped = r4 == AttachResult::MaxTier && f.game->stashCount() == 1;
+
+    const bool ok = granted && stashTier == 1 && r1 == AttachResult::Ok && emptyT2 &&
+                    r2 == AttachResult::Upgraded && mergedToT2 && r3 == AttachResult::Upgraded && toT3 && capped;
+    check("暂存区保留阶数（T2 不降 T1）", ok,
+          "T2 进暂存 tier=%d；拖空槽后槽位 T%d（原 bug 会变 T1）；同名 T1+T2 → T%d；T2+T3 → T%d；T3 再拖=%s 留暂存=%d 把",
+          stashTier + 1, f.game->weapons().slots[0].tier + 1, f.game->weapons().slots[1].tier + 1,
+          f.game->weapons().slots[2].tier + 1, r4 == AttachResult::MaxTier ? "拒绝" : "接受",
+          f.game->stashCount());
+}
+
+// 54. 武器卡/商店带阶数（V1.4.4 BUG-1 另一入口）：升阶卡必须写 tier=1，不能只是改个名字
+void testWeaponCardTier() {
+    Fixture f;
+    f.game->debugClearSlots();
+    f.game->debugEquipWeapon(0, WeaponId::Rifle, 0);   // 已拥有 T1 步枪 → 会出「步枪 T2」卡
+
+    int upgradeCards = 0;
+    int tierOk = 0;
+    for (int i = 0; i < 200; ++i) {
+        const std::vector<CardChoice> cards = f.game->debugRollCardsNow();
+        for (const CardChoice& c : cards) {
+            if (c.kind == CardKind::Weapon && c.action == 1 && c.weaponId == static_cast<int>(WeaponId::Rifle)) {
+                ++upgradeCards;
+                if (c.tier == 1) ++tierOk;
+            }
+        }
+    }
+    const bool ok = upgradeCards > 0 && tierOk == upgradeCards;
+    check("武器升阶卡带阶数", ok, "200 次抽卡命中「步枪 T2」%d 张，其中 tier=1 的 %d 张（要求全部）",
+          upgradeCards, tierOk);
+}
+
+// 55. 分解返还含阶数（V1.4.4 BUG-7）：T1 30% / T2 60% / T3 90%，不再一律按基础价 30%
+void testRefundByTier() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugOpenShop();
+    f.game->debugClearSlots();
+
+    const int base = f.game->debugRefundValue(static_cast<int>(WeaponId::Pistol), 0);
+    const int t2 = f.game->debugRefundValue(static_cast<int>(WeaponId::Pistol), 1);
+    const int t3 = f.game->debugRefundValue(static_cast<int>(WeaponId::Pistol), 2);
+
+    // 真实替换路径：槽里 T3 手枪，暂存区步枪 → 弹确认框，返还按 T3 算
+    f.game->debugEquipWeapon(0, WeaponId::Pistol, 2);
+    f.game->grantWeapon(WeaponId::Rifle, 0);
+    const AttachResult r = f.game->attachWeapon(0, 0);
+    const int pending = f.game->pendingRefund();
+    const int before = f.game->currency();
+    f.game->confirmStashReplace(true);
+    const int gained = f.game->currency() - before;
+    const bool tierKept = f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
+                          f.game->weapons().slots[0].tier == 0;
+
+    const bool ok = base == 9 && t2 == 18 && t3 == 27 && r == AttachResult::NeedsConfirm && pending == t3 &&
+                    gained == t3 && tierKept;
+    check("分解返还按阶数累进", ok,
+          "返还 T1 %d / T2 %d / T3 %d（基础价 %d ×30%%×阶数）；确认框显示 %d，实收 %d，装上的武器 T%d",
+          base, t2, t3, priceOfWeapon(1, 0.0f), pending, gained, f.game->weapons().slots[0].tier + 1);
+}
+
+// 56. 商店节点映射（V1.4.4 BUG-4）：首店 = 已过 1 节点 → 普通 16；第 18 店 = 已过 18 节点 → 普通 36
+void testShopNodeMapping() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->reset();
+    int shops = 0;
+    int firstPassed = -1;
+    int lastPassed = -1;
+    int guard = 0;
+    while (!f.game->victory() && !f.game->runOver() && guard++ < 60000) {
+        if (f.game->shopOpen()) {
+            ++shops;
+            const int passed = f.game->debugShopNodesPassed();
+            if (shops == 1) firstPassed = passed;
+            lastPassed = passed;
+            f.game->continueAfterShop();
+            continue;
+        }
+        f.game->debugAutoResolve();
+        f.game->debugKillAll();
+        f.game->debugCollectPickups();
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(0.05f, GameInput{});
+    }
+    const int firstCommon = priceOfRarity(1, firstPassed < 0 ? 0 : firstPassed, 0.0f);
+    const int lastCommon = priceOfRarity(1, lastPassed < 0 ? 0 : lastPassed, 0.0f);
+    const bool ok = shops == 18 && firstPassed == 1 && lastPassed == 18 && firstCommon == 16 && lastCommon == 36;
+    check("商店节点映射 / 第18店价格", ok,
+          "一局共 %d 家店；首店已过 %d 节点 → 普通 %d；末店已过 %d 节点 → 普通 %d"
+          "（×%.3f，四舍五入；文档 36）",
+          shops, firstPassed, firstCommon, lastPassed, lastCommon,
+          1.0 + 0.076 * static_cast<double>(lastPassed < 0 ? 0 : lastPassed));
+}
+
+// 57. 暂存满 / 货币不足的购买反馈（V1.4.4 BUG-2）：不扣钱 + 必须有可见提示
+void testBlockedPurchaseNotice() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugOpenShop();
+    f.game->debugClearStash();
+    for (int i = 0; i < kStashSlots; ++i) f.game->grantWeapon(WeaponId::Rifle, 0);
+    f.game->debugAddCurrency(500);
+    f.game->debugForceShopWeapon(0, WeaponId::Shotgun, 1);   // 模拟「武器 T2」货架
+
+    const int before = f.game->currency();
+    const int stashBefore = f.game->stashCount();
+    const bool boughtFull = f.game->buyShopItem(0);
+    const std::string noticeFull = f.game->noticeText();
+    const bool noticeFullOn = f.game->noticeTimer() > 0.0f && !noticeFull.empty();
+    const bool noCharge = f.game->currency() == before && f.game->stashCount() == stashBefore;
+
+    // 清出 1 格并把货币花光 → 购买应被拒且提示货币不足
+    f.game->debugClearStash();
+    f.game->grantWeapon(WeaponId::Rifle, 0);
+    f.game->debugForceShopWeapon(1, WeaponId::Shotgun, 0);
+    f.game->debugAddCurrency(-f.game->currency());
+    const bool boughtPoor = f.game->buyShopItem(1);
+    const std::string noticePoor = f.game->noticeText();
+    const bool noticePoorOn = f.game->noticeTimer() > 0.0f && noticePoor.find("货币") != std::string::npos;
+
+    const bool ok = !boughtFull && noticeFullOn && noCharge && !boughtPoor && noticePoorOn;
+    check("购买被拦截有提示", ok, "暂存满：购买=%s 提示「%s」不扣钱=%s；货币 0：购买=%s 提示「%s」",
+          boughtFull ? "成功" : "拒绝", noticeFull.c_str(), noCharge ? "是" : "否",
+          boughtPoor ? "成功" : "拒绝", noticePoor.c_str());
+}
+
 int runVerify() {
-    std::printf("\n=========== V1.4 · 逻辑层验收自检（GDD v0.9） ===========\n");
+    std::printf("\n=========== V1.4.4 · 逻辑层验收自检（GDD v1.0） ===========\n");
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
     testTtk();
@@ -2138,6 +2298,11 @@ int runVerify() {
     testSpawnSpread();
     testFrameCostDamageCap();
     testHitchProfiler();
+    testStashTierKeepsTier();
+    testWeaponCardTier();
+    testRefundByTier();
+    testShopNodeMapping();
+    testBlockedPurchaseNotice();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

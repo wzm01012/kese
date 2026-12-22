@@ -81,6 +81,7 @@ enum class ShopItemKind { Item, Weapon, Mech, Supply };
 struct ShopItem {
     ShopItemKind kind = ShopItemKind::Item;
     int weaponId = -1;
+    int tier = 0;          // 武器：进暂存区的阶数（V1.4.4：T2 卡不能变成 T1）
     const CardDef* def = nullptr;
     int price = 0;
     int rarity = 1;

@@ -486,6 +486,17 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             textCentered(dl, ImVec2(center.x, screen.y * 0.30f + bsz.y * 0.5f),
                          IM_COL32(255, 205, 120, alpha), game.bannerText());
         }
+
+        // V1.4.4：操作提示（暂存区已满 / 货币不足 / 只读），画在 banner 下方
+        if (game.noticeTimer() > 0.0f && game.noticeText()[0] != '\0') {
+            const int alpha = static_cast<int>(240.0f * std::min(1.0f, game.noticeTimer() * 2.0f));
+            const ImVec2 nsz = ImGui::CalcTextSize(game.noticeText());
+            dl->AddRectFilled(ImVec2(center.x - nsz.x * 0.5f - 14.0f, screen.y * 0.38f - 8.0f),
+                              ImVec2(center.x + nsz.x * 0.5f + 14.0f, screen.y * 0.38f + nsz.y + 8.0f),
+                              IM_COL32(26, 16, 10, static_cast<int>(alpha * 0.62f)), 4.0f);
+            textCentered(dl, ImVec2(center.x, screen.y * 0.38f + nsz.y * 0.5f),
+                         IM_COL32(255, 176, 120, alpha), game.noticeText());
+        }
     }
 
     // —— 渲染模式 ——
@@ -1086,11 +1097,12 @@ void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx
         const ImVec2 a(x, y0);
         const ImVec2 b(x + cellW, y0 + cellH);
         const int wid = game.stashWeaponId(i);
+        const int wtier = game.stashWeaponTier(i);
         const bool dragging = (mDragStash == i);
         const float flash = mDropFlash[i];
         ImU32 bg = IM_COL32(18, 21, 26, 225);
         if (wid >= 0) {
-            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), 0, params);
+            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), wtier, params);
             const bool area = d.area;
             bg = area ? IM_COL32(26, 34, 24, 235) : IM_COL32(24, 28, 36, 235);
         }
@@ -1104,19 +1116,37 @@ void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx
             const ImVec2 sz = ImGui::CalcTextSize(empty);
             dl->AddText(ImVec2(a.x + (cellW - sz.x) * 0.5f, a.y + 8.0f), IM_COL32(96, 104, 116, 200), empty);
         } else {
-            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), 0, params);
+            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), wtier, params);
             dl->AddText(ImVec2(a.x + 7.0f, a.y + 3.0f), IM_COL32(235, 242, 248, 240), d.name);
-            dl->AddText(ImVec2(a.x + 7.0f, a.y + 17.0f), IM_COL32(150, 172, 190, 225), "T1 · 拖走");
+            char tierLabelText[32];
+            std::snprintf(tierLabelText, sizeof(tierLabelText), "T%d · 拖走", wtier + 1);
+            const ImU32 tierColor = wtier >= kMaxTier - 1 ? IM_COL32(255, 214, 120, 235) : IM_COL32(150, 172, 190, 225);
+            dl->AddText(ImVec2(a.x + 7.0f, a.y + 17.0f), tierColor, tierLabelText);
         }
 
-        // 拖拽源 / 双击整理
-        if (editable && ImGui::IsMouseHoveringRect(a, b, false)) {
-            if (wid >= 0 && ImGui::IsMouseDoubleClicked(0)) {
-                game.autoArrangeStash();
-                mStashToast = "已一键整理暂存区";
-                mStashToastTimer = 1.6f;
-            } else if (wid >= 0 && ImGui::IsMouseClicked(0)) {
-                mDragStash = i;
+        // 拖拽源 / 双击整理（V1.4.4：自己算双击，低帧率下 0.45s 窗口仍然生效）
+        if (ImGui::IsMouseHoveringRect(a, b, false)) {
+            if (wid >= 0 && ImGui::IsMouseClicked(0)) {
+                const double now = ImGui::GetTime();
+                const bool sameCell = (mLastStashClickIndex == i);
+                const bool doubleClick = editable && sameCell && (now - mLastStashClickTime) <= 0.45;
+                if (doubleClick) {
+                    mLastStashClickIndex = -1;
+                    mLastStashClickTime = now;
+                    const bool changed = game.autoArrangeStash();
+                    mStashToast = changed ? "已一键整理暂存区" : "暂存区没有可整理的武器";
+                    mStashToastTimer = 1.6f;
+                    mDragStash = -1;
+                } else if (editable) {
+                    mLastStashClickIndex = i;
+                    mLastStashClickTime = now;
+                    mDragStash = i;
+                } else {
+                    // V1.4.4：战斗中点击也要有反馈（原来静默无提示）
+                    mLastStashClickIndex = -1;
+                    mStashToast = "战斗中只读：商店 / 三选一 / 结算时才能拖动";
+                    mStashToastTimer = 1.8f;
+                }
             }
         }
     }
@@ -1130,12 +1160,15 @@ void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx
             mDragStash = -1;
         } else {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
-            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), 0, params);
+            const int dragTier = game.stashWeaponTier(mDragStash);
+            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), dragTier, params);
             dl->AddRectFilled(ImVec2(mouse.x + 12.0f, mouse.y - 12.0f),
                               ImVec2(mouse.x + 132.0f, mouse.y + 16.0f), IM_COL32(30, 38, 48, 235), 3.0f);
             dl->AddRect(ImVec2(mouse.x + 12.0f, mouse.y - 12.0f),
                         ImVec2(mouse.x + 132.0f, mouse.y + 16.0f), IM_COL32(150, 220, 250, 235), 3.0f, 0, 1.6f);
-            dl->AddText(ImVec2(mouse.x + 18.0f, mouse.y - 8.0f), IM_COL32(240, 246, 252, 245), d.name);
+            char ghost[64];
+            std::snprintf(ghost, sizeof(ghost), "%s T%d", d.name, dragTier + 1);
+            dl->AddText(ImVec2(mouse.x + 18.0f, mouse.y - 8.0f), IM_COL32(240, 246, 252, 245), ghost);
 
             if (ImGui::IsMouseReleased(0)) {
                 int target = -1;
@@ -1160,7 +1193,7 @@ void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx
                             mDropFlash[from] = 0.12f;
                             break;
                         case AttachResult::NeedsConfirm:
-                            mStashToast = "异名槽：确认后替换并返还 30%";
+                            mStashToast = "异名槽：确认后替换并分解返还（按阶数 30/60/90%）";
                             break;
                         case AttachResult::MaxTier:
                             mStashToast = "该武器已满级（T3）";
@@ -1199,8 +1232,11 @@ void Ui::drawReplacePanel(Game& game, const UiContext& ctx) {
 
     const GameParams defaults;
     const int wid = game.pendingWeaponId();
+    const int incomingTier = game.pendingWeaponTier();
     const int slot = game.pendingTargetSlot();
-    const WeaponDef incoming = wid >= 0 ? weaponDefAt(static_cast<WeaponId>(wid), 0, defaults) : WeaponDef{};
+    const WeaponDef incoming =
+        wid >= 0 ? weaponDefAt(static_cast<WeaponId>(wid), std::clamp(incomingTier, 0, kMaxTier - 1), defaults)
+                 : WeaponDef{};
     WeaponDef outgoing;
     int slotTier = 0;
     if (slot >= 0 && slot < kMaxSlots) {
@@ -1214,8 +1250,8 @@ void Ui::drawReplacePanel(Game& game, const UiContext& ctx) {
     textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 110.0f), IM_COL32(240, 246, 252, 250), title);
 
     char line[224];
-    std::snprintf(line, sizeof(line), "装备 %s T1 · 分解 %s T%d · 返还 %d 货币", incoming.name, outgoing.name,
-                  slotTier + 1, game.pendingRefund());
+    std::snprintf(line, sizeof(line), "装备 %s T%d · 分解 %s T%d · 返还 %d 货币（按被分解武器阶数累进 30/60/90%%）",
+                  incoming.name, incomingTier + 1, outgoing.name, slotTier + 1, game.pendingRefund());
     textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 72.0f), IM_COL32(255, 214, 120, 240), line);
     textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 44.0f), IM_COL32(180, 192, 206, 225),
                  "按 1 确认替换 · 0 或 Esc 取消（取消后武器弹回暂存区）");

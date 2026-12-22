@@ -152,6 +152,8 @@ void Game::reset() {
     mPendingWeapon = PendingWeapon{};
     mReplaceOpen = false;
     mStashEditingOverride = 0;
+    mNoticeText.clear();
+    mNoticeTimer = 0.0f;
     mDamageNumbers.clear();
     mDamageNumberMax = mParams.softwareRenderer ? mParams.damageNumSoft : mParams.damageNumHw;
     mEliteWeaponDropped = false;
@@ -1300,6 +1302,7 @@ void Game::updateFx(float dt) {
     if (mHitmarkerTime <= 0.0f) mHitmarkerKill = false;
     mCardFlash = glm::max(0.0f, mCardFlash - dt);
     mBannerTimer = glm::max(0.0f, mBannerTimer - dt);
+    mNoticeTimer = glm::max(0.0f, mNoticeTimer - dt);
 
     for (TracerFx& t : mTracers) t.time += dt;
     mTracers.erase(std::remove_if(mTracers.begin(), mTracers.end(),
@@ -1507,6 +1510,12 @@ int Game::debugDamageNumbersAlive() const {
 void Game::setBanner(const char* text, float seconds) {
     mBannerText = text ? text : "";
     mBannerTimer = seconds;
+}
+
+// V1.4.4：操作提示（暂存满 / 货币不足等），与 banner 分开计时，UI 在准星下方显示
+void Game::setNotice(const char* text, float seconds) {
+    mNoticeText = text ? text : "";
+    mNoticeTimer = seconds;
 }
 
 // GDD v0.9 §1.3：按编成权重把 budget 铺成一条"出怪序列"，再按批取用
@@ -1807,14 +1816,16 @@ void Game::buildShopItems() {
             const WeaponDef def = weaponDef(static_cast<WeaponId>(c.weaponId), mParams);
             it.kind = ShopItemKind::Weapon;
             it.weaponId = c.weaponId;
+            it.tier = c.tier;
             it.name = c.name;
             it.rarity = c.rarity;
             it.action = c.action;
             it.targetSlot = c.targetSlot;
             it.price = priceOfWeapon(passed, mMods.shopDiscount);
             char buf[224];
-            std::snprintf(buf, sizeof(buf), "进暂存区：拖到空槽装备 / 同名槽升阶（基础 DPS %.0f · %s）%s",
-                          def.baseDps, def.area ? "群战" : "单体", stashFull() ? " ｜ 暂存区已满" : "");
+            std::snprintf(buf, sizeof(buf), "进暂存区：拖到同名槽升阶 / 空槽装备 T%d（基础 DPS %.0f · %s）%s",
+                          c.tier + 1, def.baseDps, def.area ? "群战" : "单体",
+                          stashFull() ? " ｜ 暂存区已满" : "");
             it.desc = buf;
             return true;
         };
@@ -1872,12 +1883,20 @@ void Game::buildShopItems() {
 bool Game::buyShopItem(int index) {
     if (!mShopOpen || index < 0 || index >= 4) return false;
     ShopItem& it = mShopItems[index];
-    if (it.sold || mCurrency < it.price) return false;
+    if (it.sold) return false;
+    if (mCurrency < it.price) {
+        setNotice("货币不足：先清理场上的核心再买");
+        return false;
+    }
 
     if (it.kind == ShopItemKind::Weapon) {
         // GDD v0.9 §2：武器不再自动升阶/装备，一律先进 6 格暂存区；暂存满则不扣款
-        if (stashFull()) return false;
-        if (!grantWeapon(static_cast<WeaponId>(it.weaponId))) return false;
+        if (stashFull()) {
+            // V1.4.4：按键 1-4 购买被拦截时也要有可见反馈（原来静默失败）
+            setNotice("暂存区已满：先拖到武器槽或双击整理，再购买");
+            return false;
+        }
+        if (!grantWeapon(static_cast<WeaponId>(it.weaponId), it.tier)) return false;
         finalizePurchase(index);
         return true;
     }
@@ -1910,7 +1929,10 @@ bool Game::rerollShop() {
     if (mShopFreeRerolls > 0) {
         --mShopFreeRerolls;   // 免费刷新：不扣钱
     } else {
-        if (mCurrency < mShopRerollPrice) return false;
+        if (mCurrency < mShopRerollPrice) {
+            setNotice("货币不足：无法刷新货架");
+            return false;
+        }
         mCurrency -= mShopRerollPrice;
     }
     ++mShopRerolls;
@@ -1948,6 +1970,11 @@ int Game::stashWeaponId(int index) const {
     return mStash[index].weaponId;
 }
 
+int Game::stashWeaponTier(int index) const {
+    if (index < 0 || index >= kStashSlots) return 0;
+    return mStash[index].tier;
+}
+
 bool Game::stashFull() const { return stashCount() >= kStashSlots; }
 
 bool Game::stashEditable() const {
@@ -1956,22 +1983,26 @@ bool Game::stashEditable() const {
     return mShopOpen || mCardOpen || mReplaceOpen || !mPlayer.alive || mVictory;
 }
 
-bool Game::grantWeapon(WeaponId id) {
+bool Game::grantWeapon(WeaponId id, int tier) {
     const int wid = static_cast<int>(id);
     if (wid < 0 || wid >= kWeaponCount) return false;
+    const int t = std::clamp(tier, 0, kMaxTier - 1);
     for (int i = 0; i < kStashSlots; ++i) {
         if (mStash[i].occupied()) continue;
         mStash[i].weaponId = wid;
+        mStash[i].tier = t;   // V1.4.4：T2/T3 卡进暂存区保持阶数，不再一律 T1
         if (mAudio) mAudio->play(Sfx::Switch, 0.55f);
         return true;
     }
     return false;
 }
 
-int Game::weaponRefundValue(int weaponId) const {
+// V1.4.4：分解返还按阶数累进（T1 30% / T2 60% / T3 90%），不再一律按基础价 30%
+int Game::weaponRefundValue(int weaponId, int tier) const {
     (void)weaponId;
     const float price = static_cast<float>(priceOfWeapon(shopNodesPassed(), 0.0f));
-    return std::max(1, static_cast<int>(std::floor(price * economyTuning().refundFrac)));
+    const float tierMul = static_cast<float>(std::clamp(tier, 0, kMaxTier - 1) + 1);
+    return std::max(1, static_cast<int>(std::floor(price * economyTuning().refundFrac * tierMul)));
 }
 
 int Game::weakestSlot() const {
@@ -1993,20 +2024,24 @@ int Game::weakestSlot() const {
 AttachResult Game::attachWeapon(int stashIndex, int slot) {
     if (stashIndex < 0 || stashIndex >= kStashSlots) return AttachResult::Invalid;
     const int wid = mStash[stashIndex].weaponId;
+    const int stashTier = std::clamp(mStash[stashIndex].tier, 0, kMaxTier - 1);
     if (wid < 0) return AttachResult::Empty;
     if (slot < 0 || slot >= kMaxSlots) return AttachResult::Invalid;
     if (!stashEditable()) return AttachResult::Locked;
 
     WeaponSlot& target = mWeapons.slots[slot];
     if (!target.occupied()) {
-        equipWeapon(slot, static_cast<WeaponId>(wid), 0);
+        // V1.4.4：空槽按暂存区里的阶数装备（商店买的 T2 不会被降成 T1）
+        equipWeapon(slot, static_cast<WeaponId>(wid), stashTier);
         mStash[stashIndex] = StashSlot{};
         if (mAudio) mAudio->play(Sfx::Switch, 0.7f);
         return AttachResult::Ok;
     }
     if (target.weaponId == wid) {
         if (target.tier >= kMaxTier - 1) return AttachResult::MaxTier;
-        target.tier += 1;
+        // 同名：拖进来的阶数更高就用它，否则正常 +1
+        const int nextTier = std::min(kMaxTier - 1, std::max(target.tier + 1, stashTier));
+        target.tier = nextTier;
         const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), target.tier, mParams);
         target.ammo = d.magSize;
         target.energy = d.energyMax;
@@ -2016,13 +2051,13 @@ AttachResult Game::attachWeapon(int stashIndex, int slot) {
         return AttachResult::Upgraded;
     }
 
-    // 异名槽：弹确认框，确认后替换并分解返还 30%
+    // 异名槽：弹确认框，确认后替换并分解返还（按被替换武器的阶数）
     mPendingWeapon.active = true;
     mPendingWeapon.id = wid;
-    mPendingWeapon.tier = 0;
+    mPendingWeapon.tier = stashTier;
     mPendingWeapon.stashIndex = stashIndex;
     mPendingWeapon.slot = slot;
-    mPendingWeapon.refund = weaponRefundValue(target.weaponId);
+    mPendingWeapon.refund = weaponRefundValue(target.weaponId, target.tier);
     mReplaceOpen = true;
     return AttachResult::NeedsConfirm;
 }
@@ -2033,21 +2068,24 @@ void Game::confirmStashReplace(bool accept) {
     const int slot = mPendingWeapon.slot;
     const int stashIndex = mPendingWeapon.stashIndex;
     const int refund = mPendingWeapon.refund;
+    const int newTier = std::clamp(mPendingWeapon.tier, 0, kMaxTier - 1);
     mReplaceOpen = false;
     mPendingWeapon = PendingWeapon{};
 
     if (!accept) return;
     if (slot < 0 || slot >= kMaxSlots || stashIndex < 0 || stashIndex >= kStashSlots) return;
-    equipWeapon(slot, static_cast<WeaponId>(wid), 0);
+    equipWeapon(slot, static_cast<WeaponId>(wid), newTier);
     mCurrency += std::max(0, refund);
     mStash[stashIndex] = StashSlot{};
     if (mAudio) mAudio->play(Sfx::Switch, 0.6f);
 }
 
-void Game::autoArrangeStash() {
-    if (!stashEditable()) return;
+bool Game::autoArrangeStash() {
+    if (!stashEditable()) return false;
+    bool changed = false;
     for (int i = 0; i < kStashSlots; ++i) {
         const int wid = mStash[i].weaponId;
+        const int tier = std::clamp(mStash[i].tier, 0, kMaxTier - 1);
         if (wid < 0) continue;
 
         // 1) 同名槽且未满阶 → 升阶
@@ -2059,7 +2097,7 @@ void Game::autoArrangeStash() {
             }
         }
         if (sameSlot >= 0) {
-            attachWeapon(i, sameSlot);
+            changed = attachWeapon(i, sameSlot) == AttachResult::Upgraded || changed;
             continue;
         }
 
@@ -2072,30 +2110,47 @@ void Game::autoArrangeStash() {
             }
         }
         if (freeSlot >= 0) {
-            attachWeapon(i, freeSlot);
+            changed = attachWeapon(i, freeSlot) == AttachResult::Ok || changed;
             continue;
         }
 
-        // 3) 满槽：新枪基础 DPS 更高才替换最弱（无返还，GDD v0.9 §2.2）
+        // 3) 满槽：新枪当前阶 DPS 更高才替换最弱（无返还，GDD v0.9 §2.2）
         const int weak = weakestSlot();
         if (weak < 0) continue;
-        const WeaponDef incoming = weaponDefAt(static_cast<WeaponId>(wid), 0, mParams);
+        const WeaponDef incoming = weaponDefAt(static_cast<WeaponId>(wid), tier, mParams);
         const WeaponSlot& ws = mWeapons.slots[weak];
         const WeaponDef cur = weaponDefAt(static_cast<WeaponId>(ws.weaponId), ws.tier, mParams);
         if (incoming.burstDps() > cur.burstDps()) {
-            equipWeapon(weak, static_cast<WeaponId>(wid), 0);
+            equipWeapon(weak, static_cast<WeaponId>(wid), tier);
             mStash[i] = StashSlot{};
+            changed = true;
         }
     }
+    return changed;
 }
 
 void Game::debugSetStash(int index, WeaponId id) {
     if (index < 0 || index >= kStashSlots) return;
     mStash[index].weaponId = static_cast<int>(id);
+    mStash[index].tier = 0;
 }
 
 void Game::debugClearStash() {
     for (int i = 0; i < kStashSlots; ++i) mStash[i] = StashSlot{};
+}
+
+void Game::debugForceShopWeapon(int index, WeaponId id, int tier) {
+    if (index < 0 || index >= 4) return;
+    const int t = std::clamp(tier, 0, kMaxTier - 1);
+    ShopItem& it = mShopItems[index];
+    it = ShopItem{};
+    it.kind = ShopItemKind::Weapon;
+    it.weaponId = static_cast<int>(id);
+    it.tier = t;
+    it.rarity = 1;
+    it.price = priceOfWeapon(shopNodesPassed(), 0.0f);
+    it.name = weaponDef(id, mParams).name;
+    it.desc = "测试用货架武器";
 }
 
 // ============================================================================
@@ -2263,6 +2318,7 @@ std::vector<CardChoice> Game::buildWeaponCards() const {
         if (ownedSlot >= 0) {
             const int nextTier = mWeapons.slots[ownedSlot].tier + 1;
             c.action = 1;
+            c.tier = nextTier;   // V1.4.4：武器卡带阶数，进暂存区后拖到空槽也保持 T2/T3
             c.rarity = 2;
             c.name += std::string(" ") + tierLabel(nextTier);
             char buf[200];
@@ -2421,8 +2477,11 @@ void Game::chooseCard(int index) {
 
     if (card.kind == CardKind::Weapon) {
         // GDD v0.9 §2：三选一武器卡同样先进暂存区；暂存满时卡不可选（UI 置灰）
-        if (stashFull()) return;
-        if (!grantWeapon(static_cast<WeaponId>(card.weaponId))) return;
+        if (stashFull()) {
+            setNotice("暂存区已满：先拖到武器槽或双击整理，再选武器卡");
+            return;
+        }
+        if (!grantWeapon(static_cast<WeaponId>(card.weaponId), card.tier)) return;
         finishCurrentCard();
         return;
     }
