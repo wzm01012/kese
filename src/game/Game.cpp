@@ -135,7 +135,9 @@ void Game::reset() {
     mPickups.clear();
     mCurrency = economyTuning().startGold;
     mGoldCarry = 0.0f;
-    mDropCarry = 0.0f;
+    mNodeKills = 0;
+    mNodeCores = 0;
+    mCoresDropped = 0;
     mItemStacks.assign(passiveItems().size(), 0);
     mOwnedMech.clear();
     mZoneWeaponOffered = false;
@@ -458,21 +460,17 @@ void Game::onEnemyKilled(Enemy& enemy) {
     mStats.kills += 1;
     const EconomyTuning& t = economyTuning();
 
-    // GDD v0.9 §1.2：单杀掉落份额改成浮点累计，攒满 1 才掉一个核心
-    float share = t.shareGrunt;
-    switch (enemy.type) {
-        case EnemyType::Shooter: share = t.shareShooter; break;
-        case EnemyType::Bomber: share = t.shareBomber; break;
-        case EnemyType::Shield: share = t.shareShield; break;
-        case EnemyType::Elite: share = t.shareElite; break;
-        case EnemyType::Boss: share = t.shareBoss; break;
-        case EnemyType::Grunt:
-        default: share = t.shareGrunt; break;
-    }
-    mDropCarry += share;
-    while (mDropCarry >= 1.0f) {
-        mDropCarry -= 1.0f;
-        spawnPickup(enemy.pos, static_cast<float>(t.xpPerCore), t.currencyPerCore);
+    // GDD v1.0 §2：本节点核心数按击杀进度均匀掉出（cores ÷ budget），不再按每杀份额累计
+    ++mNodeKills;
+    if (mNodeCores > 0 && mWaveTotal > 0) {
+        const int want = std::min(
+            mNodeCores,
+            static_cast<int>(std::floor(static_cast<float>(mNodeKills) * static_cast<float>(mNodeCores) /
+                                        static_cast<float>(mWaveTotal))));
+        while (mCoresDropped < want) {
+            ++mCoresDropped;
+            spawnPickup(enemy.pos, static_cast<float>(t.xpPerCore), t.currencyPerCore);
+        }
     }
 
     // GDD v0.9 §2.4：精英房必掉 1 把武器（进暂存区，不再自动装备/升阶）
@@ -1539,6 +1537,9 @@ void Game::startRoom(int index) {
     if (mParams.softwareRenderer) mSpawnCap = std::min(mSpawnCap, mParams.maxEnemiesSoft);
     mWaveTotal = node.budget + (node.elite ? 1 : 0);
     mSpawnBudget = node.budget;
+    mNodeCores = nodeCoreDrops(mRoomIndex);
+    mNodeKills = 0;
+    mCoresDropped = 0;
     mEliteWeaponDropped = false;
 
     mEnemies.clear();
@@ -2229,6 +2230,9 @@ std::vector<CardChoice> Game::rollCards() {
     std::vector<CardChoice> itemPool;
     std::vector<CardChoice> mechPool;
     std::vector<CardChoice> weaponPool = buildWeaponCards();
+    // 暂存区满时不发武器卡：否则卡片不可选、面板会卡住无法关闭（GDD v0.9 §2.2 的"置灰"在 UI，
+    // 但发牌阶段就要避免出现 3 张都不可选的情况）
+    if (stashFull()) weaponPool.clear();
 
     const auto& items = passiveItems();
     for (size_t i = 0; i < items.size(); ++i) {
@@ -2351,6 +2355,10 @@ void Game::finishCurrentCard() {
 
 void Game::chooseCard(int index) {
     if (!mCardOpen) return;
+    if (mCards.empty()) {   // 兜底：没有任何可选卡时直接关闭，避免面板卡死
+        finishCurrentCard();
+        return;
+    }
     if (index < 0 || index >= static_cast<int>(mCards.size())) return;
 
     const CardChoice card = mCards[static_cast<size_t>(index)];

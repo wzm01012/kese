@@ -313,6 +313,10 @@ public:
     int spawnCap() const { return mSpawnCap; }
     int attackersCap() const { return mAttackersCap; }
     int attackersNow() const;
+    // GDD v1.0 §2：本节点设计核心数 / 已击杀 / 已掉出核心
+    int nodeCoreTarget() const { return mNodeCores; }
+    int nodeKills() const { return mNodeKills; }
+    int coresDropped() const { return mCoresDropped; }
     bool performanceSoft() const { return mParams.softwareRenderer; }
     bool degradeOutline() const;
     bool degradeShadow() const;
@@ -501,7 +505,10 @@ private:
     int mCardRerollPrice = 0;    // 下次刷新价格
     int mCurrency = 0;
     float mGoldCarry = 0.0f;               // 核心货币的浮点余数（3.4/个）
-    float mDropCarry = 0.0f;               // 单杀掉落份额的浮点累计（GDD v0.9 §1.2）
+    // GDD v1.0 §2：掉落改「每节点整数核心」，按 核心数 ÷ 预算 折算，不再按每杀份额累计
+    int mNodeKills = 0;                    // 本节点已击杀数
+    int mNodeCores = 0;                    // 本节点设计核心数
+    int mCoresDropped = 0;                 // 本节点已掉出的核心数
     std::vector<int> mItemStacks;          // 与 passiveItems() 同序的层数
     std::vector<std::string> mOwnedMech;   // 已获得的机制卡（唯一）
     bool mZoneWeaponOffered = false;       // 本层是否已给过武器卡（每层保底 1 张）

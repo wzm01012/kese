@@ -35,6 +35,8 @@ struct ZoneDef {
 };
 
 const ZoneDef& zoneDef(int zone);
+// GDD v1.0 §2：该节点的设计核心掉落数（首领房 0）
+int nodeCoreDrops(int index);
 
 struct SpawnEntry {
     EnemyType type = EnemyType::Grunt;

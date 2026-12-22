@@ -19,6 +19,12 @@ const EnemyArchetype& enemyArchetype(EnemyType type) {
 }
 
 // GDD v0.9 §1.2：层倍率大幅压平（HP 1.00/1.35/1.70，伤害 1.00/1.08/1.18）
+int nodeCoreDrops(int index) {
+    const int table[19] = {6, 6, 6, 6, 5, 8, 9, 9, 9, 9, 8, 11, 12, 12, 12, 12, 11, 14, 0};
+    if (index < 0 || index >= 19) return 0;
+    return table[index];
+}
+
 const ZoneDef& zoneDef(int zone) {
     static const ZoneDef kZones[] = {
         {"第一层 · 废弃实验区", 1.00f, 1.00f},

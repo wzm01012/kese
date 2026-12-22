@@ -13,7 +13,7 @@ namespace kese {
 // ============================================================================
 struct EconomyTuning {
     // —— 掉落物「能量核心」 ——
-    int xpPerCore = 26;             // 每个核心经验（v0.9：16 → 26）
+    int xpPerCore = 24;             // 每个核心经验（GDD v1.0：26 → 24）
     float currencyPerCore = 3.4f;   // 每个核心货币（v0.9：2.4 → 3.4，浮点累计取整）
     float magnetRadius = 6.5f;      // 进入这个半径自动吸附
     float collectRadius = 1.8f;     // 收进背包的距离
@@ -23,27 +23,23 @@ struct EconomyTuning {
     float dropJitter = 0.55f;       // 掉落点随机偏移
     int maxPickups = 40;            // 同屏核心上限，超出收入最早的
 
-    // 每档敌人的单杀掉落份额（GDD v0.9 §1.2）：浮点累计，攒满 1 才掉一个核心
-    // 击杀总数涨到 4–6 倍，所以单杀份额从 1.0 降到 0.045，单核心价值不变
-    float shareGrunt = 0.045f;
-    float shareShooter = 0.045f;
-    float shareBomber = 0.045f;
-    float shareShield = 0.09f;
-    float shareElite = 0.55f;
-    float shareBoss = 0.0f;
+    // GDD v1.0 §2：掉落改为「每节点整数核心数」，引擎按 cores ÷ 本节点预算折算成每杀核心率，
+    // 不再使用「每杀掉落份额」（v0.9 的 0.045 会让首店只掉 2 个核心）。合计 165，期望实收 152。
+    int nodeCores[19] = {6, 6, 6, 6, 5, 8,   9, 9, 9, 9, 8, 11,   12, 12, 12, 12, 11, 14,   0};
+    float coreCollectRate = 0.92f;  // 吸附/拾取成功率基准（只用于设计口径与验收估算）
 
     // —— 开局 ——
-    int startGold = 20;
+    int startGold = 29;   // GDD v1.0：20 → 29（首店能买 2–3 件）
 
-    // —— 价格（GDD v0.9 §5.1）——
-    // price = 基准价 × (1 + 7% × 已过节点数) × (1 - 商店折扣)
+    // —— 价格（GDD v1.0 §3）——
+    // price = 基准价 × (1 + 7.6% × 已过节点数) × (1 - 商店折扣)；第 1 店 ×1.076、第 18 店 ×2.368
     int shopItemCount = 4;
     int priceCommon = 15;
     int priceRare = 24;
     int priceEpic = 40;
     int priceWeapon = 28;
     int priceConsumable = 12;
-    float priceGrowthPerNode = 0.07f;
+    float priceGrowthPerNode = 0.076f;
     float refundFrac = 0.30f;       // 异名替换分解返还 30% 售价（最少 1）
 
     // —— 品质权重（v0.9 沿用 v0.8）：按层 62/32/6 → 45/40/15 → 30/42/28 ——

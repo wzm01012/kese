@@ -36,21 +36,21 @@ int priceOfRarity(int rarity, int nodesPassed, float discount) {
     }
     const float scale = 1.0f + t.priceGrowthPerNode * static_cast<float>(std::max(nodesPassed, 0));
     const float dis = std::clamp(discount, 0.0f, 0.32f);
-    return std::max(1, static_cast<int>(std::floor(static_cast<double>(base) * scale * (1.0f - dis) + 1.0e-6)));
+    return std::max(1, static_cast<int>(std::lround(static_cast<double>(base) * scale * (1.0f - dis))));
 }
 
 int priceOfWeapon(int nodesPassed, float discount) {
     const EconomyTuning& t = economyTuning();
     const float scale = 1.0f + t.priceGrowthPerNode * static_cast<float>(std::max(nodesPassed, 0));
     const float dis = std::clamp(discount, 0.0f, 0.32f);
-    return std::max(1, static_cast<int>(std::floor(static_cast<double>(t.priceWeapon) * scale * (1.0f - dis) + 1.0e-6)));
+    return std::max(1, static_cast<int>(std::lround(static_cast<double>(t.priceWeapon) * scale * (1.0f - dis))));
 }
 
 int costOfSupply(int nodesPassed, float discount) {
     const EconomyTuning& t = economyTuning();
     const float scale = 1.0f + t.priceGrowthPerNode * static_cast<float>(std::max(nodesPassed, 0));
     const float dis = std::clamp(discount, 0.0f, 0.32f);
-    return std::max(1, static_cast<int>(std::floor(static_cast<double>(t.priceConsumable) * scale * (1.0f - dis) + 1.0e-6)));
+    return std::max(1, static_cast<int>(std::lround(static_cast<double>(t.priceConsumable) * scale * (1.0f - dis))));
 }
 
 int priceOfCard(const CardDef& def, int nodesPassed, float discount) {
