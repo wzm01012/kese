@@ -891,7 +891,7 @@ void Ui::drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, co
     }
 }
 
-// 世界坐标 → 屏幕像素（层级：敌人血条 / 伤害数字都走这里）
+// 世界坐标 → 屏幕像素（层级：敌人标记 / 伤害数字都走这里）
 bool projectWorld(const Camera& cam, const glm::vec3& point, float screenW, float screenH, ImVec2& out) {
     const glm::mat4 vp = cam.viewProj();
     const glm::vec4 clip = vp * glm::vec4(point, 1.0f);
