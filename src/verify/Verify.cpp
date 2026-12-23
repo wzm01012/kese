@@ -5,15 +5,19 @@
 #include "core/Profiler.h"
 #include "core/Version.h"
 #include "game/Game.h"
+#include "game/AssetLibrary.h"
 #include "game/Room.h"
 #include "game/Run.h"
+#include "game/Viewmodel.h"
 #include "game/Weapon.h"
+#include "gfx/Texture.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -3138,6 +3142,240 @@ void testCourtyardScene() {
           bright ? "是" : "否", themeOk ? "庭院" : "异常", backToLab ? "是" : "否");
 }
 
+// ============================================================================
+//  V1.9.0 资产管线：OBJ 模型 / PNG 图标 / 第一人称手持
+// ============================================================================
+std::string assetRootForTest() {
+    const char* env = std::getenv("KESE_ASSET_ROOT");
+    return env ? std::string(env) : std::string(".");
+}
+
+// 71. 8 把武器模型 + 8 个武器图标 + 全部道具图标都能离线解析，且模型已归一化
+void testWeaponAssets() {
+    AssetLibrary lib;
+    const bool loaded = lib.load(assetRootForTest());
+
+    int validModels = 0;
+    int normalized = 0;
+    int triangles = 0;
+    int minTriangles = 1 << 30;
+    for (int i = 0; i < weaponAssetCount(); ++i) {
+        const ModelData* m = lib.weaponModel(i);
+        if (!m) continue;
+        ++validModels;
+        triangles += m->triangleCount;
+        minTriangles = std::min(minTriangles, m->triangleCount);
+        const glm::vec3 s = m->size();
+        const float maxDim = std::max(s.x, std::max(s.y, s.z));
+        const glm::vec3 center = (m->boundsMin + m->boundsMax) * 0.5f;
+        if (std::abs(maxDim - 1.0f) < 1.0e-3f && glm::length(center) < 1.0e-3f) ++normalized;
+    }
+
+    int weaponIcons = 0;
+    bool iconSizeOk = true;
+    for (int i = 0; i < weaponAssetCount(); ++i) {
+        const ImageData* img = lib.weaponIconImage(i);
+        if (!img) continue;
+        ++weaponIcons;
+        if (img->width != 128 || img->height != 128) iconSizeOk = false;
+    }
+
+    const int itemTotal = static_cast<int>(passiveItems().size());
+    int itemIcons = 0;
+    for (int i = 0; i < itemTotal; ++i) {
+        const ImageData* img = lib.itemIconImage(i);
+        if (img && img->width == 96 && img->height == 96) ++itemIcons;
+    }
+
+    const bool ok = loaded && validModels == weaponAssetCount() && normalized == weaponAssetCount() &&
+                    minTriangles >= 50 && weaponIcons == weaponAssetCount() && iconSizeOk &&
+                    itemIcons == itemTotal && !lib.gpuReady();
+    check("武器资产：模型 + 图标", ok,
+          "模型 %d/%d（最少 %d 三角形，共 %d），归一化 %d/%d，武器图标 %d/%d（128×128=%s），道具图标 %d/%d，"
+          "无 GL 上下文时不上传=%s",
+          validModels, weaponAssetCount(), minTriangles < (1 << 30) ? minTriangles : 0, triangles, normalized,
+          weaponAssetCount(), weaponIcons, weaponAssetCount(), iconSizeOk ? "是" : "否", itemIcons, itemTotal,
+          lib.gpuReady() ? "否" : "是");
+}
+
+// 72. 8 把武器一一映射到不同模型文件，显示长度/偏航都在合理范围
+void testWeaponAssetMapping() {
+    bool fieldsOk = true;
+    bool rangesOk = true;
+    std::vector<std::string> models;
+    std::vector<std::string> icons;
+    for (int i = 0; i < kWeaponCount; ++i) {
+        const WeaponAssetDef& d = weaponAssetDef(i);
+        if (!d.model || !*d.model || !d.icon || !*d.icon) fieldsOk = false;
+        if (d.displayLength < 0.2f || d.displayLength > 0.8f) rangesOk = false;
+        if (std::abs(d.yawDeg) > 0.01f && std::abs(d.yawDeg - 180.0f) > 0.01f) rangesOk = false;
+        models.emplace_back(d.model ? d.model : "");
+        icons.emplace_back(d.icon ? d.icon : "");
+    }
+    std::sort(models.begin(), models.end());
+    std::sort(icons.begin(), icons.end());
+    const bool uniqueModels = std::unique(models.begin(), models.end()) == models.end();
+    const bool uniqueIcons = std::unique(icons.begin(), icons.end()) == icons.end();
+
+    AssetLibrary lib;
+    const bool loaded = lib.load(assetRootForTest());
+    const bool allLoaded = lib.weaponModelCount() == kWeaponCount && lib.weaponIconCount() == kWeaponCount;
+    const bool ok = fieldsOk && rangesOk && uniqueModels && uniqueIcons && loaded && allLoaded;
+    check("武器资产映射", ok, "字段完整=%s，显示长度/偏航范围=%s，模型文件唯一=%s，图标文件唯一=%s，加载 %d 模型 / %d 图标",
+          fieldsOk ? "是" : "否", rangesOk ? "是" : "否", uniqueModels ? "是" : "否", uniqueIcons ? "是" : "否",
+          lib.weaponModelCount(), lib.weaponIconCount());
+}
+
+// 73. 手持摆位：屏幕右下角、枪口朝前、缩放 = 配表长度（8 把全覆盖）
+void testViewmodelPlan() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    const Camera& cam = f.game->camera();
+    const glm::vec3 camPos = cam.position;
+    const glm::vec3 fwd = cam.forward();
+    const glm::vec3 right = cam.right();
+    const glm::vec3 up = cam.up();
+
+    int placed = 0;
+    int muzzleOk = 0;
+    float minForward = 1.0e9f;
+    float minRight = 1.0e9f;
+    float maxUp = -1.0e9f;
+    bool scaleOk = true;
+    for (int i = 0; i < kWeaponCount; ++i) {
+        WeaponSlot slot;
+        slot.weaponId = i;
+        slot.tier = 0;
+        const WeaponDef def = weaponDef(static_cast<WeaponId>(i), f.params);
+        const WeaponAssetDef& ad = weaponAssetDef(i);
+        const ViewmodelPose pose = planViewmodel(slot, def, cam, 1.0f, 0.0f, true, ad.yawDeg, ad.displayLength,
+                                                 ad.tint, ad.model);
+        if (!pose.useModel) continue;
+        const glm::vec3 center(pose.transform[3]);
+        const glm::vec3 rel = center - camPos;
+        const float forward = glm::dot(rel, fwd);
+        const float side = glm::dot(rel, right);
+        const float height = glm::dot(rel, up);
+        const float scale = glm::length(glm::vec3(pose.transform[0]));
+        const float muzzleAhead = glm::dot(pose.muzzle - pose.base, fwd);
+        minForward = std::min(minForward, forward);
+        minRight = std::min(minRight, side);
+        maxUp = std::max(maxUp, height);
+        if (std::abs(scale - ad.displayLength) > 0.01f) scaleOk = false;
+        if (forward > 0.3f && side > 0.05f && height < -0.05f) ++placed;
+        if (muzzleAhead > 0.05f) ++muzzleOk;
+    }
+    const bool ok = placed == kWeaponCount && muzzleOk == kWeaponCount && scaleOk;
+    check("手持摆位：右下角 + 枪口朝前", ok,
+          "摆到右下角 %d/8（前方最小 %.2f m / 右侧最小 %.2f m / 最高 %.2f m），枪口朝前 %d/8，"
+          "缩放=配表长度=%s",
+          placed, static_cast<double>(minForward), static_cast<double>(minRight), static_cast<double>(maxUp),
+          muzzleOk, scaleOk ? "是" : "否");
+}
+
+// 74. 切枪换模型：不同武器用不同模型/长度；近战挥砍与切枪抬升都会改变矩阵
+void testViewmodelSwitch() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    const Camera& cam = f.game->camera();
+
+    auto planFor = [&](WeaponId id, float raise, float swingTimer) {
+        WeaponSlot slot;
+        slot.weaponId = static_cast<int>(id);
+        slot.swingTimer = swingTimer;
+        const WeaponDef def = weaponDef(id, f.params);
+        const WeaponAssetDef& ad = weaponAssetDef(static_cast<int>(id));
+        return planViewmodel(slot, def, cam, 0.7f, raise, true, ad.yawDeg, ad.displayLength, ad.tint, ad.model);
+    };
+
+    const ViewmodelPose rifle = planFor(WeaponId::Rifle, 0.0f, 0.0f);
+    const ViewmodelPose shotgun = planFor(WeaponId::Shotgun, 0.0f, 0.0f);
+    const bool modelSwitches = std::strcmp(rifle.modelFile, shotgun.modelFile) != 0 &&
+                               std::abs(rifle.displayLength - shotgun.displayLength) > 1.0e-3f;
+
+    const ViewmodelPose bladeRest = planFor(WeaponId::Blade, 0.0f, 0.0f);
+    const ViewmodelPose bladeSwing = planFor(WeaponId::Blade, 0.0f, 0.20f);
+    const bool swingMoves =
+        glm::length(glm::vec3(bladeSwing.transform[2]) - glm::vec3(bladeRest.transform[2])) > 0.01f;
+
+    const ViewmodelPose lowered = planFor(WeaponId::Rifle, 1.0f, 0.0f);
+    const bool raiseMoves = glm::dot(glm::vec3(lowered.transform[3]) - glm::vec3(rifle.transform[3]),
+                                     cam.up()) < -0.05f;
+
+    const bool ok = modelSwitches && swingMoves && raiseMoves;
+    check("切枪换模型 + 摆动", ok, "步枪→霰弹枪模型=%s（%s→%s，长度 %.2f→%.2f），近战挥砍改变姿态=%s，"
+          "切枪抬升下移=%s",
+          modelSwitches ? "已切换" : "未切换", rifle.modelFile, shotgun.modelFile,
+          static_cast<double>(rifle.displayLength), static_cast<double>(shotgun.displayLength),
+          swingMoves ? "是" : "否", raiseMoves ? "是" : "否");
+}
+
+// 75. 缺失资产回退：无模型时不用模型且不崩；资产目录不存在时加载失败而不是崩溃
+void testViewmodelFallback() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    const Camera& cam = f.game->camera();
+    WeaponSlot slot;
+    slot.weaponId = static_cast<int>(WeaponId::Rifle);
+    const WeaponDef def = weaponDef(WeaponId::Rifle, f.params);
+    const WeaponAssetDef& ad = weaponAssetDef(static_cast<int>(WeaponId::Rifle));
+    const ViewmodelPose fallback = planViewmodel(slot, def, cam, 0.0f, 0.0f, false, ad.yawDeg, ad.displayLength,
+                                                 ad.tint, ad.model);
+    const bool fallsBack = !fallback.useModel;
+
+    WeaponSlot empty;
+    const ViewmodelPose emptyPose = planViewmodel(empty, def, cam, 0.0f, 0.0f, true, ad.yawDeg, ad.displayLength,
+                                                  ad.tint, ad.model);
+    const bool emptySlotSafe = !emptyPose.useModel;
+
+    AssetLibrary missing;
+    const bool loaded = missing.load("/nonexistent-kese-assets-dir");
+    const bool nullSafe = missing.weaponModel(0) == nullptr && missing.weaponMesh(0) == nullptr &&
+                          missing.weaponIcon(0) == nullptr && missing.itemIcon(0) == nullptr &&
+                          missing.weaponModel(-5) == nullptr;
+    const bool ok = fallsBack && emptySlotSafe && !loaded && nullSafe && missing.missingCount() > 0;
+    check("缺失资产回退", ok, "无模型时 useModel=%s，空槽不崩=%s，资产目录不存在时 load=%s 且查询返回空=%s（缺 %d 项）",
+          fallback.useModel ? "是（异常）" : "否", emptySlotSafe ? "是" : "否", loaded ? "成功（异常）" : "失败",
+          nullSafe ? "是" : "否", missing.missingCount());
+}
+
+// 76. 图标内容非空：武器图标互不相同、道具图标有实际像素（不是全透明空图）
+void testIconContent() {
+    AssetLibrary lib;
+    lib.load(assetRootForTest());
+    int weaponWithPixels = 0;
+    int itemWithPixels = 0;
+    bool distinct = true;
+    unsigned long long prevHash = 0;
+    for (int i = 0; i < weaponAssetCount(); ++i) {
+        const ImageData* img = lib.weaponIconImage(i);
+        if (!img) continue;
+        int opaque = 0;
+        unsigned long long hash = 1469598103934665603ull;
+        for (size_t p = 3; p < img->pixels.size(); p += 4) {
+            if (img->pixels[p] > 8) ++opaque;
+            hash = (hash ^ img->pixels[p]) * 1099511628211ull;
+        }
+        const int total = img->width * img->height;
+        if (opaque > total / 20) ++weaponWithPixels;
+        if (i > 0 && hash == prevHash) distinct = false;
+        prevHash = hash;
+    }
+    for (int i = 0; i < static_cast<int>(passiveItems().size()); ++i) {
+        const ImageData* img = lib.itemIconImage(i);
+        if (!img) continue;
+        int opaque = 0;
+        for (size_t p = 3; p < img->pixels.size(); p += 4) {
+            if (img->pixels[p] > 8) ++opaque;
+        }
+        if (opaque > img->width * img->height / 20) ++itemWithPixels;
+    }
+    const int itemTotal = static_cast<int>(passiveItems().size());
+    const bool ok = weaponWithPixels == weaponAssetCount() && itemWithPixels == itemTotal && distinct;
+    check("图标内容非空", ok, "武器图标有像素 %d/%d，道具图标有像素 %d/%d，武器图标互不相同=%s", weaponWithPixels,
+          weaponAssetCount(), itemWithPixels, itemTotal, distinct ? "是" : "否");
+}
+
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
@@ -3221,6 +3459,12 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testRangeItems();
     testStartupLevelSelect();
     testCourtyardScene();
+    testWeaponAssets();
+    testWeaponAssetMapping();
+    testViewmodelPlan();
+    testViewmodelSwitch();
+    testViewmodelFallback();
+    testIconContent();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");
