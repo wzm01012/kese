@@ -413,6 +413,8 @@ public:
 
     // V1.10.0：当前手动槽的枪口世界坐标（子弹/弹道从这里出，和手持模型对齐）
     glm::vec3 debugMuzzlePosition() const;
+    // V1.10.1：某个槽位的悬浮摆位（-1 / 未占用返回 visible=false）
+    struct ShowcasePose debugShowcasePose(int slotIndex) const;
     // V1.10.0：正在出生预警（地面红叉）的敌人数
     int debugSpawnWarnCount() const;
     static constexpr float spawnWarnSeconds() { return 0.5f; }
@@ -587,6 +589,10 @@ private:
     void spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bool waveScale = true);
     // V1.10.0：手持武器摆位（统一给 buildScene 与枪口位置用）
     struct ViewmodelPose viewmodelPoseAt(int slotIndex) const;
+    // V1.10.1：悬浮武器（未选中的已装备槽）摆位与开火枪口；无悬浮位返回 visible=false
+    struct ShowcasePose showcasePoseForSlot(int slotIndex) const;
+    int showcaseCount() const;
+    int showcaseIndexForSlot(int slotIndex) const;
 
     Room& mRoom;
     const GameParams& mParams;

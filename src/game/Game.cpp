@@ -765,13 +765,24 @@ void Game::healPlayer(float amount) {
 // ============================================================================
 void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, const glm::vec3& dirBase,
                            bool manual) {
-    (void)slotIndex;
     if (def.magSize > 0) slot.ammo -= 1;
     mStats.shots += 1;
 
     const glm::vec3 origin = mCamera.position;
-    // V1.10.0：手动槽的弹道从手持模型枪口出（与画面里的枪对齐）；自动槽仍从视线出
-    const glm::vec3 muzzle = manual ? glm::vec3(viewmodelPoseAt(slotIndex).muzzle) : origin;
+    // V1.10.0：手动槽弹道从手持模型枪口出；V1.10.1：自动槽从它自己的悬浮模型枪口、沿枪口朝向出
+    glm::vec3 muzzle = origin;
+    glm::vec3 tracerDir = dirBase;
+    bool muzzleFromShowcase = false;
+    if (manual) {
+        muzzle = glm::vec3(viewmodelPoseAt(slotIndex).muzzle);
+    } else {
+        const ShowcasePose sp = showcasePoseForSlot(slotIndex);
+        if (sp.visible) {
+            muzzle = sp.muzzle;
+            tracerDir = sp.fwd;
+            muzzleFromShowcase = true;
+        }
+    }
     const bool explosive = (def.kind == WeaponKind::Explosive);
     const int pellets = std::max(def.pellets, 1);
     // V1.7 散布：基础散布 ÷ 命中率加成 + 连射扩散（bloom），移动中再乘惩罚倍率
@@ -787,9 +798,10 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
         if (p == 0) first = hit;
 
         TracerFx tracer;
-        // V1.10.0：弹道从枪口（手持模型）射出，终点仍是准心命中点，视觉与手持模型对齐
+        // 手动：枪口 → 准心命中点；自动：悬浮枪的枪口 → 沿它自己的枪口朝向（命中仍按索敌逻辑结算）
         tracer.a = muzzle;
-        tracer.b = hit.hit ? hit.point : origin + dir * def.range;
+        tracer.b = muzzleFromShowcase ? (muzzle + tracerDir * 2.8f)
+                                     : (hit.hit ? hit.point : origin + dir * def.range);
         tracer.color = def.tracerColor;
         tracer.thickness = explosive ? 0.05f : (pellets > 1 ? 0.008f : 0.012f);
         tracer.life = explosive ? 0.14f : 0.055f;
@@ -1026,15 +1038,25 @@ void Game::updateBeamSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def,
 
     const glm::vec3 eye = mCamera.position;
     glm::vec3 dir = mCamera.forward();
+    bool autoBeam = false;
+    ShowcasePose beamPose;
     if (slotIndex != mWeapons.selected) {
         const AimTarget target = pickTarget(def.range, true);
         if (target.valid) dir = glm::normalize(target.point - eye);
+        // V1.10.1：自动激光的视觉光束从悬浮枪口沿枪口朝外，伤害仍走上面的索敌射线
+        beamPose = showcasePoseForSlot(slotIndex);
+        autoBeam = beamPose.visible;
     }
 
     const RayHit hit = castShot(eye, dir, def.range);
     BeamFx beam;
-    beam.a = eye + dir * 0.9f + mCamera.right() * 0.10f - mCamera.up() * 0.06f;
-    beam.b = hit.hit ? hit.point : eye + dir * def.range;
+    if (autoBeam) {
+        beam.a = beamPose.muzzle;
+        beam.b = beamPose.muzzle + beamPose.fwd * 2.8f;
+    } else {
+        beam.a = eye + dir * 0.9f + mCamera.right() * 0.10f - mCamera.up() * 0.06f;
+        beam.b = hit.hit ? hit.point : eye + dir * def.range;
+    }
     beam.color = def.tracerColor;
     beam.width = def.beamWidth;
     beam.power = 1.0f;
@@ -2872,6 +2894,35 @@ ViewmodelPose Game::viewmodelPoseAt(int slotIndex) const {
 
 glm::vec3 Game::debugMuzzlePosition() const { return viewmodelPoseAt(mWeapons.selected).muzzle; }
 
+// V1.10.1：悬浮展示只算“已装备且不是当前手动槽”的武器，顺序与 buildScene 一致
+int Game::showcaseCount() const {
+    int n = 0;
+    for (int i = 0; i < kMaxSlots; ++i) {
+        if (i != mWeapons.selected && mWeapons.slots[i].occupied()) ++n;
+    }
+    return n;
+}
+
+int Game::showcaseIndexForSlot(int slotIndex) const {
+    if (slotIndex < 0 || slotIndex >= kMaxSlots || slotIndex == mWeapons.selected) return -1;
+    if (!mWeapons.slots[slotIndex].occupied()) return -1;
+    int idx = 0;
+    for (int i = 0; i < slotIndex; ++i) {
+        if (i != mWeapons.selected && mWeapons.slots[i].occupied()) ++idx;
+    }
+    return idx;
+}
+
+ShowcasePose Game::showcasePoseForSlot(int slotIndex) const {
+    const int idx = showcaseIndexForSlot(slotIndex);
+    if (idx < 0) return ShowcasePose{};
+    const int wid = mWeapons.slots[slotIndex].weaponId;
+    const WeaponAssetDef& adef = weaponAssetDef(wid);
+    return planShowcase(idx, showcaseCount(), mCamera, mElapsed, adef.displayLength, adef.yawDeg);
+}
+
+ShowcasePose Game::debugShowcasePose(int slotIndex) const { return showcasePoseForSlot(slotIndex); }
+
 int Game::debugSpawnWarnCount() const {
     int n = 0;
     for (const Enemy& e : mEnemies) {
@@ -3297,12 +3348,14 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             unused[unusedCount++] = i;
         }
         for (int k = 0; k < unusedCount; ++k) {
-            const WeaponSlot& s = mWeapons.slots[unused[k]];
+            const int slotIndex = unused[k];
+            const WeaponSlot& s = mWeapons.slots[slotIndex];
             const WeaponId swid = static_cast<WeaponId>(s.weaponId);
             const Mesh* mesh = mAssets ? mAssets->weaponMesh(static_cast<int>(swid)) : nullptr;
             if (!mesh) continue;   // 没模型就不展示（不拿灰盒凑数，也不崩）
             const WeaponAssetDef& sadef = weaponAssetDef(static_cast<int>(swid));
-            const ShowcasePose sp = planShowcase(k, unusedCount, mCamera, mElapsed, sadef.displayLength);
+            // V1.10.1：与开火枪口共用同一份摆位，弹道才能和画面里的枪严丝合缝
+            const ShowcasePose sp = showcasePoseForSlot(slotIndex);
             if (!sp.visible) continue;
             RenderObject show;
             show.mesh = mesh;

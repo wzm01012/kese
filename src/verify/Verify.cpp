@@ -3619,30 +3619,93 @@ void testFloatingWeapons() {
     Fixture f;
     f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
     const Camera& cam = f.game->camera();
-    ShowcasePose poses[3];
+    constexpr int kCount = 4;
+    ShowcasePose poses[kCount];
     bool visible = true;
     bool inFront = true;
-    float minSep = 1.0e9f;
-    for (int i = 0; i < 3; ++i) {
-        poses[i] = planShowcase(i, 3, cam, 0.8f, 0.5f);
+    bool onBorder = true;
+    bool centerClear = true;
+    bool muzzleOut = true;
+    bool muzzleOnTip = true;
+    float minCenterDist = 1.0e9f;
+    for (int i = 0; i < kCount; ++i) {
+        poses[i] = planShowcase(i, kCount, cam, 0.8f, 0.5f, 180.0f);
+        const glm::vec3 local = poses[i].pos - cam.position;
+        const float x = glm::dot(local, cam.right());
+        const float y = glm::dot(local, cam.up());
         visible = visible && poses[i].visible;
-        inFront = inFront && glm::dot(poses[i].pos - cam.position, cam.forward()) > 0.6f;
-        if (i > 0) minSep = std::min(minSep, glm::length(poses[i].pos - poses[i - 1].pos));
+        inFront = inFront && glm::dot(local, cam.forward()) > 0.8f;
+        const float rx = x / showcase::kHalfWidth;
+        const float ry = y / showcase::kHalfHeight;
+        onBorder = onBorder && std::abs(std::sqrt(rx * rx + ry * ry) - 1.0f) < 0.06f;
+        minCenterDist = std::min(minCenterDist, std::sqrt(x * x + y * y));
+        const glm::vec3 dir = glm::normalize(poses[i].muzzle - poses[i].pos);
+        muzzleOut = muzzleOut && glm::dot(dir, poses[i].fwd) > 0.995f;
+        const float tip = glm::length(poses[i].muzzle - poses[i].pos);
+        muzzleOnTip = muzzleOnTip && std::abs(tip - 0.5f * poses[i].scale) < 1.0e-4f;
     }
-    const bool symmetric = poses[0].angleDeg < -1.0f && poses[2].angleDeg > 1.0f &&
-                           std::abs(poses[0].angleDeg + poses[2].angleDeg) < 0.01f;
+    centerClear = minCenterDist > 0.40f;
+    // 4 把应分别落在右上 / 右下 / 左下 / 左上（-45 / 45 / 135 / -135），中心留空
+    const bool fourSides = std::abs(poses[0].angleDeg + 45.0f) < 0.01f &&
+                           std::abs(poses[1].angleDeg - 45.0f) < 0.01f &&
+                           std::abs(poses[2].angleDeg - 135.0f) < 0.01f &&
+                           std::abs(poses[3].angleDeg + 135.0f) < 0.01f;
     const bool scaled = poses[0].scale > 0.05f && poses[1].scale > 0.05f;
-    const ShowcasePose single = planShowcase(0, 1, cam, 0.0f, 0.5f);
+    const ShowcasePose single = planShowcase(0, 1, cam, 0.0f, 0.5f, 180.0f);
+    const ShowcasePose drone = planShowcase(0, 1, cam, 0.0f, 0.4f, 0.0f);
+    const bool droneOut = drone.visible && glm::dot(glm::normalize(drone.muzzle - drone.pos), drone.fwd) > 0.995f;
 
     // 资产库为空时手持/悬浮的纯数学摆位仍有效（不碰 GL，不崩）
     const bool emptyAssetsSafe = !planViewmodel(WeaponSlot{}, WeaponDef{}, cam, 0.0f, 0.0f, false, 0.0f, 0.5f,
                                                 glm::vec3(1.0f), "").useModel;
-    const bool ok = visible && inFront && symmetric && scaled && single.visible &&
-                    std::abs(single.angleDeg) < 0.01f && minSep > 0.15f && emptyAssetsSafe;
-    check("未使用武器悬浮展示", ok, "3 把可见=%s，全在视野前方=%s，左右对称=%s，最小间距 %.2fm，单把居中=%s，"
-          "缺模型不崩=%s",
-          visible ? "是" : "否", inFront ? "是" : "否", symmetric ? "是" : "否", static_cast<double>(minSep),
-          std::abs(single.angleDeg) < 0.01f ? "是" : "否", emptyAssetsSafe ? "是" : "否");
+    const bool ok = visible && inFront && onBorder && centerClear && muzzleOut && muzzleOnTip && fourSides &&
+                    scaled && single.visible && std::abs(single.angleDeg + 45.0f) < 0.01f && droneOut &&
+                    emptyAssetsSafe;
+    check("未使用武器悬浮展示", ok,
+          "4 把可见=%s，前置=%s，贴屏幕四周=%s，中心留空=%s（最近 %.2fm），枪口朝外=%s，枪口在模型尖端=%s，"
+          "方位=四角%s，缺模型不崩=%s",
+          visible ? "是" : "否", inFront ? "是" : "否", onBorder ? "是" : "否", centerClear ? "是" : "否",
+          static_cast<double>(minCenterDist), muzzleOut ? "是" : "否", muzzleOnTip ? "是" : "否",
+          fourSides ? "是" : "否", emptyAssetsSafe ? "是" : "否");
+}
+
+// V1.10.1：自动槽的弹道从它自己的悬浮枪口出、沿枪口朝外；命中仍走原索敌逻辑
+void testShowcaseTracer() {
+    Fixture f;
+    f.game->debugClearSlots();
+    f.game->debugEquipWeapon(0, WeaponId::Rifle, 0);
+    f.game->debugEquipWeapon(1, WeaponId::Pistol, 0);
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    f.game->debugSpawnEnemyAt(glm::vec3(0.0f, 0.0f, 0.0f));
+
+    const float hpBefore = f.game->enemies()[0].hp;
+    bool found = false;
+    float startErr = 1.0e9f;
+    float dirDot = 0.0f;
+    float startDist = 0.0f;
+    for (int i = 0; i < 180 && !found; ++i) {
+        const ShowcasePose expect = f.game->debugShowcasePose(1);
+        const size_t before = f.game->tracers().size();
+        f.game->update(kDt, GameInput{});
+        for (size_t k = before; k < f.game->tracers().size(); ++k) {
+            const TracerFx& t = f.game->tracers()[k];
+            const float d = glm::length(t.a - expect.muzzle);
+            if (d < 0.06f) {
+                found = true;
+                startErr = d;
+                startDist = glm::length(t.a - f.game->camera().position);
+                dirDot = glm::dot(glm::normalize(t.b - t.a), expect.fwd);
+                break;
+            }
+        }
+    }
+    const bool hpDropped = f.game->enemies().empty() || f.game->enemies()[0].hp < hpBefore;
+    const bool ok = found && startErr < 0.06f && startDist > 0.7f && dirDot > 0.995f && hpDropped;
+    check("悬浮枪自动开火弹道", ok,
+          "找到 slot2 弹道=%s，起点=悬浮枪口（误差 %.3fm，距眼 %.2fm），方向=枪口朝外（dot %.3f），"
+          "索敌伤害仍生效=%s",
+          found ? "是" : "否", static_cast<double>(startErr), static_cast<double>(startDist),
+          static_cast<double>(dirDot), hpDropped ? "是" : "否");
 }
 
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
@@ -3741,6 +3804,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testMuzzleOrigin();
     testSpawnWarning();
     testFloatingWeapons();
+    testShowcaseTracer();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

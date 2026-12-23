@@ -29,16 +29,31 @@ ViewmodelPose planViewmodel(const WeaponSlot& slot, const WeaponDef& def, const 
                             float raise, bool hasModel, float modelYawDeg, float displayLength,
                             const glm::vec3& tint, const char* modelFile);
 
-// V1.10.0：未使用武器在屏幕前方成弧线悬浮展示（参考图：多把武器绕视野弧排开）。
-// 纯数学，可在无 GL 的自检里断言位置/朝向/数量。
+// V1.10.1：悬浮武器摆位参数，全部集中在这里，真机微调只改常量。
+namespace showcase {
+inline constexpr float kDistance = 1.00f;      // 悬浮环到眼睛的前向距离（米）
+inline constexpr float kHalfWidth = 0.84f;     // 屏幕水平半径（米，越大越贴左右边缘）
+inline constexpr float kHalfHeight = 0.50f;    // 屏幕垂直半径（米，越大越贴上下边缘）
+inline constexpr float kScaleMul = 0.95f;      // 单把尺寸 = 武器 displayLength × 该倍率
+inline constexpr float kStartAngleDeg = -45.0f; // 第 0 把从右上开始，顺时针均分；四把落在四个角，中心留空
+inline constexpr float kBobAmp = 0.015f;       // 上下漂浮振幅（米）
+inline constexpr float kRollDeg = 10.0f;       // 绕自身枪管轴的轻微侧倾（不影响枪口朝向）
+} // namespace showcase
+
+// 未使用武器沿屏幕四周环形悬浮（中心留空），枪口统一朝屏幕外。
+// 纯数学，可在无 GL 的自检里断言位置 / 朝向 / 枪口 / 数量。
 struct ShowcasePose {
     bool visible = false;
-    glm::vec3 pos{0.0f};
-    float angleDeg = 0.0f;   // 相对视线中心的水平角（负 = 左）
+    glm::vec3 pos{0.0f};       // 模型中心（世界坐标）
+    float angleDeg = 0.0f;     // 屏幕方位角：-90 上、0 右、90 下、180 左
     float scale = 0.7f;
     glm::mat4 transform{1.0f};
+    glm::vec3 fwd{0.0f, 0.0f, -1.0f};  // 枪口朝向（世界坐标，指向屏幕外）
+    glm::vec3 muzzle{0.0f};            // 世界枪口位置
 };
 
-ShowcasePose planShowcase(int index, int count, const Camera& camera, float elapsed, float displayLength);
+// modelYawDeg：模型本地偏航（和 WeaponAssetDef::yawDeg 一致），用于把枪口修正到 +Z
+ShowcasePose planShowcase(int index, int count, const Camera& camera, float elapsed, float displayLength,
+                          float modelYawDeg);
 
 } // namespace kese
