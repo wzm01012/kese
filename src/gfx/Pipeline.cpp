@@ -131,8 +131,8 @@ void Pipeline::drawViewmodel(const SceneView& scene, Shader& surface, const Game
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
+    // 手持模型双面绘制：不同来源的 OBJ 绕序不一定一致，关剔除保证一定看得见
+    glDisable(GL_CULL_FACE);
     surface.use();
     surface.setVec3("uAmbientSky", params.ambientSky);
     surface.setVec3("uAmbientGround", params.ambientGround);
