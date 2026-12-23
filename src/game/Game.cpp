@@ -208,9 +208,18 @@ const LevelDef& Game::currentLevel() const {
 
 const char* Game::levelName() const { return currentLevel().name; }
 
+// V1.8.1：关卡主题 → 房间场景（炼金实验室 / 阳光庭院），切关时重建房间几何与光照
+void Game::applyLevelScene() {
+    const LevelDef& level = currentLevel();
+    mRoom.setTheme(level.theme == LevelTheme::Courtyard ? RoomTheme::CourtyardSun : RoomTheme::LabDark);
+    mRoom.rebuild(mParams);
+}
+
 void Game::chooseLevel(int index) {
     mLevelIndex = std::clamp(index, 0, std::max(levelDefCount() - 1, 0));
     mLevelSelectOpen = false;
+    mStartupSelect = false;
+    applyLevelScene();
     reset();   // 选关立即以该关起点重开本局（不需要先通关）
     char buf[128];
     std::snprintf(buf, sizeof(buf), "进入 %s", levelName());
@@ -1560,8 +1569,9 @@ void Game::update(float dt, const GameInput& input) {
     if (mParams.softwareRenderer) mDamageNumberMax = mParams.damageNumSoft;
 
     // V1.8 关卡选择面板：打开时战斗完全暂停，只接受选关 / 取消（不需要先通关）
+    // V1.8.1：启动选关不能取消——必须选一关才开打
     if (mLevelSelectOpen) {
-        if (input.levelSelectCancel) mLevelSelectOpen = false;
+        if (input.levelSelectCancel && !mStartupSelect) mLevelSelectOpen = false;
         if (input.levelChoice >= 0) chooseLevel(input.levelChoice);
         updateCamera();
         return;
@@ -2036,7 +2046,7 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     Enemy e;
     e.type = type;
     e.uid = mNextEnemyUid++;
-    // V1.8 关卡倍率：第二关（沉降池）敌人更硬更疼、掉落更多；第一关全部 ×1
+    // V1.8 关卡倍率：第二关（阳光庭院）敌人更硬更疼、掉落更多；第一关全部 ×1
     const LevelDef& level = currentLevel();
     // V1.5：层末 Boss 是「中途首领」，血量按层缩放（最终熔炉之核仍是 30000）
     e.maxHp = midBoss ? a.hp * 0.08f * static_cast<float>(mZone + 1)
@@ -2852,16 +2862,6 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
 
     mRoom.buildRenderObjects(out.opaque, out.transparent, mElapsed, mCamera.position);
 
-    // V1.8 关卡主题：沉降池换成冷绿毒水氛围（同一套几何，只换光色 / 清除色）
-    const LevelDef& level = currentLevel();
-    const bool sinkPool = (level.theme == LevelTheme::SinkPool);
-    if (sinkPool) {
-        out.lightDir = glm::normalize(glm::vec3(-0.22f, -0.90f, 0.38f));
-        out.lightColor = glm::vec3(0.55f, 1.00f, 0.82f);
-        out.lightIntensity = 1.05f;
-        out.clearColor = glm::vec3(0.02f, 0.06f, 0.055f);
-    }
-
     // 出生点 / 出怪点标记（透明）
     {
         RenderObject marker;
@@ -2893,54 +2893,6 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         area.model = boxMatrix(glm::vec3(mPlayer.pos.x, 0.016f, mPlayer.pos.z),
                                glm::vec3(r * 2.0f, 0.012f, r * 2.0f));
         out.transparent.push_back(area);
-    }
-
-    // V1.8 沉降池关卡：中央毒水池 + 上浮气泡 + 池边警示柱（复用现有透明管线，不新增 pass）
-    if (sinkPool) {
-        RenderObject rim;
-        rim.mesh = &prims::cylinder();
-        rim.color = glm::vec4(0.18f, 0.26f, 0.23f, 1.0f);
-        rim.specular = 0.45f;
-        rim.model = boxMatrix(glm::vec3(0.0f, 0.09f, 0.0f), glm::vec3(13.8f, 0.18f, 13.8f));
-        out.opaque.push_back(rim);
-
-        RenderObject water;
-        water.mesh = &prims::cylinder();
-        water.color = glm::vec4(0.16f, 0.74f, 0.58f, 0.46f);
-        water.alpha = 0.46f;
-        water.emissive = 0.55f;
-        water.castShadow = false;
-        water.model = boxMatrix(glm::vec3(0.0f, 0.20f, 0.0f), glm::vec3(12.9f, 0.02f, 12.9f));
-        out.transparent.push_back(water);
-
-        for (int i = 0; i < 26; ++i) {
-            const float fi = static_cast<float>(i);
-            const float ang = fi * 2.399963f;   // 黄金角：气泡分布不扎堆
-            const float rad = 0.9f + 5.1f * glm::fract(fi * 0.618f);
-            const float phase = glm::fract(mElapsed * 0.22f + fi * 0.371f);
-            const float y = 0.22f + 3.6f * phase;
-            const float size = 0.10f + 0.16f * glm::fract(fi * 0.317f);
-            const float alpha = 0.45f * (1.0f - phase) + 0.05f;
-            RenderObject bubble;
-            bubble.mesh = &prims::sphere();
-            bubble.color = glm::vec4(0.62f, 1.0f, 0.86f, alpha);
-            bubble.alpha = alpha;
-            bubble.emissive = 0.75f;
-            bubble.castShadow = false;
-            bubble.model = boxMatrix(glm::vec3(std::cos(ang) * rad, y, std::sin(ang) * rad), glm::vec3(size));
-            out.transparent.push_back(bubble);
-        }
-
-        for (int i = 0; i < 4; ++i) {
-            const float a = 0.7853982f + static_cast<float>(i) * 1.5707963f;
-            RenderObject post;
-            post.mesh = &prims::cylinder();
-            post.color = glm::vec4(0.30f, 0.42f, 0.36f, 1.0f);
-            post.specular = 0.5f;
-            post.model = boxMatrix(glm::vec3(std::cos(a) * 7.2f, 1.1f, std::sin(a) * 7.2f),
-                                   glm::vec3(0.5f, 2.2f, 0.5f));
-            out.opaque.push_back(post);
-        }
     }
 
     // 敌人与尸体

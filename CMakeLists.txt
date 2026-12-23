@@ -53,6 +53,7 @@ set(KESE_SOURCES
     src/game/Room.cpp
     src/game/AlchemyLab.cpp
     src/game/AlchemyLabFx.cpp
+    src/game/Courtyard.cpp
     src/game/Run.cpp
     src/game/Shop.cpp
     src/game/Weapon.cpp

@@ -3042,6 +3042,102 @@ void testRangeItems() {
           static_cast<double>(h.params.attackRangeMax), clampOk ? "是" : "否");
 }
 
+// 69. 开局选关（V1.8.1）：启动先进选关界面，不选不开打；Esc / M 关不掉，选完才真正开始
+void testStartupLevelSelect() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->beginStartupSelect();
+    const bool opened = f.game->levelSelectOpen() && f.game->startupSelect();
+
+    // 面板开着时：开火 / 倒计时 / 刷怪全部停住，且 Esc 不能取消
+    const float t0 = f.game->elapsed();
+    const float wave0 = f.game->waveTimeLeft();
+    const size_t enemies0 = f.game->enemies().size();
+    GameInput g;
+    g.fire = true;
+    g.levelSelectCancel = true;
+    g.move.y = 1.0f;
+    for (int i = 0; i < 40; ++i) f.game->update(kDt, g);
+    const bool stillOpen = f.game->levelSelectOpen() && f.game->startupSelect();
+    const bool paused = std::abs(f.game->elapsed() - t0) < 0.001f &&
+                        std::abs(f.game->waveTimeLeft() - wave0) < 0.001f &&
+                        f.game->enemies().size() == enemies0;
+
+    // 选第二关 → 面板关闭、进入阳光庭院、正式开打
+    GameInput pick;
+    pick.levelChoice = 1;
+    f.game->update(kDt, pick);
+    const bool picked = !f.game->levelSelectOpen() && !f.game->startupSelect() &&
+                        f.game->levelIndex() == 1 && f.room.courtyardScene();
+
+    // 开打后时间会推进
+    GameInput run;
+    for (int i = 0; i < 30; ++i) f.game->update(kDt, run);
+    const bool running = f.game->elapsed() > t0 + 0.3f;
+
+    // 进游戏后 M 面板仍可随时关闭（不是启动选关）
+    f.game->openLevelSelect();
+    GameInput esc;
+    esc.levelSelectCancel = true;
+    f.game->update(kDt, esc);
+    const bool mPanelClosable = !f.game->levelSelectOpen();
+
+    const bool ok = opened && stillOpen && paused && picked && running && mPanelClosable;
+    check("开局选关", ok, "启动面板开=%s，Esc 关不掉=%s，战斗暂停=%s，选第二关=%s（庭院场景=%s），开打后时间推进=%s，"
+          "游戏内 M 面板可关闭=%s",
+          opened ? "是" : "否", stillOpen ? "是" : "否", paused ? "是" : "否", picked ? "是" : "否",
+          f.room.courtyardScene() ? "是" : "否", running ? "是" : "否", mPanelClosable ? "是" : "否");
+}
+
+// 70. 第二关场景（V1.8.1）：阳光庭院几何 + 暖色日光 + 阴影/透明特效，切回第一关恢复暗色实验室
+void testCourtyardScene() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+
+    // 第二关：庭院几何（静态件数 / 碰撞盒 / 出怪点 / 尺寸）
+    f.game->chooseLevel(1);
+    const bool courtyard = f.room.courtyardScene();
+    const int pieces = f.room.courtyard().pieceCount();
+    const int solids = f.room.courtyard().solidCount();
+    const float w = f.room.width();
+    const float d = f.room.depth();
+    const int spawns = f.room.enemySpawnCount();
+    const bool themeOk = levelDefs()[1].theme == LevelTheme::Courtyard &&
+                         std::string(levelDefs()[1].name).find("庭院") != std::string::npos;
+
+    SceneView scene;
+    // 注意：不能在 --verify 里调 buildScene（会创建 GL 网格），直接读房间的光照参数
+    (void)scene;
+    const glm::vec3 keyColor = f.room.lightColor();
+    const float keyIntensity = f.room.lightIntensity();
+    const glm::vec3 skyColor = f.room.clearColor();
+    const int torches = f.room.courtyard().torchCount();
+    const int shafts = f.room.courtyard().shaftCount();
+    const int pools = f.room.courtyard().poolCount();
+    // 暖阳：主光 r > g > b 且亮度高；天空色偏亮（白天天光），不是阴冷实验室的暗紫
+    const bool warm = keyColor.r > keyColor.g && keyColor.g > keyColor.b && keyColor.r > 0.9f &&
+                      keyIntensity > 1.2f;
+    const float skyLum = skyColor.r + skyColor.g + skyColor.b;
+    const bool bright = skyLum > 1.8f;
+
+    // 切回第一关：恢复暗色炼金实验室
+    f.game->chooseLevel(0);
+    const glm::vec3 labSky = f.room.clearColor();
+    const float labLum = labSky.r + labSky.g + labSky.b;
+    const bool backToLab = !f.room.courtyardScene() && labLum < 0.4f;
+
+    const bool ok = courtyard && pieces >= 400 && solids >= 8 && std::abs(w - 48.0f) < 0.1f &&
+                    std::abs(d - 34.0f) < 0.1f && spawns == 4 && themeOk && torches >= 6 && shafts >= 3 &&
+                    pools >= 4 && warm && bright && backToLab;
+    check("第二关：阳光庭院场景", ok,
+          "静态件 %d / 碰撞盒 %d / 出怪点 %d / 尺寸 %.0fx%.0f / 火把 %d / 光束 %d / 光斑 %d；"
+          "主光 (%.2f,%.2f,%.2f)×%.2f 暖色=%s，天空亮度 %.2f 明亮=%s；关卡主题=%s；切回第一关=%s",
+          pieces, solids, spawns, static_cast<double>(w), static_cast<double>(d), torches, shafts, pools,
+          static_cast<double>(keyColor.r), static_cast<double>(keyColor.g), static_cast<double>(keyColor.b),
+          static_cast<double>(keyIntensity), warm ? "是" : "否", static_cast<double>(skyLum),
+          bright ? "是" : "否", themeOk ? "庭院" : "异常", backToLab ? "是" : "否");
+}
+
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
@@ -3123,6 +3219,8 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testLevelSelect();
     testAttackRangeFilter();
     testRangeItems();
+    testStartupLevelSelect();
+    testCourtyardScene();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

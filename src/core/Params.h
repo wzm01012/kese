@@ -144,11 +144,7 @@ struct GameParams {
     float attackRangeMax   = 30.0f;  // 加成叠到上限（圈不能大到等于全图）
     float attackRangeRingSegments = 96.0f;   // 脚下范围圈的 HUD 采样段数（仅视觉）
 
-    // —— V1.8：关卡自选 / 沉降池关卡 ——
-    // 关卡自带难度倍率（叠在层倍率 / 逐波成长之上），沉降池是更硬的第二关
-    float sinkPoolHpMul    = 1.20f;  // 沉降池：敌人生命 ×1.2
-    float sinkPoolDmgMul   = 1.10f;  // 沉降池：敌人伤害 ×1.1
-    float sinkPoolGoldMul  = 1.15f;  // 沉降池：货币掉落 ×1.15（更难但收益更高）
+    // 关卡难度倍率不在这里：V1.8 起由 LevelDef（Run.h / levelDefs()）按关卡给出
 
     // —— 音频 ——
     bool  audio           = true;    // 程序化音效（无音频设备时自动静音）

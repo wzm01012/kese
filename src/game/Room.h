@@ -3,6 +3,7 @@
 #include <vector>
 #include "core/Params.h"
 #include "game/AlchemyLab.h"
+#include "game/Courtyard.h"
 #include "gfx/Scene.h"
 
 namespace kese {
@@ -15,13 +16,22 @@ struct RoomPiece {
     bool castShadow = true;
 };
 
+// 关卡场景主题（V1.8.1）：紧凑的暗色炼金实验室 / 阳光照进的石砌庭院废墟
+enum class RoomTheme { LabDark = 0, CourtyardSun };
+
 // 关卡场景：默认 = V0.2 的炼金实验室（48×34×11.5 m，含 4 个出怪点），
+// V1.8.1 起第二关切到同尺寸的阳光庭院（同一套碰撞 / 出生点布局）；
 // 关掉 labScene 则回退到 30×20 m 参数化灰盒房间（调试/参数热重载用）。
 class Room {
 public:
     void rebuild(const GameParams& params);
 
     bool labScene() const { return mLabScene; }
+    void setTheme(RoomTheme theme) { mTheme = theme; }
+    RoomTheme theme() const { return mTheme; }
+    // 自检用：当前是否是阳光庭院（第二关）
+    bool courtyardScene() const { return mLabScene && mTheme == RoomTheme::CourtyardSun; }
+    const Courtyard& courtyard() const { return mCourtyard; }
 
     const std::vector<Aabb>& solids() const { return mSolids; }
     const std::vector<RoomPiece>& pieces() const { return mPieces; }
@@ -58,6 +68,8 @@ private:
     std::vector<Aabb> mSolids;
     std::vector<RoomPiece> mPieces;
     AlchemyLab mLab;
+    Courtyard mCourtyard;
+    RoomTheme mTheme = RoomTheme::LabDark;
     bool mLabScene = true;
     glm::vec3 mPlayerSpawn{0.0f, 0.0f, 7.0f};
     std::vector<glm::vec3> mEnemySpawns;

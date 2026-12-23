@@ -363,6 +363,12 @@ public:
     bool levelSelectOpen() const { return mLevelSelectOpen; }
     void openLevelSelect() { mLevelSelectOpen = true; }
     void closeLevelSelect() { mLevelSelectOpen = false; }
+    // V1.8.1：启动选关（游戏启动后先进选关界面，选完才真正开打）
+    void beginStartupSelect() {
+        mLevelSelectOpen = true;
+        mStartupSelect = true;
+    }
+    bool startupSelect() const { return mStartupSelect; }
     // 选关 = 立即以该关起点重开本局（等级 / 货币 / 难度倍率 / 场景主题全部重置）
     void chooseLevel(int index);
     // —— V1.8 攻击距离（脚下范围圈）——
@@ -567,6 +573,7 @@ private:
     glm::vec3 enemyEye(const Enemy& enemy) const;
     float randomRange(float lo, float hi) const;
     const LevelDef& currentLevel() const;   // V1.8：当前关卡定义（难度倍率 / 主题）
+    void applyLevelScene();                 // V1.8.1：按关卡主题重建房间（实验室 / 庭院）
     void spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bool waveScale = true);
 
     Room& mRoom;
@@ -653,6 +660,7 @@ private:
     // V1.8：当前关卡（0 起）+ 关卡选择面板是否打开
     int mLevelIndex = 0;
     bool mLevelSelectOpen = false;
+    bool mStartupSelect = false;   // V1.8.1：启动选关（不选不开打，Esc / M 不可关闭）
     int mWaveTotal = 0;          // 本节点总预算（含精英/首领）
     int mSpawnBudget = 0;        // 还没刷出来的预算
     int mSpawnCap = 14;          // 同屏总上限（按区域，见 GameParams::zoneScreenCap）

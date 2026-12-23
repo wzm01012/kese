@@ -21,11 +21,12 @@ const EnemyArchetype& enemyArchetype(EnemyType type) {
 }
 
 // V1.8 关卡表：关卡可自选（不需要先通关），每关只是「主题 + 难度 + 起点」不同
+// V1.8.1：第二关重做为「阳光庭院」废墟场景（旧的沉降池方案已整体移除）
 const std::vector<LevelDef>& levelDefs() {
     static const std::vector<LevelDef> kLevels = {
-        {"第一关 · 废弃实验区", "标准难度 · 10 波 · 炼金实验室", LevelTheme::Lab, 1.00f, 1.00f, 1.00f, 1, 0},
-        {"第二关 · 沉降池", "高压难度 · 10 波 · 毒水沉降池（敌人更硬、掉落更多）", LevelTheme::SinkPool,
-         1.20f, 1.10f, 1.15f, 3, 12},
+        {"第一关 · 废弃实验区", "标准难度 · 10 波 · 暗色炼金实验室", LevelTheme::Lab, 1.00f, 1.00f, 1.00f, 1, 0},
+        {"第二关 · 阳光庭院", "高压难度 · 10 波 · 石砌庭院废墟（暖阳与藤蔓，敌人更硬、掉落更多）",
+         LevelTheme::Courtyard, 1.20f, 1.10f, 1.15f, 3, 12},
     };
     return kLevels;
 }

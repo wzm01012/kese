@@ -362,7 +362,8 @@ void App::rebuildRoomIfNeeded() {
     mCeilingCached = mParams.ceilingColor;
     mRoom.rebuild(mParams);
     mGame->clampToRoom();
-    logInfo("房间热重载：%s %.1f x %.1f x %.1f m", mParams.labScene ? "炼金实验室" : "灰盒", mParams.roomWidth,
+    logInfo("房间热重载：%s %.1f x %.1f x %.1f m",
+            !mParams.labScene ? "灰盒" : (mRoom.courtyardScene() ? "阳光庭院" : "炼金实验室"), mParams.roomWidth,
             mParams.roomDepth, mParams.roomHeight);
 }
 
@@ -476,6 +477,9 @@ int App::runDemo() {
     // 默认锁定指针（用户要求：启动即锁定，不再需要右键拖拽）
     if (!mParams.vncMouseMode) mInput.setMouseCaptured(true);
 
+    // V1.8.1：启动先进选关界面，选完（1 / 2 或点击）才真正开打
+    mGame->beginStartupSelect();
+
 
     // 启动预热：把首帧的字体图集/管线变体/渲染目标创建成本提前吃掉
     warmup();
@@ -532,9 +536,10 @@ int App::runDemo() {
         }
         if (mInput.pressed(Action::Quit)) mQuitRequested = true;
         // V1.8：M 打开/关闭关卡选择面板（随时可用，不需要先通关）
+        // V1.8.1：启动选关时 M 不能把它关掉（必须先选一关）
         if (!mCompareMode && mInput.pressed(Action::LevelSelect)) {
             if (mGame->levelSelectOpen()) {
-                mGame->closeLevelSelect();
+                if (!mGame->startupSelect()) mGame->closeLevelSelect();
             } else {
                 mGame->openLevelSelect();
             }

@@ -10,8 +10,9 @@ namespace {
 
 void printUsage() {
     std::printf(
-        "kese V1（默认无参数直接进入正式循环：炼金实验室地图 / 一关 10 波 / 波次倒计时与掉落，阵亡或通关结束）\n"
-        "  --verify              只跑逻辑层验收自检（不开窗口，78 项）\n"
+        "kese V1（默认无参数直接进入正式循环：启动先选关（废弃实验区 / 阳光庭院），一关 10 波 /"
+        " 波次倒计时与掉落，阵亡或通关结束）\n"
+        "  --verify              只跑逻辑层验收自检（不开窗口，80 项）\n"
         "  --stability <秒>      自动交战稳定性测试（含内存采样）\n"
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"
@@ -109,7 +110,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1.8 循环启动完成：关卡可选（废弃实验区 / 沉降池）/ 攻击范围圈 / 26 件道具 / 10 波 / 波末结算→属性→商店");
+    kese::logInfo("V1.8.1 循环启动完成：开局选关（废弃实验区 / 阳光庭院）/ 攻击范围圈 / 26 件道具 / 10 波 / 波末结算→属性→商店");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

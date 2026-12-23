@@ -43,7 +43,7 @@ const ZoneDef& zoneDef(int zone);
 //  每个关卡 = 一套场景主题 + 一组难度倍率 + 起始等级 / 额外货币。
 //  关卡只影响「这一局」的起点，波次表仍然是同一份 10 波（保留现有全部玩法）。
 // ============================================================================
-enum class LevelTheme { Lab = 0, SinkPool, Count };
+enum class LevelTheme { Lab = 0, Courtyard, Count };
 
 struct LevelDef {
     const char* name = "";
