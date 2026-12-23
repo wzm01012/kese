@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "game/Run.h"
+#include "game/StatIcons.h"
 #include "game/Weapon.h"
 
 #include <string>
@@ -39,6 +40,7 @@ bool AssetLibrary::load(const std::string& assetRoot) {
     mModelCount = 0;
     mWeaponIconCount = 0;
     mItemIconCount = 0;
+    mStatIconCount = 0;
     mLoaded = false;
     mGpuReady = false;
     mModels.assign(kWeaponCount, ModelData{});
@@ -93,9 +95,26 @@ bool AssetLibrary::load(const std::string& assetRoot) {
         ++mItemIconCount;
     }
 
+    // —— V1.10.0：属性 / 身体部位图标（升级卡与属性面板共用）——
+    mStatIcons.assign(static_cast<size_t>(kese::statIconCount()), ImageData{});
+    for (int i = 0; i < kese::statIconCount(); ++i) {
+        const std::string path =
+            assetRoot + "/assets/icons/stats/" + statIconDef(static_cast<StatIconId>(i)).key + ".png";
+        std::string err;
+        ImageData img;
+        if (!loadImageFile(path, img, &err)) {
+            ++mMissing;
+            logWarn("属性图标缺失：%s（%s）", statIconDef(static_cast<StatIconId>(i)).key, err.c_str());
+            continue;
+        }
+        mStatIcons[static_cast<size_t>(i)] = std::move(img);
+        ++mStatIconCount;
+    }
+
     mLoaded = true;
-    logInfo("资产库：模型 %d/%d，武器图标 %d/%d，道具图标 %zu/%zu（缺失 %d）", mModelCount, kWeaponCount,
-            mWeaponIconCount, kWeaponCount, static_cast<size_t>(mItemIconCount), items.size(), mMissing);
+    logInfo("资产库：模型 %d/%d，武器图标 %d/%d，道具图标 %zu/%zu，属性图标 %d/%d（缺失 %d）", mModelCount,
+            kWeaponCount, mWeaponIconCount, kWeaponCount, static_cast<size_t>(mItemIconCount), items.size(),
+            mStatIconCount, kese::statIconCount(), mMissing);
     if (mMissing > 0) {
         logWarn("资产缺失 %d 项：缺失模型/图标的武器会回退（模型回退程序化几何，图标回退文字标记）",
                 mMissing);
@@ -143,9 +162,18 @@ void AssetLibrary::uploadGpu() {
         if (tex->createFromImage(mItemIcons[i])) mItemTextures[i] = std::move(tex);
     }
 
+    mStatTextures.clear();
+    mStatTextures.resize(mStatIcons.size());
+    for (size_t i = 0; i < mStatIcons.size(); ++i) {
+        if (!mStatIcons[i].valid()) continue;
+        auto tex = std::make_unique<Texture>();
+        if (tex->createFromImage(mStatIcons[i])) mStatTextures[i] = std::move(tex);
+    }
+
     mGpuReady = true;
-    logInfo("资产库：GPU 上传完成（模型 %d，武器图标 %d，道具图标 %d）", weaponMeshCount(),
-            static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()));
+    logInfo("资产库：GPU 上传完成（模型 %d，武器图标 %d，道具图标 %d，属性图标 %d）", weaponMeshCount(),
+            static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()),
+            static_cast<int>(mStatTextures.size()));
 }
 
 void AssetLibrary::shutdown() {
@@ -161,6 +189,10 @@ void AssetLibrary::shutdown() {
         if (tex) tex->destroy();
     }
     mItemTextures.clear();
+    for (auto& tex : mStatTextures) {
+        if (tex) tex->destroy();
+    }
+    mStatTextures.clear();
     mGpuReady = false;
 }
 
@@ -208,6 +240,19 @@ const Texture* AssetLibrary::itemIcon(int index) const {
     if (index < 0 || index >= static_cast<int>(mItemTextures.size())) return nullptr;
     if (!mGpuReady) return nullptr;
     const auto& tex = mItemTextures[static_cast<size_t>(index)];
+    return (tex && tex->valid()) ? tex.get() : nullptr;
+}
+
+const ImageData* AssetLibrary::statIconImage(int index) const {
+    if (index < 0 || index >= static_cast<int>(mStatIcons.size())) return nullptr;
+    const ImageData& img = mStatIcons[static_cast<size_t>(index)];
+    return img.valid() ? &img : nullptr;
+}
+
+const Texture* AssetLibrary::statIcon(int index) const {
+    if (index < 0 || index >= static_cast<int>(mStatTextures.size())) return nullptr;
+    if (!mGpuReady) return nullptr;
+    const auto& tex = mStatTextures[static_cast<size_t>(index)];
     return (tex && tex->valid()) ? tex.get() : nullptr;
 }
 

@@ -770,6 +770,8 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
     mStats.shots += 1;
 
     const glm::vec3 origin = mCamera.position;
+    // V1.10.0：手动槽的弹道从手持模型枪口出（与画面里的枪对齐）；自动槽仍从视线出
+    const glm::vec3 muzzle = manual ? glm::vec3(viewmodelPoseAt(slotIndex).muzzle) : origin;
     const bool explosive = (def.kind == WeaponKind::Explosive);
     const int pellets = std::max(def.pellets, 1);
     // V1.7 散布：基础散布 ÷ 命中率加成 + 连射扩散（bloom），移动中再乘惩罚倍率
@@ -785,9 +787,8 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
         if (p == 0) first = hit;
 
         TracerFx tracer;
-        // V1.7 手感：弹道从准心正前方射出（Brotato 式），不再从枪身侧下方斜拉，视觉上「子弹从准心出去」
-        const float muzzleFwd = explosive ? 0.42f : 0.26f;
-        tracer.a = origin + mCamera.forward() * muzzleFwd;
+        // V1.10.0：弹道从枪口（手持模型）射出，终点仍是准心命中点，视觉与手持模型对齐
+        tracer.a = muzzle;
         tracer.b = hit.hit ? hit.point : origin + dir * def.range;
         tracer.color = def.tracerColor;
         tracer.thickness = explosive ? 0.05f : (pellets > 1 ? 0.008f : 0.012f);
@@ -1256,6 +1257,11 @@ void Game::updateEnemies(float dt) {
         if (!e.alive) continue;
 
         e.hitFlash = glm::max(0.0f, e.hitFlash - dt);
+        // V1.10.0 出生预警：spawnAnim < 0 表示还在预警期（地面红叉），此时不移动 / 不攻击 / 不结算碰撞
+        if (e.spawnAnim < 0.0f) {
+            e.spawnAnim = glm::min(0.0f, e.spawnAnim + dt);
+            continue;
+        }
         e.spawnAnim = glm::min(1.0f, e.spawnAnim + dt * 4.0f);
         e.hpBarTimer = glm::max(0.0f, e.hpBarTimer - dt);
         e.stunTimer = glm::max(0.0f, e.stunTimer - dt);
@@ -2067,7 +2073,8 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     e.reinforce = reinforce;
     e.pos = pos;
     e.pos.y = 0.0f;
-    e.spawnAnim = 0.0f;
+    // V1.10.0：正式刷怪先进预警期（地面红叉），预警结束才动起来；调试假人立即在场
+    e.spawnAnim = waveScale ? -spawnWarnSeconds() : 0.0f;
     e.slot = static_cast<int>(mEnemies.size());
     mRoom.resolveCircle(e.pos, e.radius);
     mEnemies.push_back(e);
@@ -2850,6 +2857,29 @@ void Game::chooseCard(int index) {
 // ============================================================================
 //  场景
 // ============================================================================
+// V1.10.0：任意槽位的手持摆位（buildScene 与开火枪口共用同一套参数，保证枪口位置一致）
+ViewmodelPose Game::viewmodelPoseAt(int slotIndex) const {
+    const int idx = std::clamp(slotIndex, 0, kMaxSlots - 1);
+    const WeaponSlot& slot = mWeapons.slots[idx];
+    const WeaponId wid = slot.occupied() ? static_cast<WeaponId>(slot.weaponId) : WeaponId::Rifle;
+    const WeaponDef def = weaponDef(wid, mParams);
+    const WeaponAssetDef& adef = weaponAssetDef(static_cast<int>(wid));
+    const float raise = 1.0f - glm::clamp(mWeapons.switchTimer / 0.18f, 0.0f, 1.0f);
+    const Mesh* modelMesh = mAssets ? mAssets->weaponMesh(static_cast<int>(wid)) : nullptr;
+    return planViewmodel(slot, def, mCamera, mElapsed, raise, modelMesh != nullptr, adef.yawDeg, adef.displayLength,
+                         adef.tint, adef.model);
+}
+
+glm::vec3 Game::debugMuzzlePosition() const { return viewmodelPoseAt(mWeapons.selected).muzzle; }
+
+int Game::debugSpawnWarnCount() const {
+    int n = 0;
+    for (const Enemy& e : mEnemies) {
+        if (e.alive && e.spawnAnim < 0.0f) ++n;
+    }
+    return n;
+}
+
 void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     out.opaque.clear();
     out.transparent.clear();
@@ -2901,6 +2931,27 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     // 敌人与尸体
     for (const Enemy& e : mEnemies) {
         if (e.alive) {
+            // V1.10.0 出生预警：地面红色叉叉（刷出后消失），此时敌人本体不绘制
+            if (e.spawnAnim < 0.0f) {
+                const float progress = glm::clamp(1.0f + e.spawnAnim / spawnWarnSeconds(), 0.0f, 1.0f);
+                const float pulse = 0.55f + 0.45f * std::sin(mElapsed * 18.0f);
+                const float markScale = std::max(e.scale, 0.6f);
+                const float len = 1.15f * markScale;
+                RenderObject mark;
+                mark.mesh = &prims::cube();
+                mark.color = glm::vec4(1.0f, 0.16f, 0.12f, 0.32f + 0.48f * progress * pulse);
+                mark.alpha = mark.color.a;
+                mark.emissive = 1.2f;
+                mark.castShadow = false;
+                for (int bar = 0; bar < 2; ++bar) {
+                    glm::mat4 mm = glm::translate(glm::mat4(1.0f), glm::vec3(e.pos.x, 0.035f, e.pos.z));
+                    mm = glm::rotate(mm, glm::radians(bar == 0 ? 45.0f : -45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                    mm = glm::scale(mm, glm::vec3(len, 0.02f, 0.15f * markScale));
+                    mark.model = mm;
+                    out.transparent.push_back(mark);
+                }
+                continue;
+            }
             const float windupT = (e.state == Enemy::State::Windup)
                                       ? glm::clamp(e.stateTime / glm::max(mParams.enemyWindup, 0.01f), 0.0f, 1.0f)
                                       : 0.0f;
@@ -3047,11 +3098,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         const WeaponSlot& slot = mWeapons.slots[mWeapons.selected];
         const WeaponId wid = slot.occupied() ? static_cast<WeaponId>(slot.weaponId) : WeaponId::Rifle;
         const WeaponDef def = weaponDef(wid, mParams);
-        const WeaponAssetDef& adef = weaponAssetDef(static_cast<int>(wid));
-        const float raise = 1.0f - glm::clamp(mWeapons.switchTimer / 0.18f, 0.0f, 1.0f);
-        const Mesh* modelMesh = mAssets ? mAssets->weaponMesh(static_cast<int>(wid)) : nullptr;
-        const ViewmodelPose pose = planViewmodel(slot, def, mCamera, mElapsed, raise, modelMesh != nullptr,
-                                                 adef.yawDeg, adef.displayLength, adef.tint, adef.model);
+        const ViewmodelPose pose = viewmodelPoseAt(mWeapons.selected);
         const glm::vec3 fwd = pose.fwd;
         const glm::vec3 right = pose.right;
         const glm::vec3 up = pose.up;
@@ -3081,7 +3128,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
 
         if (pose.useModel) {
             RenderObject gun;
-            gun.mesh = modelMesh;
+            gun.mesh = mAssets ? mAssets->weaponMesh(static_cast<int>(wid)) : nullptr;
             gun.color = glm::vec4(pose.tint, 1.0f);
             gun.specular = 0.55f;
             gun.castShadow = false;
@@ -3131,7 +3178,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 const float swing = glm::clamp(slot.swingTimer / 0.22f, 0.0f, 1.0f);
                 const float sweep = 1.0f - swing;
                 const glm::vec3 hand = mCamera.position + fwd * 0.45f + right * (0.18f - 0.12f * sweep) -
-                                       up * (0.19f + 0.10f * raise);
+                                       up * (0.19f + 0.10f * pose.raise);
                 pushBox(hand, glm::vec3(0.05f, 0.06f, 0.18f), glm::vec4(0.17f, 0.15f, 0.13f, 1.0f), 0.2f, false,
                         0.0f);
                 const float yawRad = glm::radians(52.0f - 104.0f * sweep);
@@ -3237,6 +3284,34 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                             glm::vec3(0.014f, 0.014f, 0.014f), glm::vec4(1.0f, 0.88f, 0.45f, 0.75f), 0.0f, true, 1.5f);
                 }
             }
+        }
+    }
+
+    // —— 未使用武器：弧线悬浮在屏幕前方（V1.10.0，参考图的多武器陈列）——
+    if (includeViewmodel) {
+        int unused[kMaxSlots] = {0};
+        int unusedCount = 0;
+        for (int i = 0; i < kMaxSlots; ++i) {
+            if (i == mWeapons.selected) continue;
+            if (!mWeapons.slots[i].occupied()) continue;
+            unused[unusedCount++] = i;
+        }
+        for (int k = 0; k < unusedCount; ++k) {
+            const WeaponSlot& s = mWeapons.slots[unused[k]];
+            const WeaponId swid = static_cast<WeaponId>(s.weaponId);
+            const Mesh* mesh = mAssets ? mAssets->weaponMesh(static_cast<int>(swid)) : nullptr;
+            if (!mesh) continue;   // 没模型就不展示（不拿灰盒凑数，也不崩）
+            const WeaponAssetDef& sadef = weaponAssetDef(static_cast<int>(swid));
+            const ShowcasePose sp = planShowcase(k, unusedCount, mCamera, mElapsed, sadef.displayLength);
+            if (!sp.visible) continue;
+            RenderObject show;
+            show.mesh = mesh;
+            show.color = glm::vec4(sadef.tint, 1.0f);
+            show.specular = 0.55f;
+            show.emissive = (swid == WeaponId::Laser) ? 0.30f : (swid == WeaponId::Tesla ? 0.15f : 0.0f);
+            show.castShadow = false;
+            show.model = sp.transform;
+            out.viewmodel.push_back(show);
         }
     }
 

@@ -411,6 +411,12 @@ public:
     void setAssets(AssetLibrary* assets) { mAssets = assets; }
     const AssetLibrary* assets() const { return mAssets; }
 
+    // V1.10.0：当前手动槽的枪口世界坐标（子弹/弹道从这里出，和手持模型对齐）
+    glm::vec3 debugMuzzlePosition() const;
+    // V1.10.0：正在出生预警（地面红叉）的敌人数
+    int debugSpawnWarnCount() const;
+    static constexpr float spawnWarnSeconds() { return 0.5f; }
+
     // —— 验证/测试专用（不影响正式玩法）——
     void debugPlacePlayer(const glm::vec3& pos, float yawDeg);
     void debugSpawnEnemyAt(const glm::vec3& pos);
@@ -579,6 +585,8 @@ private:
     const LevelDef& currentLevel() const;   // V1.8：当前关卡定义（难度倍率 / 主题）
     void applyLevelScene();                 // V1.8.1：按关卡主题重建房间（实验室 / 庭院）
     void spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bool waveScale = true);
+    // V1.10.0：手持武器摆位（统一给 buildScene 与枪口位置用）
+    struct ViewmodelPose viewmodelPoseAt(int slotIndex) const;
 
     Room& mRoom;
     const GameParams& mParams;

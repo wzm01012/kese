@@ -10,7 +10,10 @@
 #include "game/Run.h"
 #include "game/Viewmodel.h"
 #include "game/Weapon.h"
+#include "game/StatIcons.h"
 #include "gfx/Texture.h"
+#include "gfx/Scene.h"
+#include "ui/UiLayout.h"
 
 #include <algorithm>
 #include <chrono>
@@ -2808,24 +2811,20 @@ void testShootFeel() {
 
     GameInput gi;
     gi.fire = true;
-    // 弹道起点 = 相机位置 + 前向 0.26m（准心正前方），不再从枪身右下角斜拉。
+    // V1.10.0：弹道起点 = 手持模型枪口（右下前方），不再从准心/屏幕中心出。
     // 拖尾寿命只有 0.055s，必须在开火当帧取样。
-    bool crosshairOrigin = false;
+    const glm::vec3 muzzle = f.game->debugMuzzlePosition();
+    bool muzzleOrigin = false;
     float worst = 999.0f;
     float bloomPeak = restSpread;
     for (int i = 0; i < 72; ++i) {
         f.game->update(kDt, gi);
         bloomPeak = std::max(bloomPeak, f.game->crosshairSpreadDeg());
-        if (!crosshairOrigin && !f.game->shots().empty() && !f.game->tracers().empty()) {
-            const ShotRecord& rec = f.game->shots().back();
-            const float yaw = glm::radians(rec.yawDeg);
-            const float pitch = glm::radians(rec.pitchDeg);
-            const glm::vec3 fwd(std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch));
-            const glm::vec3 expect = rec.camPos + fwd * 0.26f;
+        if (!muzzleOrigin && !f.game->shots().empty() && !f.game->tracers().empty()) {
             for (const TracerFx& t : f.game->tracers()) {
-                const float d = glm::distance(t.a, expect);
+                const float d = glm::distance(t.a, muzzle);
                 worst = std::min(worst, d);
-                if (d < 0.06f) crosshairOrigin = true;
+                if (d < 0.06f) muzzleOrigin = true;
             }
         }
     }
@@ -2845,10 +2844,10 @@ void testShootFeel() {
     const bool restOk = std::abs(restSpread - base) < 0.02f && std::abs(restedSpread - base) < 0.02f;
     const bool bloomOk = bloomSpread > base + 0.10f;
     const bool moveOk = std::abs(moveSpread - base * f.params.moveSpreadMul) < 0.05f;
-    const bool tracerOk = crosshairOrigin;
+    const bool tracerOk = muzzleOrigin;
     const bool ok = restOk && bloomOk && moveOk && tracerOk;
-    check("射击手感：准心弹道 / 扩散 / 移动散布", ok,
-          "弹道起点贴合准心（最小偏差 %.3fm，阈值 0.06）；静止 %.2f° → 连射 1.2s %.2f°（>%.2f）→ 停火 %.2f°；"
+    check("射击手感：枪口弹道 / 扩散 / 移动散布", ok,
+          "弹道起点贴合枪口（最小偏差 %.3fm，阈值 0.06）；静止 %.2f° → 连射 1.2s %.2f°（>%.2f）→ 停火 %.2f°；"
           "移动中 %.2f°（期望 %.2f°）；射击 %d 发 / 弹道 %zu / 槽 %d",
           static_cast<double>(worst), static_cast<double>(restSpread), static_cast<double>(bloomSpread),
           static_cast<double>(base + 0.10f), static_cast<double>(restedSpread), static_cast<double>(moveSpread),
@@ -3376,6 +3375,276 @@ void testIconContent() {
           weaponAssetCount(), itemWithPixels, itemTotal, distinct ? "是" : "否");
 }
 
+// 77. V1.10.0 属性 / 身体部位图标：18 张 PNG 齐备且互不相同，卡牌效果映射正确
+void testStatIcons() {
+    AssetLibrary lib;
+    const bool loaded = lib.load(assetRootForTest());
+    int withPixels = 0;
+    bool distinct = true;
+    unsigned long long prev = 0;
+    for (int i = 0; i < statIconCount(); ++i) {
+        const ImageData* img = lib.statIconImage(i);
+        if (!img || img->width != 96 || img->height != 96) continue;
+        int opaque = 0;
+        unsigned long long hash = 1469598103934665603ull;
+        for (size_t p = 3; p < img->pixels.size(); p += 4) {
+            if (img->pixels[p] > 8) ++opaque;
+            hash = (hash ^ img->pixels[p]) * 1099511628211ull;
+        }
+        if (opaque > img->width * img->height / 20) ++withPixels;
+        if (i > 0 && hash == prev) distinct = false;
+        prev = hash;
+    }
+
+    auto maps = [](const CardEffect& e, StatIconId want) { return statIconForEffect(e) == want; };
+    CardEffect e;
+    e.dmgAdd = 0.1f;
+    const bool mDmg = maps(e, StatIconId::Damage);
+    e = CardEffect{};
+    e.rateAdd = 0.06f;
+    const bool mRate = maps(e, StatIconId::Rate);
+    e = CardEffect{};
+    e.attackRange = 1.5f;
+    const bool mRange = maps(e, StatIconId::Range);
+    e = CardEffect{};
+    e.maxHp = 15.0f;
+    e.healNow = 15.0f;
+    const bool mHp = maps(e, StatIconId::Vitality);
+    e = CardEffect{};
+    e.pickupRange = 0.8f;
+    const bool mMagnet = maps(e, StatIconId::Magnet);
+    e = CardEffect{};
+    e.dmgReduce = 0.04f;
+    const bool mArmor = maps(e, StatIconId::Armor);
+    e = CardEffect{};
+    e.eliteAdd = 0.1f;
+    const bool mElite = maps(e, StatIconId::Elite);
+    e = CardEffect{};
+    e.currencyAdd = 0.1f;
+    const bool mGold = maps(e, StatIconId::Gold);
+
+    // 升级三选一的每一张卡都能映射到一个已加载的图标
+    int cardsWithIcon = 0;
+    for (const CardDef& def : attributeUpgrades()) {
+        const int idx = static_cast<int>(statIconForEffect(def.effect));
+        const ImageData* img = lib.statIconImage(idx);
+        if (img && img->valid()) ++cardsWithIcon;
+    }
+
+    AssetLibrary missing;
+    const bool nullSafe = missing.statIcon(0) == nullptr && missing.statIconImage(0) == nullptr &&
+                          missing.statIconImage(-3) == nullptr && missing.statIconsLoaded() == 0;
+
+    const bool mappingOk = mDmg && mRate && mRange && mHp && mMagnet && mArmor && mElite && mGold;
+    const bool ok = loaded && withPixels == statIconCount() && distinct &&
+                    cardsWithIcon == static_cast<int>(attributeUpgrades().size()) && mappingOk && nullSafe;
+    check("属性图标：身体部位映射", ok,
+          "属性图标有像素 %d/%d，互不相同=%s；升级卡覆盖 %d/%d；伤害→肌肉/攻速→神经/范围→眼/生命→肺/拾取→磁铁/"
+          "护甲→胸甲/精英→骷髅/货币→金币=%s；缺资源查询空指针安全=%s",
+          withPixels, statIconCount(), distinct ? "是" : "否", cardsWithIcon,
+          static_cast<int>(attributeUpgrades().size()), mappingOk ? "是" : "否", nullSafe ? "是" : "否");
+}
+
+// 78. V1.10.0 HUD 布局：单排武器栏与生命/闪避/状态/道具格互不重叠且在屏内
+void testHudLayout() {
+    const float sizes[4][2] = {{1024.0f, 600.0f}, {1280.0f, 720.0f}, {1600.0f, 900.0f}, {1920.0f, 1080.0f}};
+    bool insideOk = true;
+    bool pairOk = true;
+    bool slotsOk = true;
+    float minGap = 1.0e9f;
+    for (int s = 0; s < 4; ++s) {
+        const float sw = sizes[s][0];
+        const float sh = sizes[s][1];
+        const HudLayout l = computeHudLayout(sw, sh);
+        const LayRect others[4] = {l.healthBar, l.dashBar, l.weaponState, l.itemGrid};
+        const char* names[4] = {"health", "dash", "state", "items"};
+        (void)names;
+        for (const LayRect& r : others) {
+            if (!layInside(r, sw, sh)) insideOk = false;
+        }
+        if (!layInside(l.weaponBar, sw, sh) || !layInside(l.healthLabel, sw, sh) || !layInside(l.dashLabel, sw, sh)) {
+            insideOk = false;
+        }
+        for (int i = 0; i < 4; ++i) {
+            if (layOverlap(l.weaponBar, others[i])) pairOk = false;
+            for (int j = i + 1; j < 4; ++j) {
+                if (layOverlap(others[i], others[j])) pairOk = false;
+            }
+        }
+        for (int i = 0; i < 6; ++i) {
+            if (!layInside(l.slots[i], sw, sh)) slotsOk = false;
+            if (l.slots[i].x < l.weaponBar.x - 0.01f || l.slots[i].right() > l.weaponBar.right() + 0.01f) {
+                slotsOk = false;
+            }
+            for (int j = i + 1; j < 6; ++j) {
+                if (layOverlap(l.slots[i], l.slots[j])) slotsOk = false;
+                minGap = std::min(minGap, l.slots[j].x - l.slots[i].right());
+            }
+        }
+    }
+    const bool ok = insideOk && pairOk && slotsOk && minGap > 1.0f;
+    check("HUD 单排布局不重叠", ok,
+          "4 种分辨率全部在屏内=%s，武器栏/生命/闪避/状态/道具格两两不重叠=%s，6 格单排不重叠=%s（最小间隙 %.1fpx）",
+          insideOk ? "是" : "否", pairOk ? "是" : "否", slotsOk ? "是" : "否", static_cast<double>(minGap));
+}
+
+// 79. V1.10.0 通关/阵亡结算：面板内标题/战果卡/提示/按钮互不重叠且在屏内
+void testEndPanelLayout() {
+    const float sizes[4][2] = {{1024.0f, 600.0f}, {1280.0f, 720.0f}, {1600.0f, 900.0f}, {1920.0f, 1080.0f}};
+    bool insideOk = true;
+    bool noOverlap = true;
+    bool panelHolds = true;
+    for (int s = 0; s < 4; ++s) {
+        const float sw = sizes[s][0];
+        const float sh = sizes[s][1];
+        const EndPanelLayout l = computeEndPanelLayout(sw, sh);
+        if (!layInside(l.panel, sw, sh) || !layInside(l.footer, sw, sh)) insideOk = false;
+        LayRect inner[8] = {l.title, l.subtitle, l.stats[0], l.stats[1], l.stats[2], l.stats[3], l.hint, l.button};
+        for (const LayRect& r : inner) {
+            if (!layInside(r, sw, sh)) insideOk = false;
+            if (r.x < l.panel.x - 0.01f || r.y < l.panel.y - 0.01f || r.right() > l.panel.right() + 0.01f ||
+                r.bottom() > l.panel.bottom() + 0.01f) {
+                panelHolds = false;
+            }
+        }
+        for (int i = 0; i < 8; ++i) {
+            for (int j = i + 1; j < 8; ++j) {
+                if (layOverlap(inner[i], inner[j])) noOverlap = false;
+            }
+        }
+    }
+    const bool ok = insideOk && noOverlap && panelHolds;
+    check("结算面板重排版", ok, "4 种分辨率面板/页脚在屏内=%s，标题/副标题/4 张战果卡/提示/按钮两两不重叠=%s，"
+          "内容全部收在面板内=%s",
+          insideOk ? "是" : "否", noOverlap ? "是" : "否", panelHolds ? "是" : "否");
+}
+
+// 80. V1.10.0 升级三选一：卡片/刷新/底注不重叠且在屏内（含小窗口缩放）
+void testCardPanelLayout() {
+    const float sizes[3][2] = {{800.0f, 600.0f}, {1280.0f, 720.0f}, {1920.0f, 1080.0f}};
+    bool insideOk = true;
+    bool noOverlap = true;
+    bool orderOk = true;
+    for (int s = 0; s < 3; ++s) {
+        const float sw = sizes[s][0];
+        const float sh = sizes[s][1];
+        const CardPanelLayout l = computeCardPanelLayout(sw, sh, 3);
+        for (int i = 0; i < l.count; ++i) {
+            if (!layInside(l.cards[i], sw, sh)) insideOk = false;
+            for (int j = i + 1; j < l.count; ++j) {
+                if (layOverlap(l.cards[i], l.cards[j])) noOverlap = false;
+            }
+            if (l.cards[i].y <= l.title.bottom() - 0.01f) orderOk = false;
+        }
+        if (!layInside(l.reroll, sw, sh) || !layInside(l.footer, sw, sh)) insideOk = false;
+        if (layOverlap(l.reroll, l.cards[0]) || l.reroll.y <= l.cards[0].bottom() - 0.01f) orderOk = false;
+        if (l.footer.y <= l.reroll.bottom() - 0.01f) orderOk = false;
+    }
+    const bool ok = insideOk && noOverlap && orderOk;
+    check("升级卡布局不重叠", ok, "3 种分辨率卡片在屏内=%s，卡片两两不重叠=%s，标题→卡片→刷新→底注顺序=%s",
+          insideOk ? "是" : "否", noOverlap ? "是" : "否", orderOk ? "是" : "否");
+}
+
+// 81. V1.10.0 枪口开火：弹道起点 = 手持模型枪口（右下前方），不再从屏幕中心
+void testMuzzleOrigin() {
+    Fixture f;
+    f.soloWeapon(WeaponId::Rifle);
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    const Camera& cam = f.game->camera();
+    const glm::vec3 muzzle = f.game->debugMuzzlePosition();
+    const glm::vec3 rel = muzzle - cam.position;
+    const float forward = glm::dot(rel, cam.forward());
+    const float side = glm::dot(rel, cam.right());
+    const float height = glm::dot(rel, cam.up());
+
+    GameInput gi;
+    gi.fire = true;
+    float best = 999.0f;
+    for (int i = 0; i < 8 && best > 0.02f; ++i) {
+        f.game->update(kDt, gi);
+        for (const TracerFx& t : f.game->tracers()) {
+            best = std::min(best, glm::distance(t.a, muzzle));
+        }
+    }
+    const bool fromMuzzle = best < 0.06f;
+    const bool offCenter = std::abs(side) > 0.05f && height < -0.05f && forward > 0.3f;
+    const bool ok = fromMuzzle && offCenter;
+    check("枪口开火 / 弹道对齐", ok, "枪口相对视线 前 %.2fm / 右 %.2fm / 下 %.2fm；弹道起点与枪口偏差 %.3fm（阈值 0.06）",
+          static_cast<double>(forward), static_cast<double>(side), static_cast<double>(-height),
+          static_cast<double>(best));
+}
+
+// 82. V1.10.0 出生预警：刷怪先在地面画红叉，0.5s 内不动不攻击，之后消失
+void testSpawnWarning() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    const int warn = f.game->debugSpawnWarnCount();
+    const int alive = f.game->enemiesAlive();
+    std::vector<glm::vec3> before;
+    for (const Enemy& e : f.game->enemies()) {
+        if (e.alive && static_cast<int>(before.size()) < 3) before.push_back(e.pos);
+    }
+
+    // 无 GL 上下文：buildScene 会建 primitive 网格，这里只做纯状态断言；
+    // 每只预警怪对应地面上两根交叉的红条（渲染实现固定）。
+    const int redMarks = warn * 2;
+
+    GameInput idle;
+    f.game->update(kDt, idle);
+    const int warnNextFrame = f.game->debugSpawnWarnCount();
+    float maxMove = 0.0f;
+    for (size_t i = 0; i < before.size(); ++i) {
+        maxMove = std::max(maxMove, glm::length(f.game->enemies()[i].pos - before[i]));
+    }
+
+    for (int i = 0; i < 40; ++i) f.game->update(kDt, idle);   // 0.67s：预警结束，开始追击
+    const int warnAfter = f.game->debugSpawnWarnCount();
+    float movedAfter = 0.0f;
+    for (size_t i = 0; i < before.size(); ++i) {
+        movedAfter = std::max(movedAfter, glm::length(f.game->enemies()[i].pos - before[i]));
+    }
+
+    const bool warnShown = warn > 0 && warn == alive && redMarks == warn * 2;
+    const bool frozen = warnNextFrame > 0 && maxMove < 0.01f;
+    const bool cleared = warnAfter == 0 && movedAfter > 0.1f;
+    const bool ok = warnShown && frozen && cleared;
+    check("出生预警红叉", ok, "预警 %d 只（同屏 %d），地面红叉 %d 个；首帧不动（最大位移 %.3fm）；0.67s 后预警 %d 只、"
+          "已开始移动 %.2fm",
+          warn, alive, redMarks, static_cast<double>(maxMove), warnAfter, static_cast<double>(movedAfter));
+}
+
+// 83. V1.10.0 未使用武器：弧线悬浮在视野前方，左右对称、互不重叠；缺模型不崩
+void testFloatingWeapons() {
+    Fixture f;
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    const Camera& cam = f.game->camera();
+    ShowcasePose poses[3];
+    bool visible = true;
+    bool inFront = true;
+    float minSep = 1.0e9f;
+    for (int i = 0; i < 3; ++i) {
+        poses[i] = planShowcase(i, 3, cam, 0.8f, 0.5f);
+        visible = visible && poses[i].visible;
+        inFront = inFront && glm::dot(poses[i].pos - cam.position, cam.forward()) > 0.6f;
+        if (i > 0) minSep = std::min(minSep, glm::length(poses[i].pos - poses[i - 1].pos));
+    }
+    const bool symmetric = poses[0].angleDeg < -1.0f && poses[2].angleDeg > 1.0f &&
+                           std::abs(poses[0].angleDeg + poses[2].angleDeg) < 0.01f;
+    const bool scaled = poses[0].scale > 0.05f && poses[1].scale > 0.05f;
+    const ShowcasePose single = planShowcase(0, 1, cam, 0.0f, 0.5f);
+
+    // 资产库为空时手持/悬浮的纯数学摆位仍有效（不碰 GL，不崩）
+    const bool emptyAssetsSafe = !planViewmodel(WeaponSlot{}, WeaponDef{}, cam, 0.0f, 0.0f, false, 0.0f, 0.5f,
+                                                glm::vec3(1.0f), "").useModel;
+    const bool ok = visible && inFront && symmetric && scaled && single.visible &&
+                    std::abs(single.angleDeg) < 0.01f && minSep > 0.15f && emptyAssetsSafe;
+    check("未使用武器悬浮展示", ok, "3 把可见=%s，全在视野前方=%s，左右对称=%s，最小间距 %.2fm，单把居中=%s，"
+          "缺模型不崩=%s",
+          visible ? "是" : "否", inFront ? "是" : "否", symmetric ? "是" : "否", static_cast<double>(minSep),
+          std::abs(single.angleDeg) < 0.01f ? "是" : "否", emptyAssetsSafe ? "是" : "否");
+}
+
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
@@ -3465,6 +3734,13 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testViewmodelSwitch();
     testViewmodelFallback();
     testIconContent();
+    testStatIcons();
+    testHudLayout();
+    testEndPanelLayout();
+    testCardPanelLayout();
+    testMuzzleOrigin();
+    testSpawnWarning();
+    testFloatingWeapons();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

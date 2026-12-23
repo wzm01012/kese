@@ -29,4 +29,16 @@ ViewmodelPose planViewmodel(const WeaponSlot& slot, const WeaponDef& def, const 
                             float raise, bool hasModel, float modelYawDeg, float displayLength,
                             const glm::vec3& tint, const char* modelFile);
 
+// V1.10.0：未使用武器在屏幕前方成弧线悬浮展示（参考图：多把武器绕视野弧排开）。
+// 纯数学，可在无 GL 的自检里断言位置/朝向/数量。
+struct ShowcasePose {
+    bool visible = false;
+    glm::vec3 pos{0.0f};
+    float angleDeg = 0.0f;   // 相对视线中心的水平角（负 = 左）
+    float scale = 0.7f;
+    glm::mat4 transform{1.0f};
+};
+
+ShowcasePose planShowcase(int index, int count, const Camera& camera, float elapsed, float displayLength);
+
 } // namespace kese

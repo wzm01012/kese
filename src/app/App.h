@@ -6,6 +6,7 @@
 #include "core/Params.h"
 #include "game/Game.h"
 #include "game/AssetLibrary.h"
+#include "game/StatIcons.h"
 #include "game/Room.h"
 #include "gfx/GLCommon.h"
 #include "gfx/Pipeline.h"

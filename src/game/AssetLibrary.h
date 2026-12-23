@@ -46,6 +46,11 @@ public:
     const ImageData* itemIconImage(int index) const;
     const Texture* itemIcon(int index) const;
 
+    // V1.10.0：属性 / 身体部位图标（顺序与 StatIcons.h 的 StatIconId 一致）
+    int statIconsLoaded() const { return mStatIconCount; }
+    const ImageData* statIconImage(int index) const;
+    const Texture* statIcon(int index) const;
+
     int totalTriangles() const;
     int missingCount() const { return mMissing; }
 
@@ -57,6 +62,7 @@ private:
     int mModelCount = 0;
     int mWeaponIconCount = 0;
     int mItemIconCount = 0;
+    int mStatIconCount = 0;
     int mMissing = 0;
 
     std::vector<ModelData> mModels;
@@ -65,6 +71,8 @@ private:
     std::vector<std::unique_ptr<Texture>> mWeaponTextures;
     std::vector<ImageData> mItemIcons;
     std::vector<std::unique_ptr<Texture>> mItemTextures;
+    std::vector<ImageData> mStatIcons;
+    std::vector<std::unique_ptr<Texture>> mStatTextures;
 };
 
 } // namespace kese

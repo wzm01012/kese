@@ -84,4 +84,48 @@ ViewmodelPose planViewmodel(const WeaponSlot& slot, const WeaponDef& def, const 
     return pose;
 }
 
+ShowcasePose planShowcase(int index, int count, const Camera& camera, float elapsed, float displayLength) {
+    ShowcasePose out;
+    if (index < 0 || count <= 0 || index >= count) return out;
+    out.visible = true;
+
+    // 水平弧：count 把武器在 ±36° 内均匀铺开；居中索引正好落在视线正中
+    const float mid = (static_cast<float>(count) - 1.0f) * 0.5f;
+    const float slot = static_cast<float>(index) - mid;
+    const float maxSpread = 36.0f;
+    const float stepDeg = count > 1 ? (maxSpread * 2.0f) / static_cast<float>(count - 1) : 0.0f;
+    const float angleDeg = slot * std::min(stepDeg, 30.0f);
+    out.angleDeg = angleDeg;
+
+    const glm::vec3 fwd = camera.forward();
+    const glm::vec3 right = camera.right();
+    const glm::vec3 up = camera.up();
+    const float radius = 1.02f + 0.05f * std::cos(elapsed * 1.3f + static_cast<float>(index) * 1.7f);
+    const float a = glm::radians(angleDeg);
+    const glm::vec3 dir = glm::normalize(fwd * std::cos(a) + right * std::sin(a));
+    const float bob = 0.028f * std::sin(elapsed * 2.1f + static_cast<float>(index) * 2.3f);
+    out.pos = camera.position + dir * radius + up * (0.02f + bob);
+    out.scale = std::max(displayLength, 0.05f) * 1.15f;
+    if (count == 1) {
+        // 单把悬浮时稍微偏右下，别正好压住准心
+        out.pos += camera.right() * 0.16f - camera.up() * 0.04f;
+    }
+
+    // 与手持武器同一套局部基（+X→右、+Y→上、+Z→前），保证模型朝向可预期；
+    // 再绕 Y 轴朝视线中心偏转，像悬浮陈列架。
+    glm::mat4 basis(1.0f);
+    basis[0] = glm::vec4(right, 0.0f);
+    basis[1] = glm::vec4(up, 0.0f);
+    basis[2] = glm::vec4(fwd, 0.0f);
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), out.pos);
+    m = m * basis;
+    m = glm::rotate(m, glm::radians(-angleDeg * 0.55f), glm::vec3(0.0f, 1.0f, 0.0f));
+    m = glm::rotate(m, glm::radians(-7.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    // 交替侧倾，像参考图那样一把把斜着漂在眼前
+    m = glm::rotate(m, glm::radians((index % 2 == 0) ? 24.0f : -24.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    m = glm::scale(m, glm::vec3(out.scale));
+    out.transform = m;
+    return out;
+}
+
 } // namespace kese

@@ -53,6 +53,8 @@ public:
     // V1.9.0：资产图标（GL 纹理 id，0 = 无图标 → 回退文字标记）
     void setWeaponIcons(const std::vector<unsigned int>& ids) { mWeaponIcons = ids; }
     void setItemIcons(const std::vector<unsigned int>& ids) { mItemIcons = ids; }
+    // V1.10.0：身体部位 / 属性图标（按 StatIconId 索引）
+    void setStatIcons(const std::vector<unsigned int>& ids) { mStatIcons = ids; }
 
     // 覆盖层面板里点击的返回值
     int cardChoice() const { return mCardChoice; }
@@ -61,6 +63,7 @@ public:
     bool shopReroll() const { return mShopReroll; }
     bool shopContinue() const { return mShopContinue; }
     bool settleContinue() const { return mSettleContinue; }
+    bool runOverRestart() const { return mRunOverRestart; }
     int levelChoice() const { return mLevelChoice; }
     int replaceSlot() const { return mReplaceSlot; }
     bool replaceCancel() const { return mReplaceCancel; }
@@ -70,6 +73,7 @@ private:
     void drawCardPanel(Game& game, const UiContext& ctx);
     void drawShopPanel(Game& game, const GameParams& params, const UiContext& ctx);
     void drawSettlePanel(Game& game, const UiContext& ctx);
+    void drawRunOverPanel(Game& game, const UiContext& ctx);
     void drawLevelSelectPanel(Game& game, const UiContext& ctx);
     void drawRangeRing(Game& game, const UiContext& ctx, const ImVec2& screen);
     void drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, const ImVec2& b);
@@ -81,12 +85,14 @@ private:
     float mScale = 1.0f;
     std::vector<unsigned int> mWeaponIcons;   // 按 WeaponId 索引
     std::vector<unsigned int> mItemIcons;     // 按 passiveItems() 索引
+    std::vector<unsigned int> mStatIcons;     // 按 StatIconId 索引（V1.10.0）
     int mCardChoice = -1;
     bool mCardReroll = false;
     int mShopBuy = -1;
     bool mShopReroll = false;
     bool mShopContinue = false;
     bool mSettleContinue = false;
+    bool mRunOverRestart = false;
     int mLevelChoice = -1;
     int mReplaceSlot = -1;
     bool mReplaceCancel = false;

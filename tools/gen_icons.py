@@ -242,6 +242,25 @@ class Canvas:
                 if abs(d - r) <= width:
                     self._put(x, y, col)
 
+    def ellipse(self, cx, cy, rx, ry, col):
+        s = self.ss
+        for y in range(int((cy - ry) * s), int((cy + ry) * s) + 1):
+            for x in range(int((cx - rx) * s), int((cx + rx) * s) + 1):
+                dx = ((x + 0.5) / s - cx) / max(rx, 1e-3)
+                dy = ((y + 0.5) / s - cy) / max(ry, 1e-3)
+                if dx * dx + dy * dy <= 1.0:
+                    self._put(x, y, col)
+
+    def line(self, x0, y0, x1, y1, width, col):
+        s = self.ss
+        length = math.hypot(x1 - x0, y1 - y0) or 1.0
+        steps = int(length * s * 2) + 1
+        for i in range(steps + 1):
+            t = i / steps
+            cx = x0 + (x1 - x0) * t
+            cy = y0 + (y1 - y0) * t
+            self.disc(cx, cy, width, col)
+
     def down(self):
         out = bytearray(self.w * self.h * 4)
         s = self.ss
@@ -345,9 +364,15 @@ def draw_item_icon(kind, col):
         c.rect(24, 18, 72, 30, base, 4)
         c.tri((40, 34), (56, 34), (48, 58), lite)
     elif kind == "boot":
-        c.rect(32, 20, 52, 62, base, 4)
-        c.rect(32, 58, 74, 76, base, 5)
-        c.rect(30, 70, 76, 78, dark, 3)
+        # 战靴：鞋口 + 鞋帮 + 鞋头 + 鞋底 + 三道鞋带
+        c.ellipse(44, 26, 15, 8, lite)
+        c.rect(34, 26, 54, 60, base, 3)
+        c.rect(34, 54, 76, 74, base, 6)
+        c.rect(28, 70, 82, 80, dark, 4)
+        c.line(38, 38, 50, 38, 2.0, lite)
+        c.line(38, 46, 50, 46, 2.0, lite)
+        c.line(38, 54, 50, 54, 2.0, lite)
+        c.disc(68, 63, 4, lite)
     elif kind == "magnet":
         c.ring(48, 44, 26, 10, base)
         c.rect(22, 44, 74, 74, (0, 0, 0, 0))
@@ -377,10 +402,13 @@ def draw_item_icon(kind, col):
         c.disc(48, 48, 12, lite)
         c.disc(48, 48, 9, base)
     elif kind == "ticket":
-        c.rect(20, 32, 76, 64, base, 4)
-        c.disc(28, 48, 6, (0, 0, 0, 0))
-        c.disc(68, 48, 6, (0, 0, 0, 0))
-        c.rect(34, 44, 62, 52, lite, 2)
+        # 优惠券：两侧缺口 + 中间虚线撕口 + 面额横条
+        c.rect(18, 30, 78, 66, base, 5)
+        c.disc(25, 48, 6, (0, 0, 0, 0))
+        c.disc(71, 48, 6, (0, 0, 0, 0))
+        c.line(44, 34, 44, 62, 1.6, dark)
+        c.line(50, 34, 50, 62, 1.6, dark)
+        c.rect(54, 42, 68, 54, lite, 2)
     elif kind == "chip":
         c.rect(28, 28, 68, 68, base, 5)
         for i in range(4):
@@ -388,6 +416,173 @@ def draw_item_icon(kind, col):
             c.rect(66, 34 + i * 9, 72, 38 + i * 9, lite, 1)
         c.rect(38, 38, 58, 58, dark, 3)
         c.rect(44, 44, 52, 52, lite, 2)
+    return c.down()
+
+
+# ---------------------------------------------------------------------------
+#  V1.10.0 身体部位 / 属性图标（96x96，程序化绘制，游戏内升级卡与属性面板共用）
+#  键名与 src/game/StatIcons.h 的 StatIconDef::key 一一对应。
+# ---------------------------------------------------------------------------
+STAT_ICONS = {
+    "speed": ((0.42, 0.80, 0.95), "shoe"),        # 移速 = 疾跑鞋
+    "range": ((0.55, 0.88, 0.98), "eye"),         # 攻击范围 = 眼睛
+    "vitality": ((0.95, 0.48, 0.52), "lungs"),    # 生命 / 再生 = 肺
+    "damage": ((0.95, 0.52, 0.36), "muscle"),     # 伤害 = 肌肉
+    "rate": ((0.98, 0.78, 0.38), "reflex"),       # 攻速 = 反应能力（神经）
+    "crit": ((0.98, 0.62, 0.30), "target"),       # 暴击率 = 靶心
+    "critmul": ((0.92, 0.36, 0.44), "burst"),     # 暴击伤害 = 爆裂星
+    "armor": ((0.62, 0.70, 0.82), "armor"),       # 护甲 = 胸甲
+    "dodge": ((0.55, 0.88, 0.72), "footwork"),    # 闪避窗口 = 步法
+    "magnet": ((0.68, 0.52, 0.95), "magnet"),     # 拾取范围 = 磁铁
+    "xp": ((0.72, 0.82, 0.58), "book"),           # 经验 = 笔记
+    "gold": ((0.98, 0.82, 0.36), "coin"),         # 货币 = 金币
+    "area": ((0.98, 0.60, 0.36), "blast"),        # 群战 = 爆炸
+    "elite": ((0.86, 0.42, 0.48), "skull"),       # 精英/首领 = 骷髅
+    "accuracy": ((0.52, 0.78, 0.98), "crosshair"),  # 命中精度 = 准星
+    "discount": ((0.55, 0.86, 0.64), "ticket"),   # 折扣 = 优惠券
+    "barrier": ((0.48, 0.70, 0.98), "barrier"),   # 护盾 = 能量罩
+    "slot": ((0.72, 0.74, 0.80), "gear"),         # 槽位 / 等级 = 齿轮
+}
+
+
+def draw_stat_icon(kind, col):
+    c = Canvas(96, 96, 3)
+    base = rgba(col)
+    dark = rgba(tuple(v * 0.45 for v in col))
+    lite = rgba(tuple(min(1.0, v * 1.30 + 0.16) for v in col))
+
+    if kind == "shoe":
+        # 疾跑鞋：鞋面 + 鞋底 + 三道速度线
+        c.tri((30, 62), (52, 30), (60, 62), base)
+        c.ellipse(48, 62, 26, 12, base)
+        c.rect(20, 66, 76, 76, dark, 4)
+        c.line(28, 50, 46, 50, 2.0, lite)
+        c.line(31, 56, 50, 56, 2.0, lite)
+        c.line(12, 42, 24, 42, 2.5, lite)
+        c.line(8, 52, 20, 52, 2.5, lite)
+    elif kind == "eye":
+        # 眼睛：眼白 + 虹膜 + 瞳孔 + 两侧距离刻度
+        c.ellipse(48, 48, 32, 20, base)
+        c.ellipse(48, 48, 15, 15, dark)
+        c.ellipse(48, 48, 7, 7, lite)
+        c.disc(51, 45, 2.5, rgba((1, 1, 1)))
+        c.line(8, 48, 18, 48, 2.0, lite)
+        c.line(78, 48, 88, 48, 2.0, lite)
+    elif kind == "lungs":
+        # 肺：气管 + 左右肺叶
+        c.rect(44, 12, 52, 44, base, 3)
+        c.ellipse(34, 58, 15, 24, base)
+        c.ellipse(62, 58, 15, 24, base)
+        c.rect(38, 34, 46, 72, (0, 0, 0, 0))
+        c.ellipse(34, 58, 7, 14, dark)
+        c.ellipse(62, 58, 7, 14, dark)
+        c.line(30, 40, 42, 30, 2.0, lite)
+        c.line(66, 40, 54, 30, 2.0, lite)
+    elif kind == "muscle":
+        # 肌肉：屈臂（上臂 + 前臂 + 拳头）
+        c.ellipse(40, 60, 20, 17, base)
+        c.ellipse(62, 46, 13, 13, base)
+        c.ellipse(72, 34, 9, 9, lite)
+        c.rect(26, 68, 52, 78, dark, 4)
+        c.line(32, 54, 44, 62, 2.0, dark)
+        c.line(38, 70, 48, 62, 2.0, dark)
+    elif kind == "reflex":
+        # 反应能力：闪电 + 神经末梢
+        c.tri((56, 10), (28, 52), (46, 52), base)
+        c.tri((46, 52), (66, 52), (38, 86), lite)
+        c.disc(74, 26, 4, base)
+        c.line(66, 30, 74, 26, 1.5, base)
+        c.disc(22, 70, 3, base)
+        c.line(30, 60, 22, 70, 1.5, base)
+    elif kind == "target":
+        c.ring(48, 48, 28, 4, base)
+        c.ring(48, 48, 17, 3, base)
+        c.disc(48, 48, 6, lite)
+        c.line(48, 12, 48, 24, 2.0, base)
+        c.line(48, 72, 48, 84, 2.0, base)
+        c.line(12, 48, 24, 48, 2.0, base)
+        c.line(72, 48, 84, 48, 2.0, base)
+    elif kind == "burst":
+        for i in range(8):
+            a = i * math.pi / 4
+            c.tri((48 + math.cos(a) * 36, 48 + math.sin(a) * 36),
+                  (48 + math.cos(a + 0.42) * 14, 48 + math.sin(a + 0.42) * 14),
+                  (48 + math.cos(a - 0.42) * 14, 48 + math.sin(a - 0.42) * 14), base)
+        c.disc(48, 48, 10, lite)
+    elif kind == "armor":
+        c.tri((22, 26), (74, 26), (48, 84), base)
+        c.rect(20, 18, 76, 34, base, 5)
+        c.tri((38, 34), (58, 34), (48, 60), dark)
+    elif kind == "footwork":
+        # 步法：两只脚印 + 位移箭头
+        c.ellipse(36, 40, 9, 14, base)
+        c.ellipse(40, 64, 8, 12, dark)
+        c.tri((62, 62), (82, 74), (62, 82), lite)
+        c.line(58, 74, 76, 74, 2.0, lite)
+    elif kind == "magnet":
+        c.ring(48, 46, 26, 10, base)
+        c.rect(20, 46, 76, 56, (0, 0, 0, 0))
+        c.rect(18, 48, 34, 78, base, 2)
+        c.rect(62, 48, 78, 78, base, 2)
+        c.rect(18, 68, 34, 78, lite, 2)
+        c.rect(62, 68, 78, 78, lite, 2)
+    elif kind == "book":
+        c.rect(20, 20, 76, 76, base, 5)
+        c.rect(27, 25, 69, 71, rgba((0.95, 0.93, 0.86)), 2)
+        c.rect(45, 25, 51, 71, dark, 1)
+        c.line(32, 36, 42, 36, 1.5, dark)
+        c.line(54, 36, 64, 36, 1.5, dark)
+        c.line(32, 46, 42, 46, 1.5, dark)
+        c.line(54, 46, 64, 46, 1.5, dark)
+    elif kind == "coin":
+        c.disc(48, 48, 27, base)
+        c.ring(48, 48, 27, 3, lite)
+        c.rect(44, 32, 52, 64, dark, 2)
+        c.disc(48, 48, 13, lite)
+        c.disc(48, 48, 9, base)
+    elif kind == "blast":
+        for i in range(10):
+            a = i * math.pi / 5
+            c.tri((48 + math.cos(a) * 38, 48 + math.sin(a) * 38),
+                  (48 + math.cos(a + 0.30) * 18, 48 + math.sin(a + 0.30) * 18),
+                  (48 + math.cos(a - 0.30) * 18, 48 + math.sin(a - 0.30) * 18), base)
+        c.disc(48, 48, 15, lite)
+        c.disc(48, 48, 8, dark)
+    elif kind == "skull":
+        c.ellipse(48, 42, 26, 24, base)
+        c.rect(34, 56, 62, 80, base, 6)
+        c.ellipse(39, 42, 7, 8, dark)
+        c.ellipse(57, 42, 7, 8, dark)
+        c.tri((48, 50), (44, 58), (52, 58), dark)
+        c.line(40, 66, 40, 76, 2.0, dark)
+        c.line(48, 66, 48, 78, 2.0, dark)
+        c.line(56, 66, 56, 76, 2.0, dark)
+    elif kind == "crosshair":
+        c.ring(48, 48, 24, 3.5, base)
+        c.ring(48, 48, 8, 2.0, lite)
+        c.line(48, 10, 48, 26, 3.0, base)
+        c.line(48, 70, 48, 86, 3.0, base)
+        c.line(10, 48, 26, 48, 3.0, base)
+        c.line(70, 48, 86, 48, 3.0, base)
+    elif kind == "ticket":
+        c.rect(16, 32, 80, 66, base, 5)
+        c.disc(26, 49, 6, (0, 0, 0, 0))
+        c.disc(70, 49, 6, (0, 0, 0, 0))
+        c.rect(32, 44, 60, 54, lite, 2)
+        c.line(36, 60, 56, 60, 2.0, dark)
+    elif kind == "barrier":
+        c.ring(48, 48, 30, 5, base)
+        c.ring(48, 48, 19, 4, lite)
+        c.disc(48, 48, 9, base)
+        c.line(48, 8, 48, 24, 1.5, lite)
+        c.line(48, 72, 48, 88, 1.5, lite)
+    elif kind == "gear":
+        c.disc(48, 48, 22, base)
+        for i in range(8):
+            a = i * math.pi / 4
+            c.disc(48 + math.cos(a) * 23, 48 + math.sin(a) * 23, 7, base)
+        c.disc(48, 48, 10, dark)
+        c.disc(48, 48, 5, lite)
     return c.down()
 
 
@@ -408,6 +603,12 @@ def main():
         img = draw_item_icon(kind, col)
         write_png(os.path.join(icon_dir, "items", item_id + ".png"), 96, 96, img)
     print("道具图标：%d 个" % len(ITEM_ICONS))
+
+    # V1.10.0：身体部位 / 属性图标（升级卡 + 属性面板 + 商店卡片共用）
+    for stat_id, (col, kind) in STAT_ICONS.items():
+        img = draw_stat_icon(kind, col)
+        write_png(os.path.join(icon_dir, "stats", stat_id + ".png"), 96, 96, img)
+    print("属性图标：%d 个" % len(STAT_ICONS))
 
 
 if __name__ == "__main__":

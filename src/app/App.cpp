@@ -318,6 +318,14 @@ bool App::init(int width, int height, const char* title, bool hidden) {
             itemIcons[i] = tex ? tex->id() : 0u;
         }
         mUi.setItemIcons(itemIcons);
+
+        // V1.10.0：属性 / 身体部位图标（升级卡 + 属性面板）
+        std::vector<unsigned int> statIcons(static_cast<size_t>(statIconCount()), 0u);
+        for (int i = 0; i < statIconCount(); ++i) {
+            const Texture* tex = mAssets.statIcon(i);
+            statIcons[static_cast<size_t>(i)] = tex ? tex->id() : 0u;
+        }
+        mUi.setStatIcons(statIcons);
     }
     mAudio.init();                      // 没有音频设备就自动静音，不影响游戏
     mGame->setAudio(&mAudio);
@@ -711,6 +719,7 @@ int App::runDemo() {
             if (mUi.shopReroll()) mGame->rerollShop();
             if (mUi.shopContinue()) mGame->continueAfterShop();
             if (mUi.settleContinue()) mGame->continueAfterSettle();
+            if (mUi.runOverRestart()) mGame->restart();
             if (mUi.replaceSlot() >= 0) mGame->chooseReplacement(mUi.replaceSlot());
             if (mUi.replaceCancel()) mGame->cancelReplacement();
             mUi.clearOverlayRequests();
