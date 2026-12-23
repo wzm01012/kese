@@ -101,7 +101,10 @@ struct RunMods {
 // ============================================================================
 //  卡池：25 件被动道具（可叠加）+ 6 张机制卡（唯一）+ 8 把武器（动态生成）
 // ============================================================================
-enum class CardKind { Item, Weapon, Mech };
+enum class CardKind { Item, Weapon, Mech, Attr };
+
+// 敌方血条显示规则（V1.5）：普通小怪不显示，只有精英与首领显示
+bool showsHealthBar(EnemyType type);
 
 enum class ItemCategory { Attack = 0, Defense, Utility, Economy, Count };
 
@@ -146,8 +149,10 @@ struct CardDef {
     CardEffect effect;
 };
 
-const std::vector<CardDef>& passiveItems();   // 25 件
-const std::vector<CardDef>& mechCards();      // 6 张
+const std::vector<CardDef>& passiveItems();   // 25 件（商店道具）
+const std::vector<CardDef>& mechCards();      // 6 张（商店机制）
+// V1.5：升级三选一只给人物属性（不含武器/道具），商店仍然只卖道具与武器
+const std::vector<CardDef>& attributeUpgrades();
 
 // —— 曲线 ——
 int maxSlotsForLevel(int level, const GameParams& params);

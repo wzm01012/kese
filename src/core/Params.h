@@ -12,8 +12,8 @@ struct GameParams {
     float moveSpeed      = 6.5f;    // 玩家移速（m/s）
     float recoilKickDeg  = 0.26f;   // 后坐力：每发抬枪角（度）
     float enemyWindup    = 0.6f;    // 敌人攻击前摇（秒）
-    float roomWidth      = 30.0f;   // 房间宽（m）
-    float roomDepth      = 20.0f;   // 房间深（m）
+    float roomWidth      = 48.0f;   // 房间宽（m）：默认 = 炼金实验室原生 48 m
+    float roomDepth      = 34.0f;   // 房间深（m）：默认 = 炼金实验室原生 34 m
 
     // —— 规格固定项（面板只读显示）——
     int   magSize        = 24;
@@ -41,9 +41,14 @@ struct GameParams {
     float keyLookSpeed     = 130.0f;   // 键盘转视角速度（度/秒）
     bool  vncMouseMode     = false;    // 默认锁定指针、移动鼠标直接转视角；仅远程桌面（Xvnc/noVNC）需要打开
     bool  rawMouseMotion   = true;     // 非 VNC 模式锁定指针时启用 GLFW_RAW_MOUSE_MOTION（V1.4.2 修复"锁定后画面不动"）
-    float roomHeight     = 5.0f;
+    float roomHeight     = 11.5f;
     float demoLength     = 60.0f;
     int   aliveEnemyTarget = 3;
+
+    // —— 场景 ——
+    // true（默认）= V0.2 炼金实验室地图（48×34×11.5 m，4 个出怪点）；
+    // false = 参数化灰盒房间（12–60 m，2 个出怪点），用于对照/调试。
+    bool  labScene       = true;
 
     // —— 武器：榴弹 / 振动刀 / 激光枪（步枪沿用上面「单发伤害 / 射速 / 后坐力 / 弹匣 / 换弹 / 散布」）——
     // 榴弹发射器：低射速、高伤害、范围爆炸、弹药少、换弹慢

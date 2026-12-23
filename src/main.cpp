@@ -10,7 +10,7 @@ namespace {
 
 void printUsage() {
     std::printf(
-        "kese V1（默认无参数直接进入正式循环：19 个节点逐房推进，阵亡或通关结束，不是限时 demo）\n"
+        "kese V1（默认无参数直接进入正式循环：炼金实验室地图 / 19 个节点逐房推进，阵亡或通关结束）\n"
         "  --verify              只跑逻辑层验收自检（不开窗口，69 项）\n"
         "  --stability <秒>      自动交战稳定性测试（含内存采样）\n"
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
 
-    const char* title = "V0 灰盒 · 第一人称射击 Roguelite";
+    const char* title = "kese · 炼金实验室 · 第一人称射击 Roguelite";
     const bool hiddenWindow = stabilitySeconds > 0.0f;   // 稳定性测试开隐藏窗口，渲染路径不变
     if (!app.init(width, height, title, hiddenWindow)) return 2;
     if (app.glInfoOnly()) {
@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1 循环启动完成：30x20m 房间 / 6 武器槽 / 8 把武器 / 19 节点 / 升级三选一");
+    kese::logInfo("V1.5 循环启动完成：炼金实验室 48x34m / 4 出怪点 / 6 武器槽 / 8 把武器 / 19 节点 / 升级只出人物属性");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

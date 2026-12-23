@@ -296,6 +296,8 @@ bool App::init(int width, int height, const char* title, bool hidden) {
     mRoom.rebuild(mParams);
     mRoomWidthCached = mParams.roomWidth;
     mRoomDepthCached = mParams.roomDepth;
+    mRoomHeightCached = mParams.roomHeight;
+    mLabSceneCached = mParams.labScene;
     mGame = std::make_unique<Game>(mRoom, mParams);
     mAudio.init();                      // 没有音频设备就自动静音，不影响游戏
     mGame->setAudio(&mAudio);
@@ -347,17 +349,21 @@ int App::framebufferHeight() const {
 
 void App::rebuildRoomIfNeeded() {
     const bool colorChanged = glm::distance(mParams.ceilingColor, mCeilingCached) > 0.001f;
-    if (!colorChanged &&
+    if (!colorChanged && mParams.labScene == mLabSceneCached &&
         std::abs(mParams.roomWidth - mRoomWidthCached) < 0.01f &&
+        std::abs(mParams.roomHeight - mRoomHeightCached) < 0.01f &&
         std::abs(mParams.roomDepth - mRoomDepthCached) < 0.01f) {
         return;
     }
     mRoomWidthCached = mParams.roomWidth;
     mRoomDepthCached = mParams.roomDepth;
+    mRoomHeightCached = mParams.roomHeight;
+    mLabSceneCached = mParams.labScene;
     mCeilingCached = mParams.ceilingColor;
     mRoom.rebuild(mParams);
     mGame->clampToRoom();
-    logInfo("房间尺寸热重载：%.1f x %.1f m", mParams.roomWidth, mParams.roomDepth);
+    logInfo("房间热重载：%s %.1f x %.1f x %.1f m", mParams.labScene ? "炼金实验室" : "灰盒", mParams.roomWidth,
+            mParams.roomDepth, mParams.roomHeight);
 }
 
 Camera App::compareCamera(int distanceM) const {
@@ -579,8 +585,9 @@ int App::runDemo() {
 
             if (mGame->replaceOpen()) {
                 // 异名替换确认：1 确认 / 0 或 Esc 取消（优先于商店，商店买武器时商店仍开着）
-                if (mInput.pressed(Action::Weapon1)) gi.replaceSlot = 1;
-                else if (mInput.pressed(Action::Zero)) gi.replaceSlot = 0;
+                if (mInput.pressed(Action::Weapon1)) gi.replaceSlot = 1;       // 替换并出售
+                else if (mInput.pressed(Action::Weapon2)) gi.replaceSlot = 2;  // 直接替换
+                else if (mInput.pressed(Action::Zero)) gi.replaceSlot = 0;     // 取消
                 gi.replaceCancel = mInput.pressed(Action::Cancel);
             } else if (mGame->shopOpen()) {
                 // 商店：1-4 购买，R 刷新，空格继续
@@ -745,11 +752,10 @@ int App::runStability(float seconds) {
         gi.weaponSwitch = static_cast<int>(elapsed / 6.0f) % kMaxSlots;
         if (mGame->runOver()) gi.restart = true;
         mGame->update(dt, gi);
-        // 自动推进成长循环：三选一选第一张、商店直接继续、暂存区自动整理
+        // 自动推进成长循环：升级三选一选第一张（属性）、商店直接继续、满槽替换自动出售并替换
         if (mGame->cardOpen()) mGame->chooseCard(0);
         if (mGame->shopOpen()) mGame->continueAfterShop();
-        if (mGame->replaceOpen()) mGame->confirmStashReplace(false);
-        if (mGame->stashCount() > 0 && mGame->stashEditable()) mGame->autoArrangeStash();
+        if (mGame->replaceOpen()) mGame->chooseReplacement(1);
 
         int fbW = 0;
         int fbH = 0;

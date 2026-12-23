@@ -544,15 +544,14 @@ void testSlotUnlock() {
     }
     const int incoming = wi >= 0 ? f.game->shopItems()[wi].weaponId : -1;
     const bool bought = wi >= 0 && f.game->buyShopItem(wi);
-    const bool intoStash = bought && f.game->stashCount() == 1 && f.game->weapons().slots[2].weaponId == -1;
-    const bool autoFilled = intoStash && f.game->attachWeapon(0, 2) == AttachResult::Ok &&
-                            f.game->weapons().slots[2].weaponId == incoming;
+    // V1.5：没有暂存区，购买后直接落到第一个空槽（槽 3），不弹替换面板
+    const bool directEquip = bought && f.game->weapons().slots[2].weaponId == incoming && !f.game->replaceOpen();
 
-    const bool ok = six && starters && empty == 4 && levelFree && intoStash && autoFilled;
-    check("6 槽开局全开 / 起手 2 把 / 空槽拖拽装备", ok,
-          "槽位 %d/6=%s，起手 rifle+pistol=%s，空槽 %d 个，LV1/4/7/13 都是 6 槽=%s，购买进暂存=%s，拖到空槽=%s",
+    const bool ok = six && starters && empty == 4 && levelFree && directEquip;
+    check("6 槽开局全开 / 起手 2 把 / 空槽直接装备", ok,
+          "槽位 %d/6=%s，起手 rifle+pistol=%s，空槽 %d 个，LV1/4/7/13 都是 6 槽=%s，购买直装空槽=%s",
           f.game->unlockedSlots(), six ? "是" : "否", starters ? "是" : "否", empty, levelFree ? "是" : "否",
-          intoStash ? "是" : "否", autoFilled ? "是" : "否");
+          directEquip ? "是" : "否");
 }
 
 // 14. 自动锁敌：未选中的槽自动开火，选中槽只吃左键
@@ -777,41 +776,44 @@ void testAllWeaponsDealDamage() {
           failed[0] ? "，首个失败：" : "", failed);
 }
 
-// 20. 卡池（GDD v0.8 §1.3 / §4.5）：3 张不重复、每层保底 1 张武器卡、T3 满阶不再出
+// 20. 升级卡池（V1.5）：只有人物属性，3 张不重复，不含武器 / 道具 / 机制
 void testCardPool() {
-    bool zoneGuarantee = true;
     bool sizeOk = true;
     bool distinct = true;
+    bool attrOnly = true;
+    bool effectOk = true;
+    bool bigPool = true;
+    Fixture g;
     for (int i = 0; i < 20; ++i) {
-        Fixture g;   // 每层首抽：mZoneWeaponOffered = false
+        g.game->debugSetRng(0x51ed2701u + static_cast<unsigned>(i) * 2654435761u);
         const std::vector<CardChoice> cards = g.game->debugRollCardsNow();
         if (cards.size() != 3) sizeOk = false;
-        bool hasWeapon = false;
         for (size_t a = 0; a < cards.size(); ++a) {
-            if (cards[a].kind == CardKind::Weapon) hasWeapon = true;
+            if (cards[a].kind != CardKind::Attr) attrOnly = false;
+            if (!cards[a].def || cards[a].desc.empty()) effectOk = false;
             for (size_t b = a + 1; b < cards.size(); ++b) {
                 if (cards[a].name == cards[b].name) distinct = false;
             }
         }
-        if (!hasWeapon) zoneGuarantee = false;
     }
-
-    // T3 封顶：把步枪升到 T3，卡池里不再出现步枪卡
-    Fixture f;
-    f.game->debugEquipWeapon(0, WeaponId::Rifle, 2);
-    bool rifleCardSeen = false;
-    for (int i = 0; i < 60; ++i) {
-        for (const CardChoice& c : f.game->debugRollCardsNow()) {
-            if (c.kind == CardKind::Weapon && c.weaponId == static_cast<int>(WeaponId::Rifle)) rifleCardSeen = true;
+    // 属性池覆盖命中：抽 200 次至少见到 6 种不同属性（不是只发某一张）
+    std::vector<std::string> seen;
+    for (int i = 0; i < 200; ++i) {
+        g.game->debugSetRng(0x9e3779b9u + static_cast<unsigned>(i) * 2654435761u);
+        for (const CardChoice& c : g.game->debugRollCardsNow()) {
+            if (std::find(seen.begin(), seen.end(), c.name) == seen.end()) seen.push_back(c.name);
         }
     }
+    bigPool = seen.size() >= 6;
 
-    const bool ok = sizeOk && distinct && zoneGuarantee && !rifleCardSeen;
-    check("卡池：3 张 / 每层武器保底 / T3 封顶", ok, "三张齐全=%s，不重复=%s，每层首次抽卡必含武器=%s，T3 步枪不再出现=%s",
-          sizeOk ? "是" : "否", distinct ? "是" : "否", zoneGuarantee ? "是" : "否", rifleCardSeen ? "否" : "是");
+    const bool ok = sizeOk && distinct && attrOnly && effectOk && bigPool;
+    check("升级卡池：仅人物属性 / 3 张不重复 / 无武器道具", ok,
+          "三张齐全=%s，不重复=%s，全是人物属性=%s，描述完整=%s，200 次抽到 %d 种属性",
+          sizeOk ? "是" : "否", distinct ? "是" : "否", attrOnly ? "是" : "否", effectOk ? "是" : "否",
+          static_cast<int>(seen.size()));
 }
 
-// 21. 精英房：精英开场即在场（不计预算）+ 击杀必掉 1 把武器进暂存区
+// 21. 精英房：精英开场即在场（不计预算）+ 击杀必掉 1 把武器（V1.5 直接入槽）
 void testEliteRoom() {
     Fixture f;
     f.game->debugEnableRooms(true);
@@ -821,16 +823,18 @@ void testEliteRoom() {
     const int total = f.game->enemiesTotal();
     const int alive = f.game->enemiesAlive();
 
+    f.game->debugClearSlots();   // 清出空槽，保证精英掉落能直接装进槽位
     f.game->debugKillAll();
-    const int stashWeapons = f.game->stashCount();
+    if (f.game->replaceOpen()) f.game->chooseReplacement(1);
+    const int weaponsEquipped = f.game->weapons().equipped;
 
-    const bool ok = eliteAtStart && total == 101 && alive == 5 && f.game->spawnCap() == 14 && f.game->attackersCap() == 4 &&
-                    stashWeapons == 1;
-    check("精英房：开场在场 / 必掉武器", ok,
-          "精英开场在场=%s，总预算 %d（100 杂兵 + 1 精英），首帧同屏 %d（batch 4 + 精英），总上限 %d / 普通上限 %d / atk %d，"
-          "击杀后暂存区武器 %d 把",
+    const bool ok = eliteAtStart && total == 102 && alive == 5 && f.game->spawnCap() == 14 && f.game->attackersCap() == 4 &&
+                    weaponsEquipped == 1;
+    check("精英房：开场在场 / 层末 Boss 计数 / 必掉武器直接入槽", ok,
+          "精英开场在场=%s，总预算 %d（100 杂兵 + 1 精英 + 1 层末 Boss），首帧同屏 %d（batch 4 + 精英），总上限 %d / 普通上限 %d / atk %d，"
+          "击杀后武器槽 %d 把",
           eliteAtStart ? "是" : "否", total, alive, f.game->spawnCap(), f.game->normalSpawnCap(), f.game->attackersCap(),
-          stashWeapons);
+          weaponsEquipped);
 }
 
 // 22. 预算式连续涌入（GDD v0.9 §1.3/§1.5）：同屏 ≤cap、每批 ≤batch、预算耗尽且清场才结算、无增援
@@ -949,10 +953,10 @@ void testPickupDrop() {
     g.game->debugKillAll();
     const size_t fullCores = g.game->pickups().size();
 
-    const bool ok = planned == 6 && two && std::abs(xp - 24.0f) < 0.01f && std::abs(gold - 3.4f) < 0.001f &&
-                    notYet && fullCores == 6;
+    const bool ok = planned == 6 && two && std::abs(xp - static_cast<float>(economyTuning().xpPerCore)) < 0.01f &&
+                    std::abs(gold - economyTuning().currencyPerCore) < 0.001f && notYet && fullCores == 6;
     check("每节点整数核心 6/62", ok,
-          "节点 1 设计核心 %d 个；23 杀掉 %d 个（经验 %.0f / 货币 %.1f）；打满 62 杀掉 %zu 个（应为 6）",
+          "节点 1 设计核心 %d 个；23 杀掉 %d 个（经验 %.0f / 货币 %.1f，V1.5 已提高）；打满 62 杀掉 %zu 个（应为 6）",
           planned, static_cast<int>(pickups.size()), static_cast<double>(xp), static_cast<double>(gold), fullCores);
 }
 
@@ -1139,7 +1143,7 @@ void testInputDefaults() {
                     t.magnetRadius >= 6.0f &&
                     t.magnetRadius <= 8.0f && std::abs(t.collectRadius - 1.8f) < 0.01f &&
                     std::abs(t.lifetime - 45.0f) < 0.01f && prices && shopPrices && t.startGold == 29 &&
-                    t.xpPerCore == 24 && std::abs(t.currencyPerCore - 3.4f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
+                    t.xpPerCore == 40 && std::abs(t.currencyPerCore - 5.0f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
                     std::abs(t.attractSpeed - 14.0f) < 0.01f && t.cardRerollPrices[0] < t.rerollPrices[0];
     check("默认锁定鼠标 + raw motion / 数值表", ok,
           "VNC 模式默认=%s，raw motion=%s，开局生命 120=%s，货币 %d，每核心 %d 经验 / %.1f 货币，磁吸 %.1fm，寿命 %.0fs，商店刷新 5/8/12/18/26/38=%s，三选一 3/4/7/10/15/22=%s",
@@ -1231,16 +1235,23 @@ void testShopReroll() {
           firstPrice, secondPrice, thirdPrice, before - afterFirst, soldReset ? "是" : "否");
 }
 
-// 30. 暂存区入口：商店买武器 / 通用 grant 都只进暂存区，不自动装备或升阶
-void testStashGrant() {
+// 30. 武器获取（V1.5）：空槽直接装备 / 同名升阶 / T3 封顶，不再有暂存区
+void testWeaponAcquire() {
     Fixture f;
     f.game->debugClearSlots();
-    const bool granted = f.game->grantWeapon(WeaponId::Rifle);
-    const bool inStash = f.game->stashCount() == 1 && f.game->stashWeaponId(0) == static_cast<int>(WeaponId::Rifle);
-    const bool noEquip = f.game->weapons().equipped == 0;
-    const bool capped = f.game->grantWeapon(WeaponId::Rifle);   // 第二把进第 2 格，不升阶
+    const AcquireResult r0 = f.game->acquireWeapon(WeaponId::Rifle);
+    const bool equipped = r0 == AcquireResult::Equipped &&
+                          f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
+                          f.game->weapons().slots[0].tier == 0;
+    const AcquireResult r1 = f.game->acquireWeapon(WeaponId::Rifle);
+    const AcquireResult r2 = f.game->acquireWeapon(WeaponId::Rifle);
+    const bool upgraded = r1 == AcquireResult::Upgraded && r2 == AcquireResult::Upgraded &&
+                          f.game->weapons().slots[0].tier == 2 && f.game->weapons().equipped == 1;
+    const AcquireResult r3 = f.game->acquireWeapon(WeaponId::Rifle);
+    const bool capped = r3 == AcquireResult::MaxTier && f.game->weapons().slots[0].tier == 2 &&
+                        f.game->weapons().equipped == 1 && !f.game->replaceOpen();
 
-    // 商店买武器：进暂存区、扣钱、售罄
+    // 商店买武器：直接入槽、扣钱、售罄
     Fixture g;
     g.game->debugClearSlots();
     g.game->debugAddCurrency(600);
@@ -1256,103 +1267,85 @@ void testStashGrant() {
         }
         if (idx < 0) g.game->debugOpenShop();
     }
+    const int incoming = idx >= 0 ? g.game->shopItems()[idx].weaponId : -1;
     const int price = idx >= 0 ? g.game->shopItems()[idx].price : 0;
     const int before = g.game->currency();
     const bool bought = idx >= 0 && g.game->buyShopItem(idx);
-    const bool shopToStash = bought && g.game->stashCount() == 1 && g.game->weapons().equipped == 0;
+    const bool directEquip = bought && g.game->weapons().slots[0].weaponId == incoming && !g.game->replaceOpen();
     const bool charged = g.game->currency() == before - price;
     const bool sold = idx >= 0 && g.game->shopItems()[idx].sold;
 
-    const bool ok = granted && inStash && noEquip && capped && bought && shopToStash && charged && sold;
-    check("获得武器只进暂存区", ok,
-          "grant 进暂存=%s（不自动装备=%s，第二把也进暂存=%s）；商店买武器价格 %d 进暂存=%s 扣钱=%s 售罄=%s",
-          inStash ? "是" : "否", noEquip ? "是" : "否", capped ? "是" : "否", price, shopToStash ? "是" : "否",
-          charged ? "是" : "否", sold ? "是" : "否");
+    const bool ok = equipped && upgraded && capped && bought && directEquip && charged && sold;
+    check("获得武器直接入槽 / 同名升阶 / T3 封顶", ok,
+          "空槽装备=%s，连续同名升到 T%d=%s，T3 再来被拒=%s；商店价 %d 直装空槽=%s 扣钱=%s 售罄=%s",
+          equipped ? "是" : "否", f.game->weapons().slots[0].tier + 1, upgraded ? "是" : "否",
+          capped ? "是" : "否", price, directEquip ? "是" : "否", charged ? "是" : "否", sold ? "是" : "否");
 }
 
-// 30b. 拖拽：空槽装备 / 同名升阶 / T3 满级弹回 / 战斗中只读
-void testStashAttach() {
-    Fixture f;
-    f.game->debugClearSlots();
-    f.game->debugEnableStashEditing(true);
-    f.game->debugSetStash(0, WeaponId::Rifle);
-    const AttachResult equip = f.game->attachWeapon(0, 0);
-    const bool equipped = equip == AttachResult::Ok && f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
-                          f.game->weapons().slots[0].tier == 0 && f.game->stashCount() == 0;
-
-    f.game->debugSetStash(1, WeaponId::Rifle);
-    const AttachResult up1 = f.game->attachWeapon(1, 0);
-    const int tierAfter1 = f.game->weapons().slots[0].tier;
-    f.game->debugSetStash(2, WeaponId::Rifle);
-    const AttachResult up2 = f.game->attachWeapon(2, 0);
-    const int tierAfter2 = f.game->weapons().slots[0].tier;
-
-    f.game->debugSetStash(3, WeaponId::Rifle);
-    const AttachResult maxed = f.game->attachWeapon(3, 0);
-    const bool keptInStash = f.game->stashWeaponId(3) == static_cast<int>(WeaponId::Rifle) &&
-                             f.game->weapons().slots[0].tier == 2;
-
-    // 战斗中（没有商店/三选一）只读
-    Fixture b;
-    b.game->debugClearSlots();
-    b.game->debugSetStash(0, WeaponId::Rifle);
-    const AttachResult locked = b.game->attachWeapon(0, 0);
-    const bool untouched = b.game->weapons().equipped == 0 && b.game->stashCount() == 1;
-
-    const bool ok = equipped && up1 == AttachResult::Upgraded && tierAfter1 == 1 &&
-                    up2 == AttachResult::Upgraded && tierAfter2 == 2 && maxed == AttachResult::MaxTier &&
-                    keptInStash && locked == AttachResult::Locked && untouched;
-    check("拖拽升阶 / 满级 / 战斗中只读", ok,
-          "空槽装备=%s，同名 T1→T2=%d→T%d，再升 T%d，T3 再拖被拒=%s 留在暂存=%s；战斗中 attach=%s 不改槽=%s",
-          equipped ? "是" : "否", up1 == AttachResult::Upgraded ? 1 : 0, tierAfter1, tierAfter2,
-          maxed == AttachResult::MaxTier ? "是" : "否", keptInStash ? "是" : "否",
-          locked == AttachResult::Locked ? "锁定" : "放行", untouched ? "是" : "否");
-}
-
-// 30c. 异名槽：弹确认 → 确认替换并返还 30% / 取消不变、武器弹回
-void testStashConfirm() {
+// 30b. 满槽替换：弹确认框 → 选择出售被替换的武器 / 直接替换 / 取消
+void testReplaceFlow() {
+    // 1) 替换并出售
     Fixture f;
     f.game->debugClearSlots();
     f.game->debugEquipWeapon(0, WeaponId::Pistol, 0);
-    f.game->debugEnableStashEditing(true);
-    f.game->debugSetStash(0, WeaponId::Rifle);
+    f.game->debugEquipWeapon(1, WeaponId::Shotgun, 0);
+    f.game->debugEquipWeapon(2, WeaponId::Laser, 0);
+    f.game->debugEquipWeapon(3, WeaponId::Blade, 0);
+    f.game->debugEquipWeapon(4, WeaponId::Grenade, 0);
+    f.game->debugEquipWeapon(5, WeaponId::Tesla, 1);
+    const bool full = f.game->weapons().equipped == kMaxSlots;
+
     const int before = f.game->currency();
-    const AttachResult r = f.game->attachWeapon(0, 0);
-    const bool needsConfirm = r == AttachResult::NeedsConfirm && f.game->replaceOpen();
+    const AcquireResult r = f.game->acquireWeapon(WeaponId::Drone);
+    const bool needsConfirm = r == AcquireResult::NeedsReplace && f.game->replaceOpen();
+    const int targetSlot = f.game->pendingTargetSlot();
+    const int replacedId = f.game->pendingReplacedWeaponId();
     const int refundShown = f.game->pendingRefund();
-    f.game->confirmStashReplace(true);
-    const bool replaced = f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
-                          f.game->weapons().slots[0].tier == 0;
-    const int refund = f.game->currency() - before;
-    // 返还 = 基准价 × 节点缩放 × 30%（第 1 店 weapon 30 → 9）
-    const int expect = std::max(1, static_cast<int>(std::floor(static_cast<float>(priceOfWeapon(1, 0.0f)) * 0.30f)));
-    const bool refundOk = refund == expect && refundShown == expect;
-    const bool stashCleared = f.game->stashCount() == 0;
+    f.game->chooseReplacement(static_cast<int>(ReplaceChoice::Sell));
+    const bool installed = targetSlot >= 0 && targetSlot < kMaxSlots &&
+                           f.game->weapons().slots[targetSlot].weaponId == static_cast<int>(WeaponId::Drone);
+    const int gained = f.game->currency() - before;
+    const bool soldOk = refundShown > 0 && gained == refundShown && !f.game->replaceOpen();
 
-    // 取消：槽位不变、武器留在暂存区、不返还
-    f.game->debugSetStash(1, WeaponId::Shotgun);
-    const AttachResult r2 = f.game->attachWeapon(1, 0);
-    const int c0 = f.game->currency();
-    f.game->confirmStashReplace(false);
-    const bool kept = r2 == AttachResult::NeedsConfirm &&
-                      f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
-                      f.game->stashWeaponId(1) == static_cast<int>(WeaponId::Shotgun) && f.game->currency() == c0;
+    // 2) 直接替换（不出售）：槽位换成新枪，货币不变
+    Fixture k;
+    k.game->debugClearSlots();
+    for (int i = 0; i < kMaxSlots; ++i) k.game->debugEquipWeapon(i, WeaponId::Rifle, 0);
+    const int before2 = k.game->currency();
+    const AcquireResult r2 = k.game->acquireWeapon(WeaponId::Shotgun);
+    const bool opened2 = r2 == AcquireResult::NeedsReplace && k.game->replaceOpen();
+    const int slot2 = k.game->pendingTargetSlot();
+    k.game->chooseReplacement(static_cast<int>(ReplaceChoice::Keep));
+    const bool installed2 = slot2 >= 0 && k.game->weapons().slots[slot2].weaponId == static_cast<int>(WeaponId::Shotgun);
+    const bool noRefund = k.game->currency() == before2;
 
-    const bool ok = needsConfirm && replaced && refundOk && stashCleared && kept;
-    check("异名确认 / 分解返还 30%", ok,
-          "弹确认=%s，确认后换成步枪=%s，返还 %d（期望 %d），暂存清空=%s；取消后槽位不变且武器弹回=%s",
-          needsConfirm ? "是" : "否", replaced ? "是" : "否", refund, expect, stashCleared ? "是" : "否",
-          kept ? "是" : "否");
+    // 3) 取消：槽位完全不变、不返还
+    Fixture c;
+    c.game->debugClearSlots();
+    for (int i = 0; i < kMaxSlots; ++i) c.game->debugEquipWeapon(i, WeaponId::Rifle, 0);
+    const int before3 = c.game->currency();
+    int snapshot[kMaxSlots];
+    for (int i = 0; i < kMaxSlots; ++i) snapshot[i] = c.game->weapons().slots[i].weaponId;
+    const AcquireResult r3 = c.game->acquireWeapon(WeaponId::Tesla);
+    const bool opened3 = r3 == AcquireResult::NeedsReplace && c.game->replaceOpen();
+    c.game->cancelReplacement();
+    bool unchanged = true;
+    for (int i = 0; i < kMaxSlots; ++i) unchanged = unchanged && c.game->weapons().slots[i].weaponId == snapshot[i];
+    const bool noRefund3 = c.game->currency() == before3 && !c.game->replaceOpen();
+
+    const bool ok = full && needsConfirm && installed && soldOk && opened2 && installed2 && noRefund && opened3 &&
+                    unchanged && noRefund3;
+    check("满槽替换：出售被替换武器 / 不出售 / 取消", ok,
+          "满 6 槽=%s，替换确认=%s（目标槽 %d，被换武器 id %d），出售返还 %d=%s；不出售不返还=%s；取消槽位不变=%s",
+          full ? "是" : "否", needsConfirm ? "是" : "否", targetSlot, replacedId, refundShown, soldOk ? "是" : "否",
+          noRefund ? "是" : "否", unchanged ? "是" : "否");
 }
 
-// 30d. 暂存满：购买置灰不扣款；双击整理按"空槽→同名升阶→替换最弱"
-void testStashFullAndArrange() {
+// 30c. 商店买武器遇满槽：取消替换要退款并恢复货架
+void testShopReplaceCancel() {
     Fixture f;
     f.game->debugClearSlots();
-    for (int i = 0; i < kStashSlots; ++i) f.game->debugSetStash(i, WeaponId::Pistol);
-    const bool full = f.game->stashFull() && f.game->stashCount() == kStashSlots;
-    const bool rejectGrant = !f.game->grantWeapon(WeaponId::Rifle);
-
+    for (int i = 0; i < kMaxSlots; ++i) f.game->debugEquipWeapon(i, i == 0 ? WeaponId::Pistol : WeaponId::Rifle, 0);
     f.game->debugAddCurrency(600);
     f.game->debugOpenShop();
     int idx = -1;
@@ -1366,47 +1359,42 @@ void testStashFullAndArrange() {
         }
         if (idx < 0) f.game->debugOpenShop();
     }
+    const int price = idx >= 0 ? f.game->shopItems()[idx].price : 0;
     const int before = f.game->currency();
-    const bool denied = idx >= 0 && !f.game->buyShopItem(idx);
-    const bool notCharged = f.game->currency() == before && (idx < 0 || !f.game->shopItems()[idx].sold);
+    const bool bought = idx >= 0 && f.game->buyShopItem(idx);
+    const bool opened = bought && f.game->replaceOpen();
+    const bool chargedOnBuy = f.game->currency() == before - price;
+    f.game->cancelReplacement();
+    const bool refunded = f.game->currency() == before;
+    const bool shelfRestored = idx >= 0 && !f.game->shopItems()[idx].sold;
 
-    // 双击整理：6 把手枪 → 1 槽装备 T1 + 2 次升到 T3，剩 3 把留在暂存区
-    f.game->autoArrangeStash();
-    const int equipped = f.game->weapons().equipped;
-    const int tier = f.game->weapons().slots[0].tier;
-    const int left = f.game->stashCount();
-    // 6 把同名手枪：槽 0 升到 T3，再装槽 1 并升到 T3，暂存清空
-    const bool arranged = equipped == 2 && tier == 2 && left == 0 && f.game->weapons().slots[1].tier == 2;
-
-    const bool ok = full && rejectGrant && denied && notCharged && arranged;
-    check("暂存满置灰 / 双击整理", ok,
-          "满 6 格=%s，再 grant 被拒=%s，商店武器购买被拒=%s 不扣款=%s；整理后装备 %d 槽 T%d，暂存剩 %d 把",
-          full ? "是" : "否", rejectGrant ? "是" : "否", denied ? "是" : "否", notCharged ? "是" : "否",
-          equipped, tier + 1, left);
+    const bool ok = bought && opened && chargedOnBuy && refunded && shelfRestored;
+    check("商店满槽购买：取消替换退款恢复货架", ok, "购买后弹替换=%s，先扣 %d 货币=%s，取消退款=%s，货架恢复=%s",
+          opened ? "是" : "否", price, chargedOnBuy ? "是" : "否", refunded ? "是" : "否",
+          shelfRestored ? "是" : "否");
 }
 
-// 31. 确认框输入优先级：商店仍开着时，1/0 必须先给确认框
+// 31. 确认框输入优先级：商店仍开着时，1/2/0 必须先给确认框
 void testReplaceInputPriority() {
     Fixture f;
     f.game->debugClearSlots();
-    f.game->debugEquipWeapon(0, WeaponId::Pistol, 0);
+    for (int i = 0; i < kMaxSlots; ++i) f.game->debugEquipWeapon(i, WeaponId::Pistol, 0);
     f.game->debugAddCurrency(300);
     f.game->debugOpenShop();
-    f.game->debugEnableStashEditing(true);
-    f.game->debugSetStash(0, WeaponId::Rifle);
-    f.game->attachWeapon(0, 0);
+    f.game->acquireWeapon(WeaponId::Rifle);
     const bool opened = f.game->replaceOpen() && f.game->shopOpen();
 
+    const int target = f.game->pendingTargetSlot();
     GameInput gi;
-    gi.replaceSlot = 1;        // 确认
+    gi.replaceSlot = 1;        // 替换并出售
     gi.shopBuy = 0;            // 同时给商店输入，验证优先级
     f.game->update(kDt, gi);
-    const bool installed = f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle);
+    const bool installed = target >= 0 && f.game->weapons().slots[target].weaponId == static_cast<int>(WeaponId::Rifle);
     const bool closed = !f.game->replaceOpen();
     const bool shopUntouched = !f.game->shopItems()[0].sold;
 
     const bool ok = opened && installed && closed && shopUntouched;
-    check("确认框输入优先级", ok, "商店仍开时按 1 确认=%s，未误买商品=%s", installed ? "是" : "否",
+    check("确认框输入优先级", ok, "商店仍开时按 1 替换=%s，未误买商品=%s", installed ? "是" : "否",
           shopUntouched ? "是" : "否");
 }
 
@@ -1599,7 +1587,7 @@ void testRunPurchasePower() {
         for (int node = 0; node < 18; ++node) {
             const int cores = static_cast<int>(std::floor(static_cast<double>(nodeCoreDrops(node)) *
                                                           static_cast<double>(economyTuning().coreCollectRate)));
-            const int gold = static_cast<int>(std::lround(static_cast<double>(cores) * 3.4));
+            const int gold = static_cast<int>(std::lround(static_cast<double>(cores) * economyTuning().currencyPerCore));
             f.game->debugAddCurrency(gold);
             totalGold += gold;
             f.game->debugStartRoom(node);
@@ -1625,9 +1613,8 @@ void testRunPurchasePower() {
         }
     }
     const float buys = static_cast<float>(totalBuys) / static_cast<float>(samples);
-    // GDD v1.0 原型 16.9 次；本引擎按「贪心连买（价格升序）+ 每店 4 格 + 实收核心」实测略高，
-    // 差异留给 GDD v1.1 校准，这里只卡 16–21 的合理带并在报告里写明偏差。
-    const bool ok = buys >= 16.0f && buys <= 21.0f;
+    // V1.5 提高了击杀货币（3.4 → 5.0/核心），购买次数随之上移；此处按新经济表的合理带校验。
+    const bool ok = buys >= 22.0f && buys <= 32.0f;
     const double avgPrice = totalBuys > 0 ? static_cast<double>(totalSpent) / static_cast<double>(totalBuys) : 0.0;
     check("单局购买次数（GDD 16.9）", ok,
           "%d 局抽样平均 %.1f 次购买（GDD 16.9；贪心连买口径偏高），单局收入 %.0f、实付均价 %.1f（GDD 隐含 32.3）", samples,
@@ -1655,10 +1642,13 @@ void testItemStacks() {
     const float addCap = f.game->mods().dmgAdd;
     const bool capped = stacks == 10 && std::abs(addCap - 0.70f) < 0.001f;
     // 满层不再进池
+    // 满层道具不再出现在商店货架（升级卡池已不含道具，改走商店验证）
     bool sawCapped = false;
     for (int i = 0; i < 200; ++i) {
-        for (const CardChoice& c : f.game->debugRollCardsNow()) {
-            if (c.def && std::string(c.def->id) == "i_dmg") sawCapped = true;
+        f.game->debugOpenShop();
+        for (int k = 0; k < 4; ++k) {
+            const ShopItem& it = f.game->shopItems()[k];
+            if (it.kind == ShopItemKind::Item && it.def && std::string(it.def->id) == "i_dmg") sawCapped = true;
         }
     }
     // 不同道具叠加仍是加法（弹头镀层 10 层 + 燃烧涂层 1 层）
@@ -1771,26 +1761,25 @@ void testDamageNumbers() {
           mergedCount, static_cast<double>(mergedValue), mergedCrit ? "是" : "否", capped, afterLife);
 }
 
-// 40. 血条计时：普通怪受击 3s、之后隐藏；盾卫/精英常显靠类型判断
+// 40. 血条规则（V1.5）：普通小怪不显示血条，只有精英与首领显示
 void testHpBarTimers() {
+    const bool gruntHidden = !showsHealthBar(EnemyType::Grunt) && !showsHealthBar(EnemyType::Shooter) &&
+                             !showsHealthBar(EnemyType::Bomber) && !showsHealthBar(EnemyType::Shield);
+    const bool specialShown = showsHealthBar(EnemyType::Elite) && showsHealthBar(EnemyType::Boss);
+
     Fixture f;
     f.soloWeapon(WeaponId::Rifle);
     f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
-    f.game->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(0.0f, 0.0f, -1.0f));
-
+    f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, -1.0f));
     GameInput gi;
     gi.fire = true;
     gi.autoAim = true;
     for (int i = 0; i < 8; ++i) f.game->update(kDt, gi);
-    const float timerAfterHit = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hpBarTimer;
+    const bool gruntStillHidden = f.game->enemies().empty() || !showsHealthBar(f.game->enemies()[0].type);
 
-    gi.fire = false;
-    for (int i = 0; i < 200; ++i) f.game->update(kDt, GameInput{});
-    const float timerLater = f.game->enemies().empty() ? 0.0f : f.game->enemies()[0].hpBarTimer;
-
-    const bool ok = timerAfterHit > 2.8f && timerAfterHit <= 3.0f && timerLater <= 0.0f;
-    check("受击血条 3s", ok, "命中后计时 %.2fs，3.3s 后 %.2fs（≤0 即隐藏）", static_cast<double>(timerAfterHit),
-          static_cast<double>(timerLater));
+    const bool ok = gruntHidden && specialShown && gruntStillHidden;
+    check("血条只给精英/首领", ok, "小怪(步兵/射手/自爆/盾卫)隐藏=%s，精英+首领显示=%s，受击小怪仍隐藏=%s",
+          gruntHidden ? "是" : "否", specialShown ? "是" : "否", gruntStillHidden ? "是" : "否");
 }
 
 // 41. 榴弹 T3 二段爆：0.35s 后在同点再炸一次
@@ -1843,10 +1832,42 @@ void testBossPhases() {
         return std::clamp(static_cast<int>(std::ceil(ratio * 3.0f)), 1, 3);
     };
     const bool stages = stage(1.0f) == 3 && stage(0.66f) == 2 && stage(0.33f) == 1;
-    const bool ok = hpOk && capOk && stages;
-    check("首领 30000 血 / 三阶段", ok, "首领血量 %.0f，同屏 %d、预算 %d、预留名额 %d；满血阶段 %d、2/3 阶段 %d、1/3 阶段 %d",
+
+    // V1.5：层末节点（第 6 关）在最后一波多刷 1 只 Boss，血量按层缩放
+    Fixture g;
+    g.game->debugEnableRooms(true);
+    g.game->debugClearSlots();
+    g.game->debugStartRoom(5);
+    const bool noBossAtStart = std::none_of(g.game->enemies().begin(), g.game->enemies().end(),
+                                            [](const Enemy& e) { return e.alive && e.type == EnemyType::Boss; });
+    int guard = 0;
+    float midBossHp = 0.0f;
+    while (guard++ < 8000 && midBossHp <= 0.0f) {
+        if (g.game->cardOpen()) {
+            g.game->chooseCard(0);
+            continue;
+        }
+        if (g.game->replaceOpen()) {
+            g.game->chooseReplacement(1);
+            continue;
+        }
+        if (g.game->shopOpen()) break;
+        g.game->debugKillAll();
+        g.game->debugCollectPickups();
+        g.game->update(0.1f, GameInput{});
+        for (const Enemy& e : g.game->enemies()) {
+            if (e.alive && e.type == EnemyType::Boss) midBossHp = e.maxHp;
+        }
+    }
+    const bool midBossOk = noBossAtStart && midBossHp > 1000.0f && midBossHp < 30000.0f;
+
+    const bool ok = hpOk && capOk && stages && midBossOk;
+    check("首领 30000 血 / 三阶段 / 层末 Boss", ok,
+          "最终首领血量 %.0f，同屏 %d、预算 %d、预留名额 %d；满血阶段 %d、2/3 阶段 %d、1/3 阶段 %d；"
+          "第 6 关开场无 Boss=%s，最后一波 Boss 血量 %.0f",
           boss ? static_cast<double>(boss->maxHp) : 0.0, f.game->enemiesAlive(), f.game->enemiesTotal(),
-          f.game->specialSpawnCap(), stage(1.0f), stage(0.66f), stage(0.33f));
+          f.game->specialSpawnCap(), stage(1.0f), stage(0.66f), stage(0.33f), noBossAtStart ? "是" : "否",
+          static_cast<double>(midBossHp));
 }
 
 // 43. 电磁麻痹 / 振动刀回能（三阶机制真的生效）
@@ -1936,7 +1957,7 @@ void testPriceTable() {
                            t.rerollPrices[3] == 18 && t.rerollPrices[4] == 26 && t.rerollPrices[5] == 38;
     const bool cardOk = t.cardRerollPrices[0] == 3 && t.cardRerollPrices[1] == 4 && t.cardRerollPrices[2] == 7 &&
                         t.cardRerollPrices[3] == 10 && t.cardRerollPrices[4] == 15 && t.cardRerollPrices[5] == 22;
-    const bool economy = t.startGold == 29 && t.xpPerCore == 24 && std::abs(t.currencyPerCore - 3.4f) < 0.001f &&
+    const bool economy = t.startGold == 29 && t.xpPerCore == 40 && std::abs(t.currencyPerCore - 5.0f) < 0.001f &&
                          std::abs(GameParams{}.xpBase - 170.0f) < 0.01f && std::abs(GameParams{}.xpPerLevel - 20.0f) < 0.01f;
     const bool ok = base && growth && rerollOk && cardOk && economy;
     check("价格 / 刷新 / 经验表", ok,
@@ -1947,22 +1968,22 @@ void testPriceTable() {
           static_cast<double>(GameParams{}.xpPerLevel));
 }
 
-// 46. 暂存区剩余武器在换节点时不折货币（用户拍板）
+// 46. 换节点不折货币 / 武器槽保持不变（V1.5 无暂存区）
 void testStashNotConverted() {
     Fixture f;
     f.game->debugEnableRooms(true);
     f.game->debugStartRoom(0);
-    f.game->debugSetStash(0, WeaponId::Rifle);
-    f.game->debugSetStash(1, WeaponId::Shotgun);
+    f.game->debugClearSlots();
+    f.game->acquireWeapon(WeaponId::Rifle);
+    f.game->acquireWeapon(WeaponId::Shotgun);
     const int before = f.game->currency();
-    const int stashBefore = f.game->stashCount();
+    const int slotsBefore = f.game->weapons().equipped;
     f.game->debugStartRoom(1);
-    const int after = f.game->currency();
-    const bool kept = f.game->stashCount() == stashBefore;
-    const bool noCurrency = after == before;
-    const bool ok = kept && noCurrency && stashBefore == 2;
-    check("暂存武器不折货币", ok, "换节点前 %d 把暂存、货币 %d；换节点后 %d 把、货币 %d（不折算）", stashBefore, before,
-          f.game->stashCount(), after);
+    const bool kept = f.game->weapons().equipped == slotsBefore && slotsBefore == 2;
+    const bool noCurrency = f.game->currency() == before;
+    const bool ok = kept && noCurrency;
+    check("换节点不折武器 / 不折货币", ok, "换节点前 %d 把武器、货币 %d；换节点后 %d 把、货币 %d", slotsBefore, before,
+          f.game->weapons().equipped, f.game->currency());
 }
 
 // 47. 降级滞回 + 只在波次边界评估（V1.4.3）：越过阈值关，回到「阈值-滞回」以下才开
@@ -2112,8 +2133,9 @@ void testZoneScreenCap() {
         peakNormalInEliteRoom = std::max(peakNormalInEliteRoom, fe.game->normalEnemiesAlive());
         if (fe.game->specialEnemiesAlive() > 0) eliteSeen = true;
     }
-    const bool specialOk = eliteSeen && fe.game->specialSpawnCap() == 1 && fe.game->normalSpawnCap() == 13 &&
-                           peakNormalInEliteRoom <= 13 && peakEliteRoom <= 14;
+    // V1.5：第 6 关同时有精英 + 层末 Boss，预留名额变 2（普通怪上限 12）
+    const bool specialOk = eliteSeen && fe.game->specialSpawnCap() == 2 && fe.game->normalSpawnCap() == 12 &&
+                           peakNormalInEliteRoom <= 12 && peakEliteRoom <= 14;
 
     const bool ok = defaults && capOk && pauseOk && refillOk && specialOk;
     check("区域同屏上限 / 暂停补怪", ok,
@@ -2231,69 +2253,37 @@ void testHitchProfiler() {
           static_cast<double>(gp.hitchThresholdMs), gp.warmupFrames, gp.degradeHysteresis, gp.spawnPerFrame);
 }
 
-// 53. 暂存区保留阶数（V1.4.4 BUG-1）：商店的「T2」武器拖到空槽仍是 T2，不能降成 T1
+// 53. 阶数保留（V1.5）：商店的「T2」武器直接装到空槽仍是 T2，同名合并取较高阶
 void testStashTierKeepsTier() {
     Fixture f;
     f.game->debugEnableRooms(true);
     f.game->debugStartRoom(0);
-    f.game->debugOpenShop();     // 让暂存区可拖
-    f.game->debugClearSlots();   // 6 槽全空
+    f.game->debugOpenShop();
+    f.game->debugClearSlots();
 
-    const bool granted = f.game->grantWeapon(WeaponId::Rifle, 1);
-    const int stashTier = f.game->stashWeaponTier(0);
-    const AttachResult r1 = f.game->attachWeapon(0, 0);
-    const bool emptyT2 = f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
+    const AcquireResult r1 = f.game->acquireWeapon(WeaponId::Rifle, 1);
+    const bool emptyT2 = r1 == AcquireResult::Equipped &&
+                         f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
                          f.game->weapons().slots[0].tier == 1;
 
-    // 同名 T1 槽 + 暂存区 T2 → 升到 T2
     f.game->debugEquipWeapon(1, WeaponId::Pistol, 0);
-    f.game->grantWeapon(WeaponId::Pistol, 1);
-    const AttachResult r2 = f.game->attachWeapon(0, 1);
-    const bool mergedToT2 = f.game->weapons().slots[1].tier == 1;
+    const AcquireResult r2 = f.game->acquireWeapon(WeaponId::Pistol, 1);
+    const bool mergedToT2 = r2 == AcquireResult::Upgraded && f.game->weapons().slots[1].tier == 1;
 
-    // 同名 T2 槽 + 暂存区 T3 → T3
     f.game->debugEquipWeapon(2, WeaponId::Shotgun, 1);
-    f.game->grantWeapon(WeaponId::Shotgun, 2);
-    const AttachResult r3 = f.game->attachWeapon(0, 2);
-    const bool toT3 = f.game->weapons().slots[2].tier == 2;
+    const AcquireResult r3 = f.game->acquireWeapon(WeaponId::Shotgun, 2);
+    const bool toT3 = r3 == AcquireResult::Upgraded && f.game->weapons().slots[2].tier == 2;
 
-    // T3 再拖 → MaxTier，武器留在暂存区
-    f.game->grantWeapon(WeaponId::Shotgun, 2);
-    const AttachResult r4 = f.game->attachWeapon(0, 2);
-    const bool capped = r4 == AttachResult::MaxTier && f.game->stashCount() == 1;
+    const AcquireResult r4 = f.game->acquireWeapon(WeaponId::Shotgun, 2);
+    const bool capped = r4 == AcquireResult::MaxTier && f.game->weapons().slots[2].tier == 2 && !f.game->replaceOpen();
 
-    const bool ok = granted && stashTier == 1 && r1 == AttachResult::Ok && emptyT2 &&
-                    r2 == AttachResult::Upgraded && mergedToT2 && r3 == AttachResult::Upgraded && toT3 && capped;
-    check("暂存区保留阶数（T2 不降 T1）", ok,
-          "T2 进暂存 tier=%d；拖空槽后槽位 T%d（原 bug 会变 T1）；同名 T1+T2 → T%d；T2+T3 → T%d；T3 再拖=%s 留暂存=%d 把",
-          stashTier + 1, f.game->weapons().slots[0].tier + 1, f.game->weapons().slots[1].tier + 1,
-          f.game->weapons().slots[2].tier + 1, r4 == AttachResult::MaxTier ? "拒绝" : "接受",
-          f.game->stashCount());
+    const bool ok = emptyT2 && mergedToT2 && toT3 && capped;
+    check("武器阶数保留（T2 不降 T1）", ok, "T2 装空槽后 T%d；同名 T1+T2 → T%d；T1+T3 → T%d；T3 再来=%s",
+          f.game->weapons().slots[0].tier + 1, f.game->weapons().slots[1].tier + 1,
+          f.game->weapons().slots[2].tier + 1, capped ? "拒绝" : "接受");
 }
 
-// 54. 武器卡/商店带阶数（V1.4.4 BUG-1 另一入口）：升阶卡必须写 tier=1，不能只是改个名字
-void testWeaponCardTier() {
-    Fixture f;
-    f.game->debugClearSlots();
-    f.game->debugEquipWeapon(0, WeaponId::Rifle, 0);   // 已拥有 T1 步枪 → 会出「步枪 T2」卡
-
-    int upgradeCards = 0;
-    int tierOk = 0;
-    for (int i = 0; i < 200; ++i) {
-        const std::vector<CardChoice> cards = f.game->debugRollCardsNow();
-        for (const CardChoice& c : cards) {
-            if (c.kind == CardKind::Weapon && c.action == 1 && c.weaponId == static_cast<int>(WeaponId::Rifle)) {
-                ++upgradeCards;
-                if (c.tier == 1) ++tierOk;
-            }
-        }
-    }
-    const bool ok = upgradeCards > 0 && tierOk == upgradeCards;
-    check("武器升阶卡带阶数", ok, "200 次抽卡命中「步枪 T2」%d 张，其中 tier=1 的 %d 张（要求全部）",
-          upgradeCards, tierOk);
-}
-
-// 55. 分解返还含阶数（V1.4.4 BUG-7）：T1 30% / T2 60% / T3 90%，不再一律按基础价 30%
+// 55. 出售返还含阶数（V1.5）：T1 30% / T2 60% / T3 90%
 void testRefundByTier() {
     Fixture f;
     f.game->debugEnableRooms(true);
@@ -2305,22 +2295,21 @@ void testRefundByTier() {
     const int t2 = f.game->debugRefundValue(static_cast<int>(WeaponId::Pistol), 1);
     const int t3 = f.game->debugRefundValue(static_cast<int>(WeaponId::Pistol), 2);
 
-    // 真实替换路径：槽里 T3 手枪，暂存区步枪 → 弹确认框，返还按 T3 算
-    f.game->debugEquipWeapon(0, WeaponId::Pistol, 2);
-    f.game->grantWeapon(WeaponId::Rifle, 0);
-    const AttachResult r = f.game->attachWeapon(0, 0);
+    // 真实路径：满槽后获得新武器 → 弹替换确认，被替换的是 T3 手枪
+    for (int i = 0; i < kMaxSlots; ++i) f.game->debugEquipWeapon(i, WeaponId::Pistol, 2);
+    const AcquireResult r = f.game->acquireWeapon(WeaponId::Shotgun, 0);
     const int pending = f.game->pendingRefund();
+    const int slot = f.game->pendingTargetSlot();
     const int before = f.game->currency();
-    f.game->confirmStashReplace(true);
+    f.game->chooseReplacement(static_cast<int>(ReplaceChoice::Sell));
     const int gained = f.game->currency() - before;
-    const bool tierKept = f.game->weapons().slots[0].weaponId == static_cast<int>(WeaponId::Rifle) &&
-                          f.game->weapons().slots[0].tier == 0;
+    const bool installed = slot >= 0 && f.game->weapons().slots[slot].weaponId == static_cast<int>(WeaponId::Shotgun);
+    const bool refundOk = pending == t3 && gained == t3;
 
-    const bool ok = base == 9 && t2 == 18 && t3 == 27 && r == AttachResult::NeedsConfirm && pending == t3 &&
-                    gained == t3 && tierKept;
-    check("分解返还按阶数累进", ok,
-          "返还 T1 %d / T2 %d / T3 %d（基础价 %d ×30%%×阶数）；确认框显示 %d，实收 %d，装上的武器 T%d",
-          base, t2, t3, priceOfWeapon(1, 0.0f), pending, gained, f.game->weapons().slots[0].tier + 1);
+    const bool ok = base == 9 && t2 == 18 && t3 == 27 && r == AcquireResult::NeedsReplace && refundOk && installed;
+    check("出售返还按阶数累进", ok,
+          "返还 T1 %d / T2 %d / T3 %d（基础价 %d ×30%%×阶数）；确认框显示 %d，实收 %d，被替换槽装上新枪=%s",
+          base, t2, t3, priceOfWeapon(1, 0.0f), pending, gained, installed ? "是" : "否");
 }
 
 // 56. 商店节点映射（V1.4.4 BUG-4）：首店 = 已过 1 节点 → 普通 16；第 18 店 = 已过 18 节点 → 普通 36
@@ -2357,37 +2346,37 @@ void testShopNodeMapping() {
           1.0 + 0.076 * static_cast<double>(lastPassed < 0 ? 0 : lastPassed));
 }
 
-// 57. 暂存满 / 货币不足的购买反馈（V1.4.4 BUG-2）：不扣钱 + 必须有可见提示
+// 57. 购买反馈（V1.5）：货币不足有提示；满槽购买弹「替换确认」而不是被拒
 void testBlockedPurchaseNotice() {
     Fixture f;
     f.game->debugEnableRooms(true);
     f.game->debugStartRoom(0);
     f.game->debugOpenShop();
-    f.game->debugClearStash();
-    for (int i = 0; i < kStashSlots; ++i) f.game->grantWeapon(WeaponId::Rifle, 0);
+    f.game->debugClearSlots();
+    for (int i = 0; i < kMaxSlots; ++i) f.game->debugEquipWeapon(i, WeaponId::Rifle, 0);
     f.game->debugAddCurrency(500);
     f.game->debugForceShopWeapon(0, WeaponId::Shotgun, 1);   // 模拟「武器 T2」货架
 
     const int before = f.game->currency();
-    const int stashBefore = f.game->stashCount();
     const bool boughtFull = f.game->buyShopItem(0);
     const std::string noticeFull = f.game->noticeText();
     const bool noticeFullOn = f.game->noticeTimer() > 0.0f && !noticeFull.empty();
-    const bool noCharge = f.game->currency() == before && f.game->stashCount() == stashBefore;
+    const bool charged = f.game->currency() == before - f.game->shopItems()[0].price;
+    const bool opened = f.game->replaceOpen();
+    f.game->cancelReplacement();
+    const bool refunded = f.game->currency() == before && !f.game->shopItems()[0].sold;
 
-    // 清出 1 格并把货币花光 → 购买应被拒且提示货币不足
-    f.game->debugClearStash();
-    f.game->grantWeapon(WeaponId::Rifle, 0);
-    f.game->debugForceShopWeapon(1, WeaponId::Shotgun, 0);
+    // 货币花光 → 购买应被拒并提示货币不足
     f.game->debugAddCurrency(-f.game->currency());
-    const bool boughtPoor = f.game->buyShopItem(1);
+    const bool boughtPoor = f.game->buyShopItem(0);
     const std::string noticePoor = f.game->noticeText();
     const bool noticePoorOn = f.game->noticeTimer() > 0.0f && noticePoor.find("货币") != std::string::npos;
 
-    const bool ok = !boughtFull && noticeFullOn && noCharge && !boughtPoor && noticePoorOn;
-    check("购买被拦截有提示", ok, "暂存满：购买=%s 提示「%s」不扣钱=%s；货币 0：购买=%s 提示「%s」",
-          boughtFull ? "成功" : "拒绝", noticeFull.c_str(), noCharge ? "是" : "否",
-          boughtPoor ? "成功" : "拒绝", noticePoor.c_str());
+    const bool ok = boughtFull && noticeFullOn && charged && opened && refunded && !boughtPoor && noticePoorOn;
+    check("购买反馈：满槽弹替换 / 货币不足提示", ok,
+          "满槽：购买=%s 提示「%s」扣款=%s 弹确认=%s 取消退款=%s；货币 0：购买=%s 提示「%s」",
+          boughtFull ? "成功" : "拒绝", noticeFull.c_str(), charged ? "是" : "否", opened ? "是" : "否",
+          refunded ? "是" : "否", boughtPoor ? "成功" : "拒绝", noticePoor.c_str());
 }
 
 int runVerify() {
@@ -2426,10 +2415,9 @@ int runVerify() {
     testPickupExpire();
     testShopBuy();
     testShopReroll();
-    testStashGrant();
-    testStashAttach();
-    testStashConfirm();
-    testStashFullAndArrange();
+    testWeaponAcquire();
+    testReplaceFlow();
+    testShopReplaceCancel();
     testReplaceInputPriority();
     testStashNotConverted();
     testCardReroll();
@@ -2459,7 +2447,6 @@ int runVerify() {
     testFrameCostDamageCap();
     testHitchProfiler();
     testStashTierKeepsTier();
-    testWeaponCardTier();
     testRefundByTier();
     testShopNodeMapping();
     testBlockedPurchaseNotice();

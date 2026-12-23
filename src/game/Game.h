@@ -148,16 +148,14 @@ struct ExplosionFx {
     float life = 0.45f;
 };
 
-// GDD v0.9 §2：获得武器先进 6 格暂存区，拖拽到槽位才装备/升阶
-// V1.4.4：暂存槽要记住阶数（商店/三选一的「T2」武器不能拖成 T1）
-struct StashSlot {
-    int weaponId = -1;   // -1 = 空格
-    int tier = 0;        // 0/1/2 → T1/T2/T3
-    bool occupied() const { return weaponId >= 0; }
-};
+// GDD v0.9 §2 的 6 格暂存区已移除（V1.5）：获得武器直接装备 / 同名升阶 / 满槽替换。
+// 满槽替换时可以选择「出售被替换掉的那把武器」换取返还，或直接替换（不出售）。
 
-// 拖拽到武器槽的结果
-enum class AttachResult { Ok, Upgraded, NeedsConfirm, MaxTier, Locked, Invalid, Empty };
+// 获得武器的结果
+enum class AcquireResult { Equipped, Upgraded, NeedsReplace, MaxTier, Invalid };
+
+// 满槽替换确认框的选择
+enum class ReplaceChoice { Cancel = 0, Sell = 1, Keep = 2 };
 
 // GDD v0.9 §4.3：伤害数字（池化，同目标 100ms 合并，上限 48 / 软渲 24）
 struct DamageNumber {
@@ -212,7 +210,7 @@ struct CardChoice {
     int rarity = 1;
     const CardDef* def = nullptr;   // 道具 / 机制
     int weaponId = -1;              // 武器卡：目标武器
-    int tier = 0;                   // 武器卡：进暂存区的阶数（V1.4.4，商店/卡池的 T2 不能降成 T1）
+    int tier = 0;                   // 武器卡带的阶数（V1.5：直接入槽时保持 T2/T3）
     int action = 0;                 // 0 装填空槽 / 1 升阶 / 2 替换最弱
     int targetSlot = -1;            // 升阶/替换时的槽位提示
     int stackCount = 0;             // 道具：当前层数
@@ -283,28 +281,20 @@ public:
     bool rerollShop();
     void continueAfterShop();
 
-    // —— 暂存区 + 拖拽（GDD v0.9 §2）——
-    const StashSlot* stash() const { return mStash; }
-    int stashCount() const;
-    int stashWeaponId(int index) const;
-    int stashWeaponTier(int index) const;
-    bool stashFull() const;
-    // 只有商店 / 三选一 / 结算 / 死亡暂停时才可拖拽，战斗中只读
-    bool stashEditable() const;
-    bool grantWeapon(WeaponId id, int tier = 0);
-    AttachResult attachWeapon(int stashIndex, int slot);
-    void confirmStashReplace(bool accept);
-    bool autoArrangeStash();   // 返回是否真的整理了东西（V1.4.4：UI 据此给提示）
-    // —— 异名替换确认框 ——
+    // —— 武器获取（V1.5：暂存区已删除，直接入槽 / 升阶 / 满槽替换）——
+    AcquireResult acquireWeapon(WeaponId id, int tier = 0);
+    // —— 满槽替换确认框 ——
     bool replaceOpen() const { return mReplaceOpen; }
     int pendingWeaponId() const { return mPendingWeapon.id; }
     int pendingWeaponTier() const { return mPendingWeapon.tier; }
     int pendingTargetSlot() const { return mPendingWeapon.slot; }
     int pendingRefund() const { return mPendingWeapon.refund; }
-    void chooseReplacement(int slot) { confirmStashReplace(slot >= 0); }
-    void cancelReplacement() { confirmStashReplace(false); }
+    int pendingReplacedWeaponId() const { return mPendingWeapon.replacedId; }
+    // 0 = 取消 / 1 = 替换并出售被替换武器 / 2 = 直接替换（不出售）
+    void chooseReplacement(int choice) { confirmReplace(choice); }
+    void cancelReplacement() { confirmReplace(0); }
 
-    // —— 操作提示（V1.4.4：按键买不了 / 暂存满 / 货币不足时给可见反馈）——
+    // —— 操作提示（V1.4.4：按键买不了 / 货币不足时给可见反馈）——
     const char* noticeText() const { return mNoticeText.c_str(); }
     float noticeTimer() const { return mNoticeTimer; }
     void setNotice(const char* text, float seconds = 1.8f);
@@ -315,7 +305,8 @@ public:
     const char* roomName() const;
     int zone() const { return mZone; }
     bool roomIsElite() const;
-    bool roomIsBoss() const;
+    bool roomIsBoss() const;    // 最终首领房（非精英房 + boss）
+    bool roomHasBoss() const;   // 本节点是否会出现 Boss（含层末 Boss）
     int enemiesAlive() const;
     // 本节点刷怪预算（含精英/首领）；spawnRemaining = 还没刷出来的
     int enemiesTotal() const { return mWaveTotal; }
@@ -389,20 +380,14 @@ public:
     glm::vec3 debugEyePosition() const;
     void clampToRoom();
     // —— V1.4 验证专用 ——
-    void debugSetStash(int index, WeaponId id);
-    void debugSetStashTier(int index, int tier) {
-        if (index >= 0 && index < kStashSlots) mStash[index].tier = std::clamp(tier, 0, kMaxTier - 1);
-    }
-    void debugClearStash();
     void debugSetSpawning(bool enabled) { mSpawningEnabled = enabled; }
     void debugForceRoomEnd() { mSpawnBudget = 0; }
     int debugDamageNumbersAlive() const;
     int debugDamageNumberCap() const { return mDamageNumberMax; }
     int debugRefundValue(int weaponId, int tier) const { return weaponRefundValue(weaponId, tier); }
     int debugShopNodesPassed() const { return shopNodesPassed(); }
-    // V1.4.4 测试用：把某个货架格强制放成武器（含阶数），用于验证「买 T2 / 暂存满」通路
+    // V1.4.4 测试用：把某个货架格强制放成武器（含阶数），用于验证「买 T2 / 满槽替换」通路
     void debugForceShopWeapon(int index, WeaponId id, int tier);
-    void debugEnableStashEditing(bool on) { mStashEditingOverride = on ? 1 : 0; }
     void debugSpawnDamage(int enemyIndex, float value, bool crit) { spawnDamageNumber(enemyIndex, value, crit); }
     // —— V1.4.3 性能验证专用 ——
     void debugEvaluatePerformance() { evaluatePerformance(); }
@@ -477,7 +462,7 @@ private:
     // 货币浮点累计（GDD v0.9：每核心 3.4）→ 取整入账
     void addGold(float amount);
 
-    // 商店 / 暂存区
+    // 商店 / 武器
     void openShop();
     void finalizePurchase(int index);
     void buildShopItems();
@@ -485,6 +470,7 @@ private:
     int shopNodesPassed() const;
     int weaponRefundValue(int weaponId, int tier) const;
     int weakestSlot() const;
+    void confirmReplace(int choice);
 
     // 成长
     void addXp(float amount);
@@ -547,7 +533,6 @@ private:
     int mCoresDropped = 0;                 // 本节点已掉出的核心数
     std::vector<int> mItemStacks;          // 与 passiveItems() 同序的层数
     std::vector<std::string> mOwnedMech;   // 已获得的机制卡（唯一）
-    bool mZoneWeaponOffered = false;       // 本层是否已给过武器卡（每层保底 1 张）
 
     // 商店
     bool mShopOpen = false;
@@ -558,19 +543,20 @@ private:
     int mShopNextRoom = -1;
     bool mShopNextIsBoss = false;
 
-    // 暂存区 + 异名替换确认
-    StashSlot mStash[kStashSlots];
+    // 满槽替换确认（V1.5：被替换的武器可选择出售换返还）
     struct PendingWeapon {
         bool active = false;
-        int id = -1;
+        int id = -1;            // 新武器
         int tier = 0;
-        int stashIndex = -1;
-        int slot = -1;
-        int refund = 0;
+        int slot = -1;          // 被替换的槽
+        int replacedId = -1;    // 被替换的武器 id
+        int refund = 0;         // 出售返还
+        bool fromShop = false;  // 商店购买触发：取消时退款并恢复货架
+        int shopIndex = -1;
+        int shopPrice = 0;
     } mPendingWeapon;
     bool mReplaceOpen = false;
-    int mStashEditingOverride = 0;   // 1 = 强制可拖 / -1 = 强制只读（测试用）
-    std::string mNoticeText;         // V1.4.4：操作提示（暂存满 / 货币不足）
+    std::string mNoticeText;         // V1.4.4：操作提示（货币不足 / 武器槽已满）
     float mNoticeTimer = 0.0f;
 
     // 房间（预算式连续涌入）
@@ -580,6 +566,7 @@ private:
     int mSpawnBudget = 0;        // 还没刷出来的预算
     int mSpawnCap = 14;          // 同屏总上限（按区域，见 GameParams::zoneScreenCap）
     int mSpecialCap = 1;         // 精英/首领预留名额（见 GameParams::zoneSpecialCap）
+    bool mBossPending = false;   // 层末 Boss 还没刷（与最后一波一起登场）
     int mAttackersCap = 4;
     int mBatchRemaining = 0;     // 当前批还没刷出来的数量（V1.4.3：批量分摊到多帧）
     float mSpawnTimer = 0.0f;    // 距离下一批的冷却

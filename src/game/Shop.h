@@ -13,8 +13,9 @@ namespace kese {
 // ============================================================================
 struct EconomyTuning {
     // —— 掉落物「能量核心」 ——
-    int xpPerCore = 24;             // 每个核心经验（GDD v1.0：26 → 24）
-    float currencyPerCore = 3.4f;   // 每个核心货币（v0.9：2.4 → 3.4，浮点累计取整）
+    // V1.5：提高击杀收益（经验 24 → 40，货币 3.4 → 5.0），升级与购物节奏更快
+    int xpPerCore = 40;             // 每个核心经验
+    float currencyPerCore = 5.0f;   // 每个核心货币（浮点累计后取整）
     float magnetRadius = 6.5f;      // 进入这个半径自动吸附
     float collectRadius = 1.8f;     // 收进背包的距离
     float attractSpeed = 14.0f;     // 吸附初速（m/s）
@@ -81,7 +82,7 @@ enum class ShopItemKind { Item, Weapon, Mech, Supply };
 struct ShopItem {
     ShopItemKind kind = ShopItemKind::Item;
     int weaponId = -1;
-    int tier = 0;          // 武器：进暂存区的阶数（V1.4.4：T2 卡不能变成 T1）
+    int tier = 0;          // 武器：货架阶数（V1.5：购买即按此阶入槽）
     const CardDef* def = nullptr;
     int price = 0;
     int rarity = 1;

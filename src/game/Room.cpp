@@ -80,12 +80,37 @@ void pushOutCircle(glm::vec3& p, float radius, const Aabb& box) {
 } // namespace
 
 void Room::rebuild(const GameParams& params) {
+    mSolids.clear();
+    mPieces.clear();
+    mEnemySpawns.clear();
+    mLabScene = params.labScene;
+
+    if (mLabScene) {
+        mLab.build(params);
+        mWidth = mLab.width();
+        mDepth = mLab.depth();
+        mHeight = mLab.height();
+        mLab.collectSolids(mSolids);
+        mPlayerSpawn = mLab.playerSpawn();
+        mEnemySpawns.reserve(static_cast<size_t>(mLab.spawnCount()));
+        for (int i = 0; i < mLab.spawnCount(); ++i) mEnemySpawns.push_back(mLab.spawn(i));
+        mCompareSubject = mLab.compareSubject();
+        // 参考图的氛围光：左前上方的暖橙主光 + 紫色冷暗部
+        mLightDir = glm::normalize(glm::vec3(0.40f, -0.82f, -0.42f));
+        mLightColor = glm::vec3(1.0f, 0.73f, 0.47f);
+        mLightIntensity = 1.10f;
+        mClearColor = glm::vec3(0.05f, 0.032f, 0.065f);
+        return;
+    }
+
+    mLightDir = glm::normalize(glm::vec3(-0.45f, -1.0f, -0.35f));
+    mLightColor = glm::vec3(1.0f, 0.98f, 0.94f);
+    mLightIntensity = 1.15f;
+    mClearColor = glm::vec3(0.07f, 0.08f, 0.09f);
+
     mWidth = glm::clamp(params.roomWidth, 12.0f, 60.0f);
     mDepth = glm::clamp(params.roomDepth, 12.0f, 60.0f);
     mHeight = params.roomHeight;
-
-    mSolids.clear();
-    mPieces.clear();
 
     const float W = mWidth;
     const float D = mDepth;
@@ -143,15 +168,28 @@ void Room::rebuild(const GameParams& params) {
         mPieces.push_back({{0.0f, 0.011f, z}, {W, 0.022f, 0.05f}, gridColor, 0.05f});
     }
 
-    // 出生点 / 出怪点
+    // 出生点 / 出怪点（灰盒：2 个；实验室：4 个）
     mPlayerSpawn = glm::vec3(0.0f, 0.0f, D * 0.5f - 3.0f);
-    mEnemySpawns[0] = glm::vec3(-W * 0.5f + 2.6f, 0.0f, -D * 0.5f + 2.6f);
-    mEnemySpawns[1] = glm::vec3(W * 0.5f - 2.6f, 0.0f, -D * 0.5f + 2.6f);
+    mEnemySpawns = {
+        glm::vec3(-W * 0.5f + 2.6f, 0.0f, -D * 0.5f + 2.6f),
+        glm::vec3(W * 0.5f - 2.6f, 0.0f, -D * 0.5f + 2.6f),
+    };
     mCompareSubject = glm::vec3(0.0f, 1.1f, -D * 0.12f);
 }
 
-void Room::buildRenderObjects(std::vector<RenderObject>& out) const {
-    out.reserve(out.size() + mPieces.size());
+glm::vec3 Room::enemySpawn(int index) const {
+    if (mEnemySpawns.empty()) return glm::vec3(0.0f);
+    const int n = static_cast<int>(mEnemySpawns.size());
+    return mEnemySpawns[static_cast<size_t>(((index % n) + n) % n)];
+}
+
+void Room::buildRenderObjects(std::vector<RenderObject>& opaque, std::vector<RenderObject>& transparent, float time,
+                              const glm::vec3& cameraPos) const {
+    if (mLabScene) {
+        mLab.buildRenderObjects(opaque, transparent, time, cameraPos);
+        return;
+    }
+    opaque.reserve(opaque.size() + mPieces.size());
     for (const RoomPiece& piece : mPieces) {
         glm::mat4 model(1.0f);
         model = glm::translate(model, piece.center);
@@ -162,7 +200,7 @@ void Room::buildRenderObjects(std::vector<RenderObject>& out) const {
         obj.color = piece.color;
         obj.specular = piece.specular;
         obj.castShadow = piece.castShadow;
-        out.push_back(obj);
+        opaque.push_back(obj);
     }
 }
 

@@ -51,6 +51,8 @@ set(KESE_SOURCES
     src/gfx/ShadowMap.cpp
     src/gfx/Pipeline.cpp
     src/game/Room.cpp
+    src/game/AlchemyLab.cpp
+    src/game/AlchemyLabFx.cpp
     src/game/Run.cpp
     src/game/Shop.cpp
     src/game/Weapon.cpp

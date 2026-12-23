@@ -67,8 +67,6 @@ private:
     void drawEnemyBars(Game& game, const GameParams& params, const UiContext& ctx, const ImVec2& screen);
     void drawDamageNumbers(Game& game, const ImVec2& screen);
     void drawBossBar(Game& game, const ImVec2& screen);
-    void drawStashBar(Game& game, const GameParams& params, const UiContext& ctx);
-    void drawStashSlotRow(Game& game, const GameParams& params, float centerX, float y, bool compact);
 
     float mScale = 1.0f;
     int mCardChoice = -1;
@@ -79,17 +77,6 @@ private:
     int mReplaceSlot = -1;
     bool mReplaceCancel = false;
     float mAttrScroll = 0.0f;   // 属性面板滚动位置
-
-    // —— 暂存区拖拽（GDD v0.9 §2）——
-    int mDragStash = -1;        // 正在拖的暂存格
-    int mLastStashClickIndex = -1;   // V1.4.4：双击整理用的上次点击格
-    double mLastStashClickTime = -1.0;
-    float mDropFlash[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    std::string mStashToast;
-    float mStashToastTimer = 0.0f;
-    ImVec2 mSlotRectA[6];
-    ImVec2 mSlotRectB[6];
-    bool mSlotRectValid[6] = {false, false, false, false, false, false};
 };
 
 } // namespace kese

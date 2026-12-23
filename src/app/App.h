@@ -79,6 +79,8 @@ private:
 
     float mRoomWidthCached = 0.0f;
     float mRoomDepthCached = 0.0f;
+    float mRoomHeightCached = 0.0f;
+    bool mLabSceneCached = true;
     glm::vec3 mCeilingCached{-1.0f};
 
     float mFps = 0.0f;

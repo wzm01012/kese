@@ -11,7 +11,6 @@ constexpr int kWeaponCount = static_cast<int>(WeaponId::Count);
 
 constexpr int kMaxSlots = 6;     // 6 个武器槽
 constexpr int kMaxTier = 3;      // T1–T3（B 方案封顶，不再有 T4）
-constexpr int kStashSlots = 6;   // GDD v0.9 §2：6 格暂存区
 extern const float kTierMul[kMaxTier];   // 1.0 / 1.7 / 2.9（累计）
 
 enum class WeaponKind {

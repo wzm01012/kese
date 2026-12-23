@@ -34,7 +34,12 @@ const ZoneDef& zoneDef(int zone) {
     return kZones[std::clamp(zone, 0, 2)];
 }
 
+bool showsHealthBar(EnemyType type) {
+    return type == EnemyType::Elite || type == EnemyType::Boss;
+}
+
 // 19 个节点：3 层 ×（5 普通 + 1 精英）+ 1 首领
+// V1.5：每层最后一个节点（"回合"）多刷一只 Boss（精英房 → 精英 + 层末首领），最终节点仍是熔炉之核。
 // GDD v0.9 §1.3 每节点 budget / batch / gap / atk + 编成权重；同屏上限按层配置在 GameParams
 const std::vector<RoomNode>& roomNodes() {
     static const std::vector<RoomNode> kNodes = {
@@ -45,7 +50,7 @@ const std::vector<RoomNode>& roomNodes() {
          {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}}},
         {0, false, false, "维护通道", 120, 5, 1.4f, 4, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
         {0, false, false, "观测平台", 110, 4, 1.5f, 4, {{EnemyType::Shield, 3}, {EnemyType::Grunt, 7}}},
-        {0, true, false, "样品仓库", 100, 4, 1.8f, 4, {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 4}}},
+        {0, true, true, "样品仓库", 100, 4, 1.8f, 4, {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 4}}},
 
         // —— 第二层 ——
         {1, false, false, "熔渣走廊", 181, 6, 1.3f, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
@@ -55,7 +60,7 @@ const std::vector<RoomNode>& roomNodes() {
          {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 2}, {EnemyType::Bomber, 2}}},
         {1, false, false, "反应堆环", 172, 5, 1.3f, 5,
          {{EnemyType::Shield, 2}, {EnemyType::Grunt, 6}, {EnemyType::Shooter, 2}}},
-        {1, true, false, "熔炉前厅", 142, 5, 1.6f, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
+        {1, true, true, "熔炉前厅", 142, 5, 1.6f, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
 
         // —— 第三层 ——
         {2, false, false, "核心通道", 246, 7, 1.1f, 6, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}},
@@ -237,6 +242,77 @@ const std::vector<CardDef>& mechCards() {
         return v;
     }();
     return kCards;
+}
+
+// V1.5：升级三选一卡池 —— 只有人物属性，不含武器 / 道具 / 机制
+const std::vector<CardDef>& attributeUpgrades() {
+    static const std::vector<CardDef> kAttrs = [] {
+        std::vector<CardDef> v;
+        auto add = [&](const char* id, const char* name, ItemCategory cat, int rarity, const char* desc,
+                       const CardEffect& e) {
+            CardDef d;
+            d.id = id;
+            d.name = name;
+            d.abbr = name;
+            d.kind = CardKind::Attr;
+            d.cat = cat;
+            d.rarity = rarity;
+            d.stackMax = 99;   // 属性无层数上限（只影响本局数值）
+            d.desc = desc;
+            d.effect = e;
+            v.push_back(d);
+        };
+
+        CardEffect e;
+        e = CardEffect{};
+        e.dmgAdd = 0.08f;
+        add("a_dmg", "弹头淬炼", ItemCategory::Attack, 1, "全部武器伤害 +8%", e);
+        e = CardEffect{};
+        e.rateAdd = 0.06f;
+        add("a_rate", "扳机调校", ItemCategory::Attack, 1, "全部武器射速 +6%", e);
+        e = CardEffect{};
+        e.critAdd = 0.05f;
+        add("a_crit", "要害直觉", ItemCategory::Attack, 2, "暴击率 +5%", e);
+        e = CardEffect{};
+        e.critMulAdd = 0.20f;
+        add("a_critmul", "致命一击", ItemCategory::Attack, 2, "暴击倍率 +0.20", e);
+        e = CardEffect{};
+        e.accuracyAdd = 0.05f;
+        add("a_acc", "稳枪训练", ItemCategory::Attack, 1, "命中率 +5%（散布更小）", e);
+        e = CardEffect{};
+        e.eliteAdd = 0.10f;
+        add("a_ap", "破甲技巧", ItemCategory::Attack, 2, "对精英/首领伤害 +10%", e);
+        e = CardEffect{};
+        e.areaAdd = 0.08f;
+        add("a_area", "群体压制", ItemCategory::Attack, 2, "群战伤害 +8%", e);
+
+        e = CardEffect{};
+        e.maxHp = 15.0f;
+        e.healNow = 15.0f;
+        add("a_hp", "体质强化", ItemCategory::Defense, 1, "生命上限 +15 并立即回复 15", e);
+        e = CardEffect{};
+        e.dmgReduce = 0.04f;
+        add("a_armor", "护甲训练", ItemCategory::Defense, 1, "减伤 +4%（上限 50%）", e);
+        e = CardEffect{};
+        e.windowAdd = 0.05f;
+        add("a_window", "预判身法", ItemCategory::Defense, 1, "闪避预警窗口 +0.05s", e);
+        e = CardEffect{};
+        e.shieldMax = 12.0f;
+        add("a_shield", "能量屏障", ItemCategory::Defense, 2, "每房开局 +12 护盾", e);
+
+        e = CardEffect{};
+        e.pickupRange = 0.8f;
+        add("a_magnet", "磁力亲和", ItemCategory::Utility, 1, "拾取范围 +0.8m", e);
+        e = CardEffect{};
+        e.xpAdd = 0.10f;
+        add("a_xp", "战术复盘", ItemCategory::Utility, 1, "经验获取 +10%", e);
+        e = CardEffect{};
+        e.currencyAdd = 0.10f;
+        add("a_gold", "拾荒本能", ItemCategory::Economy, 1, "货币获取 +10%", e);
+
+        return v;
+    }();
+    return kAttrs;
 }
 
 // GDD v0.8 §1.2：槽位恒定 6，不再随等级解锁

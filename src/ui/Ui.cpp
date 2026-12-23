@@ -343,9 +343,6 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             const int col = i % cols;
             const float x = x0 + static_cast<float>(col) * (chipW + gap);
             const float y = y0 + static_cast<float>(row) * (chipH + gap);
-            mSlotRectA[i] = ImVec2(x, y);
-            mSlotRectB[i] = ImVec2(x + chipW, y + chipH);
-            mSlotRectValid[i] = true;
             const WeaponSlot& slot = game.weapons().slots[i];
             const bool active = (i == game.weapons().selected);
             const ImU32 bg = active ? IM_COL32(30, 48, 62, 232)
@@ -474,7 +471,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     {
         char hint[192];
         std::snprintf(hint, sizeof(hint),
-                      "WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · 拖拽暂存区装备/升阶 · Esc 释放鼠标 · F1 参数");
+                      "WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · Esc 释放鼠标 · F1 参数");
         textCentered(dl, ImVec2(center.x, screen.y - 22.0f), IM_COL32(170, 180, 190, 190), hint);
 
         if (game.bannerTimer() > 0.0f) {
@@ -486,8 +483,8 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             textCentered(dl, ImVec2(center.x, screen.y * 0.30f + bsz.y * 0.5f),
                          IM_COL32(255, 205, 120, alpha), game.bannerText());
         }
-        // 注意：操作提示（暂存区已满 / 货币不足 / 只读）必须画在覆盖层之后，
-        // 否则会被商店/三选一的全屏遮罩盖住（V1.4.5 NEW-1），见下方 drawStashBar 之后。
+        // 注意：操作提示（货币不足 / 武器槽已满等）必须画在覆盖层之后，
+        // 否则会被商店/三选一的全屏遮罩盖住（V1.4.5 NEW-1），见 drawCardPanel 之后。
     }
 
     // —— 渲染模式 ——
@@ -540,12 +537,10 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     drawDamageNumbers(game, screen);
     drawBossBar(game, screen);
 
-    // —— 覆盖层：商店 / 异名替换确认 / 三选一（都暂停战斗）——
+    // —— 覆盖层：商店 / 替换确认 / 升级三选一（都暂停战斗）——
     drawShopPanel(game, params, ctx);
     drawReplacePanel(game, ctx);
     drawCardPanel(game, ctx);
-    // 暂存区画在最上层：商店 / 三选一里也能拖拽升阶
-    drawStashBar(game, params, ctx);
 
     // —— 操作提示（最后画：必须在商店/三选一/替换的全屏遮罩之上，V1.4.5 NEW-1）——
     if (game.noticeTimer() > 0.0f && game.noticeText()[0] != '\0') {
@@ -621,8 +616,8 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
 
     char title[160];
     std::snprintf(title, sizeof(title),
-                  "补给站 · 货币 %d · 暂存区 %d/%d    1-4 购买 · R 刷新（%d）· 空格 继续", game.currency(),
-                  game.stashCount(), kStashSlots, game.shopRerollPrice());
+                  "补给站 · 货币 %d · 武器槽 %d/%d    1-4 购买 · R 刷新（%d）· 空格 继续", game.currency(),
+                  game.weapons().equipped, kMaxSlots, game.shopRerollPrice());
     textCentered(dl, ImVec2(x0 + totalW * 0.5f, y0 - 40.0f), IM_COL32(240, 246, 252, 250), title);
 
     const ShopItem* items = game.shopItems();
@@ -648,21 +643,19 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         }
 
         const bool affordable = game.currency() >= it.price;
-        const bool blocked = (it.kind == ShopItemKind::Weapon) && game.stashFull();
-        const bool canBuy = affordable && !blocked;
+        const bool canBuy = affordable;
         const bool overCard = !it.sold && ImGui::IsMouseHoveringRect(a, b, false);
         const bool hovered = overCard && canBuy;
-        // V1.4.5 NEW-2：点置灰卡也要给提示（键盘 1-4 已有提示，鼠标原来静默无反应）
+        // 武器满槽时仍可买：购买后弹「替换确认」（1 出售旧枪 / 2 不出售 / 0 取消并退款）
         if (overCard && ImGui::IsMouseClicked(0)) {
-            if (blocked) game.setNotice("暂存区已满：先拖到武器槽或双击整理，再购买");
-            else if (!affordable) game.setNotice("货币不足：先清理场上的核心再买");
+            if (!affordable) game.setNotice("货币不足：先清理场上的核心再买");
             else mShopBuy = i;
         }
 
         dl->AddRectFilled(a, b, it.sold ? IM_COL32(16, 18, 20, 220)
                                         : (hovered ? IM_COL32(32, 38, 48, 248) : IM_COL32(20, 23, 28, 240)),
                           6.0f);
-        dl->AddRect(a, b, it.sold ? IM_COL32(70, 74, 80, 180) : (blocked ? IM_COL32(96, 88, 64, 200) : accent),
+        dl->AddRect(a, b, it.sold ? IM_COL32(70, 74, 80, 180) : accent,
                     6.0f, 0, hovered ? 3.0f : 2.0f);
         if (!it.sold) dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f), accent, 4.0f);
 
@@ -679,15 +672,12 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         char price[64];
         if (it.sold) {
             std::snprintf(price, sizeof(price), "已售罄");
-        } else if (blocked) {
-            std::snprintf(price, sizeof(price), "暂存区已满");
         } else {
             std::snprintf(price, sizeof(price), "%d 货币", it.price);
         }
         const ImU32 priceColor = it.sold ? IM_COL32(120, 124, 130, 220)
-                                         : (blocked ? IM_COL32(235, 170, 90, 240)
-                                                    : (affordable ? IM_COL32(255, 214, 120, 245)
-                                                                  : IM_COL32(230, 110, 100, 235)));
+                                         : (affordable ? IM_COL32(255, 214, 120, 245)
+                                                       : IM_COL32(230, 110, 100, 235));
         dl->AddText(ImVec2(a.x + 14.0f, b.y - 34.0f), priceColor, price);
 
         char key[16];
@@ -917,24 +907,19 @@ void Ui::drawEnemyBars(Game& game, const GameParams& params, const UiContext& ct
     for (const Enemy& e : game.enemies()) {
         if (!e.alive) continue;
         if (e.type == EnemyType::Boss) continue;   // 首领走顶部大血条
+        if (!showsHealthBar(e.type)) continue;     // V1.5：普通小怪不显示血条
         if (barsDrawn >= barBudget) break;
         const float dist = glm::length(e.pos - cam.position);
         if (dist > 25.0f) continue;
 
-        bool show = (e.type == EnemyType::Elite) || (e.type == EnemyType::Shield) || e.hpBarTimer > 0.0f;
-        if (soft) show = (e.type == EnemyType::Elite) || e.hpBarTimer > 0.0f;   // 软渲：只给受击者/精英
-        if (!show) continue;
         ++barsDrawn;
 
         ImVec2 head;
         if (!projectWorld(cam, e.pos + glm::vec3(0.0f, 2.02f * e.scale, 0.0f), screen.x, screen.y, head)) continue;
 
         const float w = std::clamp(1200.0f / std::max(dist, 1.0f), 22.0f, 140.0f) * e.scale;
-        const float h = (e.type == EnemyType::Elite) ? 5.0f : (e.type == EnemyType::Shield ? 3.0f : 2.0f);
-        float alpha = 1.0f;
-        if (e.type != EnemyType::Elite && e.type != EnemyType::Shield && e.hpBarTimer < 0.4f) {
-            alpha = std::clamp(e.hpBarTimer / 0.4f, 0.0f, 1.0f);
-        }
+        const float h = 5.0f;
+        const float alpha = 1.0f;
         const float ratio = std::clamp(e.maxHp > 0.0f ? e.hp / e.maxHp : 0.0f, 0.0f, 1.0f);
         const int a = static_cast<int>(235.0f * alpha);
         const ImVec2 a0(head.x - w * 0.5f, head.y);
@@ -952,23 +937,13 @@ void Ui::drawEnemyBars(Game& game, const GameParams& params, const UiContext& ct
         if (ratio > 0.0f) {
             dl->AddRectFilled(a0, ImVec2(a0.x + w * ratio, a1.y), fill, 1.0f);
         }
-        // 盾卫：每 25% 分段
-        if (e.type == EnemyType::Shield) {
-            for (int s = 1; s < 4; ++s) {
-                const float x = a0.x + w * (0.25f * static_cast<float>(s));
-                dl->AddLine(ImVec2(x, a0.y), ImVec2(x, a1.y), IM_COL32(10, 14, 20, static_cast<int>(220 * alpha)),
-                            1.0f);
-            }
-        }
         // 精英：金色描边 + 名字
-        if (e.type == EnemyType::Elite) {
-            dl->AddRect(ImVec2(a0.x - 2.0f, a0.y - 2.0f), ImVec2(a1.x + 2.0f, a1.y + 2.0f),
-                        IM_COL32(240, 200, 110, static_cast<int>(235 * alpha)), 2.0f, 0, 1.4f);
-            const char* name = "守卫者";
-            const ImVec2 nsz = ImGui::CalcTextSize(name);
-            textWithShadow(dl, ImVec2(head.x - nsz.x * 0.5f, a0.y - 22.0f),
-                           IM_COL32(250, 224, 150, static_cast<int>(240 * alpha)), name);
-        }
+        dl->AddRect(ImVec2(a0.x - 2.0f, a0.y - 2.0f), ImVec2(a1.x + 2.0f, a1.y + 2.0f),
+                    IM_COL32(240, 200, 110, static_cast<int>(235 * alpha)), 2.0f, 0, 1.4f);
+        const char* name = "守卫者";
+        const ImVec2 nsz = ImGui::CalcTextSize(name);
+        textWithShadow(dl, ImVec2(head.x - nsz.x * 0.5f, a0.y - 22.0f),
+                       IM_COL32(250, 224, 150, static_cast<int>(240 * alpha)), name);
         if (e.markTimer > 0.0f) {
             dl->AddText(ImVec2(a1.x + 4.0f, a0.y - 6.0f), IM_COL32(140, 255, 190, 240), "标");
         }
@@ -1031,241 +1006,14 @@ void Ui::drawBossBar(Game& game, const ImVec2& screen) {
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(250, 200, 120, 235), 2.0f, 0, 1.6f);
     char label[96];
     const int bossStage = std::clamp(static_cast<int>(std::ceil(ratio * 3.0f)), 1, 3);
-    std::snprintf(label, sizeof(label), "熔炉之核 · 阶段 %d/3 · %.0f%%", bossStage,
+    std::snprintf(label, sizeof(label), "%s · 阶段 %d/3 · %.0f%%",
+                  game.roomIsBoss() ? "熔炉之核" : "层末首领", bossStage,
                   static_cast<double>(ratio * 100.0f));
     const ImVec2 sz = ImGui::CalcTextSize(label);
     textWithShadow(dl, ImVec2(screen.x * 0.5f - sz.x * 0.5f, y0 - 24.0f), IM_COL32(250, 220, 180, 240), label);
 }
 
-// 紧凑武器槽目标行（商店/三选一里也能拖拽，覆盖层之上）
-void Ui::drawStashSlotRow(Game& game, const GameParams& params, float centerX, float y, bool compact) {
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    const float chipW = compact ? 120.0f : 118.0f;
-    const float chipH = 30.0f;
-    const float gap = 8.0f;
-    const float totalW = chipW * static_cast<float>(kMaxSlots) + gap * static_cast<float>(kMaxSlots - 1);
-    const float x0 = centerX - totalW * 0.5f;
-    for (int i = 0; i < kMaxSlots; ++i) {
-        const WeaponSlot& slot = game.weapons().slots[i];
-        const float x = x0 + static_cast<float>(i) * (chipW + gap);
-        const ImVec2 a(x, y);
-        const ImVec2 b(x + chipW, y + chipH);
-        const WeaponDef d = slot.occupied() ? weaponDefAt(static_cast<WeaponId>(slot.weaponId), slot.tier, params)
-                                           : WeaponDef{};
-        const bool dangling = mDragStash >= 0;
-        const bool hovered = dangling && ImGui::IsMouseHoveringRect(a, b, false);
-        dl->AddRectFilled(a, b, hovered ? IM_COL32(30, 52, 40, 245) : IM_COL32(14, 17, 22, 235), 3.0f);
-        dl->AddRect(a, b, hovered ? IM_COL32(140, 235, 170, 245) : IM_COL32(80, 92, 108, 190), 3.0f, 0,
-                    hovered ? 2.4f : 1.0f);
-        char label[64];
-        if (!slot.occupied()) {
-            std::snprintf(label, sizeof(label), "%d 空槽", i + 1);
-        } else {
-            std::snprintf(label, sizeof(label), "%d %s T%d", i + 1, d.name, slot.tier + 1);
-        }
-        dl->AddText(ImVec2(a.x + 8.0f, a.y + 6.0f),
-                    slot.tier >= kMaxTier - 1 && slot.occupied() ? IM_COL32(255, 214, 120, 245)
-                                                                 : IM_COL32(214, 226, 238, 235),
-                    label);
-        mSlotRectA[i] = a;
-        mSlotRectB[i] = b;
-        mSlotRectValid[i] = true;
-    }
-}
-
-// 6 格暂存区（GDD v0.9 §2）：拖到槽位升阶/装备，双击整理，Esc 取消
-void Ui::drawStashBar(Game& game, const GameParams& params, const UiContext& ctx) {
-    (void)ctx;
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    const ImVec2 screen = ImGui::GetIO().DisplaySize;
-    const bool overlayOpen = game.shopOpen() || game.cardOpen() || game.replaceOpen();
-    const bool editable = game.stashEditable();
-
-    const float cellW = 78.0f;
-    const float cellH = 32.0f;
-    const float gap = 6.0f;
-    const float totalW = cellW * static_cast<float>(kStashSlots) + gap * static_cast<float>(kStashSlots - 1);
-    const float x0 = screen.x * 0.5f - totalW * 0.5f;
-    const float y0 = screen.y - (overlayOpen ? 104.0f : 206.0f);
-
-    if (overlayOpen) {
-        // 覆盖层之上补一行武器槽，作为拖放目标
-        drawStashSlotRow(game, params, screen.x * 0.5f, y0 - 46.0f, true);
-    }
-
-    dl->AddRectFilled(ImVec2(x0 - 12.0f, y0 - 26.0f), ImVec2(x0 + totalW + 12.0f, y0 + cellH + 10.0f),
-                      IM_COL32(12, 15, 20, 225), 5.0f);
-    dl->AddRect(ImVec2(x0 - 12.0f, y0 - 26.0f), ImVec2(x0 + totalW + 12.0f, y0 + cellH + 10.0f),
-                IM_COL32(70, 96, 120, 190), 5.0f);
-
-    char head[128];
-    std::snprintf(head, sizeof(head), "暂存区 %d/%d · %s", game.stashCount(), kStashSlots,
-                  editable ? (mDragStash >= 0 ? "拖到武器槽：空槽装备 / 同名升阶" : "拖动装备或升阶 · 双击/点整理")
-                           : "战斗中只读（商店/三选一里可拖）");
-    dl->AddText(ImVec2(x0 - 4.0f, y0 - 23.0f), IM_COL32(196, 212, 228, 235), head);
-
-    // V1.4.5 NEW-3：显式「整理」按钮（低帧率下双击不可靠，给一个确定性入口）
-    {
-        const ImVec2 ba(x0 + totalW - 46.0f, y0 - 25.0f);
-        const ImVec2 bb(x0 + totalW + 4.0f, y0 - 6.0f);
-        const bool hover = ImGui::IsMouseHoveringRect(ba, bb, false);
-        dl->AddRectFilled(ba, bb, hover ? IM_COL32(44, 66, 54, 245) : IM_COL32(24, 32, 28, 235), 3.0f);
-        dl->AddRect(ba, bb, hover ? IM_COL32(150, 230, 170, 245) : IM_COL32(86, 112, 96, 210), 3.0f, 0,
-                    hover ? 2.0f : 1.0f);
-        const ImVec2 tsz = ImGui::CalcTextSize("整理");
-        dl->AddText(ImVec2((ba.x + bb.x - tsz.x) * 0.5f, (ba.y + bb.y - tsz.y) * 0.5f),
-                    IM_COL32(206, 236, 212, 245), "整理");
-        if (hover && ImGui::IsMouseClicked(0)) {
-            if (!editable) {
-                mStashToast = "战斗中只读：商店 / 三选一 / 结算时才能整理";
-                mStashToastTimer = 1.8f;
-            } else {
-                const bool changed = game.autoArrangeStash();
-                mStashToast = changed ? "已一键整理暂存区" : "暂存区没有可整理的武器";
-                mStashToastTimer = 1.6f;
-            }
-            mLastStashClickIndex = -1;
-            mDragStash = -1;
-        }
-    }
-
-    for (int i = 0; i < kStashSlots; ++i) {
-        const float x = x0 + static_cast<float>(i) * (cellW + gap);
-        const ImVec2 a(x, y0);
-        const ImVec2 b(x + cellW, y0 + cellH);
-        const int wid = game.stashWeaponId(i);
-        const int wtier = game.stashWeaponTier(i);
-        const bool dragging = (mDragStash == i);
-        const float flash = mDropFlash[i];
-        ImU32 bg = IM_COL32(18, 21, 26, 225);
-        if (wid >= 0) {
-            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), wtier, params);
-            const bool area = d.area;
-            bg = area ? IM_COL32(26, 34, 24, 235) : IM_COL32(24, 28, 36, 235);
-        }
-        if (dragging) bg = IM_COL32(18, 21, 26, 90);
-        if (flash > 0.0f) bg = IM_COL32(220, 235, 245, 220);
-        dl->AddRectFilled(a, b, bg, 3.0f);
-        dl->AddRect(a, b, wid >= 0 ? IM_COL32(120, 180, 220, 210) : IM_COL32(64, 72, 84, 150), 3.0f);
-
-        if (wid < 0) {
-            const char* empty = "空";
-            const ImVec2 sz = ImGui::CalcTextSize(empty);
-            dl->AddText(ImVec2(a.x + (cellW - sz.x) * 0.5f, a.y + 8.0f), IM_COL32(96, 104, 116, 200), empty);
-        } else {
-            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), wtier, params);
-            dl->AddText(ImVec2(a.x + 7.0f, a.y + 3.0f), IM_COL32(235, 242, 248, 240), d.name);
-            char tierLabelText[32];
-            std::snprintf(tierLabelText, sizeof(tierLabelText), "T%d · 拖走", wtier + 1);
-            const ImU32 tierColor = wtier >= kMaxTier - 1 ? IM_COL32(255, 214, 120, 235) : IM_COL32(150, 172, 190, 225);
-            dl->AddText(ImVec2(a.x + 7.0f, a.y + 17.0f), tierColor, tierLabelText);
-        }
-
-        // 拖拽源 / 双击整理（V1.4.4：自己算双击，低帧率下 0.45s 窗口仍然生效）
-        if (ImGui::IsMouseHoveringRect(a, b, false)) {
-            if (wid >= 0 && ImGui::IsMouseClicked(0)) {
-                const double now = ImGui::GetTime();
-                const bool sameCell = (mLastStashClickIndex == i);
-                // V1.4.5 NEW-3：0.45s → 0.60s（18-20 FPS 下物理 0.42s 的双击实测会到 0.459s）
-                const bool doubleClick = editable && sameCell && (now - mLastStashClickTime) <= 0.60;
-                if (doubleClick) {
-                    mLastStashClickIndex = -1;
-                    mLastStashClickTime = now;
-                    const bool changed = game.autoArrangeStash();
-                    mStashToast = changed ? "已一键整理暂存区" : "暂存区没有可整理的武器";
-                    mStashToastTimer = 1.6f;
-                    mDragStash = -1;
-                } else if (editable) {
-                    mLastStashClickIndex = i;
-                    mLastStashClickTime = now;
-                    mDragStash = i;
-                } else {
-                    // V1.4.4：战斗中点击也要有反馈（原来静默无提示）
-                    mLastStashClickIndex = -1;
-                    mStashToast = "战斗中只读：商店 / 三选一 / 结算时才能拖动";
-                    mStashToastTimer = 1.8f;
-                }
-            }
-        }
-    }
-
-    // 拖拽中的幽灵卡片 + 松手判定
-    if (mDragStash >= 0) {
-        const int wid = game.stashWeaponId(mDragStash);
-        if (wid < 0) {
-            mDragStash = -1;
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            mDragStash = -1;
-        } else {
-            const ImVec2 mouse = ImGui::GetIO().MousePos;
-            const int dragTier = game.stashWeaponTier(mDragStash);
-            const WeaponDef d = weaponDefAt(static_cast<WeaponId>(wid), dragTier, params);
-            dl->AddRectFilled(ImVec2(mouse.x + 12.0f, mouse.y - 12.0f),
-                              ImVec2(mouse.x + 132.0f, mouse.y + 16.0f), IM_COL32(30, 38, 48, 235), 3.0f);
-            dl->AddRect(ImVec2(mouse.x + 12.0f, mouse.y - 12.0f),
-                        ImVec2(mouse.x + 132.0f, mouse.y + 16.0f), IM_COL32(150, 220, 250, 235), 3.0f, 0, 1.6f);
-            char ghost[64];
-            std::snprintf(ghost, sizeof(ghost), "%s T%d", d.name, dragTier + 1);
-            dl->AddText(ImVec2(mouse.x + 18.0f, mouse.y - 8.0f), IM_COL32(240, 246, 252, 245), ghost);
-
-            if (ImGui::IsMouseReleased(0)) {
-                int target = -1;
-                for (int s = 0; s < kMaxSlots; ++s) {
-                    if (!mSlotRectValid[s]) continue;
-                    if (ImGui::IsMouseHoveringRect(mSlotRectA[s], mSlotRectB[s], false)) {
-                        target = s;
-                        break;
-                    }
-                }
-                const int from = mDragStash;
-                mDragStash = -1;
-                if (target >= 0) {
-                    const AttachResult r = game.attachWeapon(from, target);
-                    switch (r) {
-                        case AttachResult::Ok:
-                            mStashToast = "已装备";
-                            mDropFlash[from] = 0.12f;
-                            break;
-                        case AttachResult::Upgraded:
-                            mStashToast = "已升阶";
-                            mDropFlash[from] = 0.12f;
-                            break;
-                        case AttachResult::NeedsConfirm:
-                            mStashToast = "异名槽：确认后替换并分解返还（按阶数 30/60/90%）";
-                            break;
-                        case AttachResult::MaxTier:
-                            mStashToast = "该武器已满级（T3）";
-                            break;
-                        case AttachResult::Locked:
-                            mStashToast = "战斗中不能改武器，请在商店/三选一里拖";
-                            break;
-                        default:
-                            break;
-                    }
-                    mStashToastTimer = 1.6f;
-                }
-            }
-        }
-    }
-
-    for (int i = 0; i < kStashSlots; ++i) {
-        if (mDropFlash[i] > 0.0f) mDropFlash[i] = std::max(0.0f, mDropFlash[i] - ImGui::GetIO().DeltaTime);
-    }
-    if (mStashToastTimer > 0.0f) {
-        mStashToastTimer -= ImGui::GetIO().DeltaTime;
-        const int alpha = static_cast<int>(235.0f * std::clamp(mStashToastTimer / 0.5f, 0.0f, 1.0f));
-        const ImVec2 sz = ImGui::CalcTextSize(mStashToast.c_str());
-        // V1.4.5 NEW-4：提示挪到暂存区面板上方，避免压住底部队列槽位文字
-        const float toastY = overlayOpen ? (y0 - 80.0f) : (y0 - 46.0f);
-        const ImVec2 ta(screen.x * 0.5f - sz.x * 0.5f - 10.0f, toastY - 4.0f);
-        const ImVec2 tb(screen.x * 0.5f + sz.x * 0.5f + 10.0f, toastY + sz.y + 4.0f);
-        dl->AddRectFilled(ta, tb, IM_COL32(12, 15, 20, static_cast<int>(alpha * 0.72f)), 3.0f);
-        textWithShadow(dl, ImVec2(screen.x * 0.5f - sz.x * 0.5f, toastY),
-                       IM_COL32(255, 224, 150, alpha), mStashToast.c_str());
-    }
-}
-
-// 异名槽替换确认（GDD v0.9 §2.2）：装 X 会分解 Y，返还 30% 售价；确认才替换
+// 满槽替换确认（V1.5）：替换被选中的武器时，可以选择出售被替换掉的那把武器
 void Ui::drawReplacePanel(Game& game, const UiContext& ctx) {
     (void)ctx;
     if (!game.replaceOpen()) return;
@@ -1289,40 +1037,44 @@ void Ui::drawReplacePanel(Game& game, const UiContext& ctx) {
     }
 
     char title[192];
-    std::snprintf(title, sizeof(title), "槽位 %d 已有 %s：确认替换？", slot + 1, outgoing.name);
-    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 110.0f), IM_COL32(240, 246, 252, 250), title);
+    std::snprintf(title, sizeof(title), "武器槽已满：用 %s T%d 替换槽位 %d 的 %s？", incoming.name, incomingTier + 1,
+                  slot + 1, outgoing.name);
+    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 132.0f), IM_COL32(240, 246, 252, 250), title);
 
     char line[224];
-    std::snprintf(line, sizeof(line), "装备 %s T%d · 分解 %s T%d · 返还 %d 货币（按被分解武器阶数累进 30/60/90%%）",
-                  incoming.name, incomingTier + 1, outgoing.name, slotTier + 1, game.pendingRefund());
-    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 72.0f), IM_COL32(255, 214, 120, 240), line);
-    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 44.0f), IM_COL32(180, 192, 206, 225),
-                 "按 1 确认替换 · 0 或 Esc 取消（取消后武器弹回暂存区）");
+    std::snprintf(line, sizeof(line), "被替换：%s T%d · 出售可返还 %d 货币（按阶数 30/60/90%%）", outgoing.name,
+                  slotTier + 1, game.pendingRefund());
+    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 100.0f), IM_COL32(255, 214, 120, 240), line);
+    textCentered(dl, ImVec2(screen.x * 0.5f, screen.y * 0.5f - 72.0f), IM_COL32(180, 192, 206, 225),
+                 "1 替换并出售被替换武器 · 2 直接替换（不出售）· 0 / Esc 取消");
 
     const float btnW = 190.0f;
-    const float btnH = 44.0f;
-    const ImVec2 okA(screen.x * 0.5f - btnW - 10.0f, screen.y * 0.5f + 4.0f);
-    const ImVec2 okB(okA.x + btnW, okA.y + btnH);
-    const bool okHover = ImGui::IsMouseHoveringRect(okA, okB, false);
-    if (okHover && ImGui::IsMouseClicked(0)) mReplaceSlot = 1;
-    dl->AddRectFilled(okA, okB, okHover ? IM_COL32(46, 66, 40, 248) : IM_COL32(24, 34, 22, 235), 5.0f);
-    dl->AddRect(okA, okB, IM_COL32(150, 225, 160, 235), 5.0f, 0, okHover ? 3.0f : 2.0f);
-    {
-        const char* text = "确认替换  1";
-        const ImVec2 sz = ImGui::CalcTextSize(text);
-        dl->AddText(ImVec2(okA.x + (btnW - sz.x) * 0.5f, okA.y + 12.0f), IM_COL32(226, 246, 230, 245), text);
-    }
-
-    const ImVec2 noA(screen.x * 0.5f + 10.0f, okA.y);
-    const ImVec2 noB(noA.x + btnW, noA.y + btnH);
-    const bool noHover = ImGui::IsMouseHoveringRect(noA, noB, false);
-    if (noHover && ImGui::IsMouseClicked(0)) mReplaceSlot = 0;
-    dl->AddRectFilled(noA, noB, noHover ? IM_COL32(52, 34, 34, 248) : IM_COL32(26, 20, 20, 235), 5.0f);
-    dl->AddRect(noA, noB, IM_COL32(226, 140, 120, 230), 5.0f, 0, noHover ? 3.0f : 2.0f);
-    {
-        const char* text = "取消  0";
-        const ImVec2 sz = ImGui::CalcTextSize(text);
-        dl->AddText(ImVec2(noA.x + (btnW - sz.x) * 0.5f, noA.y + 12.0f), IM_COL32(244, 228, 222, 240), text);
+    const float btnH = 46.0f;
+    const float top = screen.y * 0.5f - 20.0f;
+    struct Btn {
+        const char* text;
+        int choice;
+        ImU32 fill;
+        ImU32 hover;
+        ImU32 border;
+    };
+    const Btn btns[3] = {
+        {"替换并出售  1", 1, IM_COL32(26, 38, 24, 235), IM_COL32(46, 66, 40, 248), IM_COL32(150, 225, 160, 235)},
+        {"直接替换  2", 2, IM_COL32(24, 30, 42, 235), IM_COL32(36, 46, 62, 248), IM_COL32(140, 190, 240, 235)},
+        {"取消  0", 0, IM_COL32(34, 22, 22, 235), IM_COL32(52, 34, 34, 248), IM_COL32(226, 140, 120, 230)},
+    };
+    const float gap = 12.0f;
+    const float totalW = btnW * 3.0f + gap * 2.0f;
+    const float x0 = screen.x * 0.5f - totalW * 0.5f;
+    for (int i = 0; i < 3; ++i) {
+        const ImVec2 a(x0 + static_cast<float>(i) * (btnW + gap), top);
+        const ImVec2 b(a.x + btnW, a.y + btnH);
+        const bool hover = ImGui::IsMouseHoveringRect(a, b, false);
+        if (hover && ImGui::IsMouseClicked(0)) mReplaceSlot = btns[i].choice;
+        dl->AddRectFilled(a, b, hover ? btns[i].hover : btns[i].fill, 5.0f);
+        dl->AddRect(a, b, btns[i].border, 5.0f, 0, hover ? 3.0f : 2.0f);
+        const ImVec2 sz = ImGui::CalcTextSize(btns[i].text);
+        dl->AddText(ImVec2(a.x + (btnW - sz.x) * 0.5f, a.y + 13.0f), IM_COL32(238, 244, 250, 245), btns[i].text);
     }
 }
 
@@ -1346,66 +1098,37 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
     const float y0 = screen.y * 0.5f - cardH * 0.5f + 18.0f;
 
     char title[160];
-    std::snprintf(title, sizeof(title), "升级！LV %d · 货币 %d · 选择一张强化（1 / 2 / 3 或点击）", game.level(),
-                  game.currency());
+    std::snprintf(title, sizeof(title), "升级！LV %d · 货币 %d · 选择一项人物属性强化（1 / 2 / 3 或点击）",
+                  game.level(), game.currency());
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 44.0f), IM_COL32(240, 246, 252, 250), title);
 
     for (int i = 0; i < n; ++i) {
         const CardChoice& card = cards[static_cast<size_t>(i)];
         const ImVec2 a(x0 + static_cast<float>(i) * (cardW + gap), y0);
         const ImVec2 b(a.x + cardW, a.y + cardH);
-        // 武器卡在暂存区满时置灰、不可选（GDD v0.9 §2.2：先腾空）
-        const bool blocked = (card.kind == CardKind::Weapon) && game.stashFull();
-        const bool hovered = !blocked && ImGui::IsMouseHoveringRect(a, b, false);
-        // V1.4.5 NEW-2：点置灰武器卡给提示（与键盘 1/2/3 一致）
-        if (ImGui::IsMouseHoveringRect(a, b, false) && ImGui::IsMouseClicked(0)) {
-            if (blocked) game.setNotice("暂存区已满：先拖到武器槽或双击整理，再选武器卡");
-            else mCardChoice = i;
-        }
+        const bool hovered = ImGui::IsMouseHoveringRect(a, b, false);
+        if (hovered && ImGui::IsMouseClicked(0)) mCardChoice = i;
 
         ImU32 accent = IM_COL32(110, 175, 235, 255);
-        const char* kindName = "道具";
-        if (card.kind == CardKind::Weapon) {
-            accent = IM_COL32(240, 168, 82, 255);
-            kindName = "武器";
-        } else if (card.kind == CardKind::Mech) {
-            accent = IM_COL32(186, 138, 240, 255);
-            kindName = "机制";
-        } else if (card.def) {
+        if (card.def) {
             const glm::ivec3 c = itemCategoryColor(card.def->cat);
             accent = IM_COL32(c.x, c.y, c.z, 255);
         }
 
-        dl->AddRectFilled(a, b, hovered ? IM_COL32(30, 36, 46, 248)
-                                        : (blocked ? IM_COL32(20, 20, 20, 220) : IM_COL32(18, 21, 26, 240)),
-                          6.0f);
-        dl->AddRect(a, b, blocked ? IM_COL32(90, 84, 62, 200)
-                                  : (hovered ? IM_COL32(255, 255, 255, 235) : accent),
-                    6.0f, 0, hovered ? 3.0f : 2.0f);
-        dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f),
-                          blocked ? IM_COL32(120, 108, 70, 220) : accent, 4.0f);
+        dl->AddRectFilled(a, b, hovered ? IM_COL32(30, 36, 46, 248) : IM_COL32(18, 21, 26, 240), 6.0f);
+        dl->AddRect(a, b, hovered ? IM_COL32(255, 255, 255, 235) : accent, 6.0f, 0, hovered ? 3.0f : 2.0f);
+        dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f), accent, 4.0f);
 
         char head[64];
-        std::snprintf(head, sizeof(head), "%s · %s", kindName,
+        std::snprintf(head, sizeof(head), "人物属性 · %s",
                       card.rarity >= 3 ? "史诗" : (card.rarity == 2 ? "稀有" : "普通"));
         dl->AddText(ImVec2(a.x + 16.0f, a.y + 16.0f), accent, head);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.10f, ImVec2(a.x + 16.0f, a.y + 42.0f),
                     IM_COL32(240, 246, 252, 250), card.name.c_str());
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.92f, ImVec2(a.x + 16.0f, a.y + 86.0f),
                     IM_COL32(200, 212, 226, 235), card.desc.c_str(), nullptr, cardW - 32.0f);
-        if (card.kind == CardKind::Item && card.stackMax > 0) {
-            char st[64];
-            std::snprintf(st, sizeof(st), "已持有 %d / %d 层", card.stackCount, card.stackMax);
-            dl->AddText(ImVec2(a.x + 16.0f, a.y + cardH - 62.0f), IM_COL32(150, 196, 226, 230), st);
-        }
-        if (blocked) {
-            dl->AddText(ImVec2(a.x + 16.0f, a.y + cardH - 40.0f), IM_COL32(235, 170, 90, 240),
-                        "暂存区已满：先清空再选");
-        }
-        if (card.kind == CardKind::Weapon) {
-            dl->AddText(ImVec2(a.x + 16.0f, a.y + cardH - 40.0f), IM_COL32(240, 180, 100, 235),
-                        "选后进暂存区，拖到槽位生效");
-        }
+        dl->AddText(ImVec2(a.x + 16.0f, a.y + cardH - 40.0f), IM_COL32(150, 196, 226, 230),
+                    "选后立即生效（商店另售武器与道具）");
 
         char key[24];
         std::snprintf(key, sizeof(key), "按 %d", i + 1);
@@ -1467,8 +1190,11 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
     ImGui::SliderFloat("移速（m/s）", &params.moveSpeed, 2.0f, 12.0f, "%.2f");
     ImGui::SliderFloat("后坐力（度/发）", &params.recoilKickDeg, 0.0f, 1.2f, "%.2f");
     ImGui::SliderFloat("攻击前摇（秒）", &params.enemyWindup, 0.15f, 1.5f, "%.2f");
-    ImGui::SliderFloat("房间宽（m）", &params.roomWidth, 14.0f, 50.0f, "%.1f");
-    ImGui::SliderFloat("房间深（m）", &params.roomDepth, 14.0f, 50.0f, "%.1f");
+    ImGui::SliderFloat("房间宽（m）", &params.roomWidth, 14.0f, 72.0f, "%.1f");
+    ImGui::SliderFloat("房间深（m）", &params.roomDepth, 14.0f, 72.0f, "%.1f");
+    ImGui::Checkbox("炼金实验室地图（V0.2 融合）", &params.labScene);
+    ImGui::SameLine();
+    ImGui::TextDisabled(params.labScene ? "48×34×11.5 · 4 出怪点" : "灰盒 · 2 出怪点");
 
     ImGui::SeparatorText("强化三档（结果可感知）");
     if (ImGui::Button("基础")) {
@@ -1529,15 +1255,16 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
         }
     }
 
-    ImGui::SeparatorText("成长循环（GDD v0.9）");
+    ImGui::SeparatorText("成长循环（GDD v0.9 · V1.5）");
     ImGui::Text("LV %d  经验 %.0f / %.0f  槽位 %d/6  强化 %d 次", game.level(), game.xp(), game.xpNeed(),
                 game.unlockedSlots(), game.cardsTaken());
     ImGui::Text("节点 %d/%d · %s", game.roomIndex() + 1, game.roomTotal(), game.roomName());
     ImGui::Text("击杀 %d / 预算 %d · 同屏 %d/%d · 进攻 %d/%d · 待刷 %d", game.stats().kills, game.enemiesTotal(),
                 game.enemiesAlive(), game.spawnCap(), game.attackersNow(), game.attackersCap(),
                 game.spawnRemaining());
-    ImGui::Text("暂存区 %d/%d · 伤害数字 %d/%d%s", game.stashCount(), kStashSlots, game.debugDamageNumbersAlive(),
-                game.damageNumberCap(), game.performanceSoft() ? " · 软渲染降级" : "");
+    ImGui::Text("武器槽 %d/%d · 伤害数字 %d/%d%s", game.weapons().equipped, kMaxSlots,
+                game.debugDamageNumbersAlive(), game.damageNumberCap(),
+                game.performanceSoft() ? " · 软渲染降级" : "");
     ImGui::TextDisabled("伤害 +%.0f%% · 射速 +%.0f%% · 暴击 %.0f%% ×%.1f · 减伤 %.0f%% · 群战 +%.0f%% · 精英 +%.0f%%",
                         game.mods().dmgAdd * 100.0f, game.mods().rateAdd * 100.0f, game.mods().critAdd * 100.0f,
                         game.mods().critMul, game.mods().dmgReduce * 100.0f, game.mods().areaAdd * 100.0f,
