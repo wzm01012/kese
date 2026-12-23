@@ -93,7 +93,8 @@ struct Enemy {
     float speed = 2.9f;
     float radius = 0.34f;
     float attackRange = 1.7f;
-    float xp = 26.0f;
+    float xp = 8.0f;
+    float gold = 1.0f;        // V1.6：击杀必掉的货币
     float scale = 1.0f;
     bool ranged = false;
     bool reinforce = false;   // 保留字段：GDD v0.9 起不再补刷增援，恒 false
@@ -217,6 +218,9 @@ struct CardChoice {
     int stackMax = 0;               // 道具：层数上限
 };
 
+// V1.6 波次阶段（Brotato 节奏）：战斗中 → 波次结算 → 升级属性选择 → 商店 → 下一波
+enum class WavePhase { Battle = 0, Settle, LevelUp, Shop };
+
 class Game {
 public:
     Game(Room& room, const GameParams& params);
@@ -299,18 +303,32 @@ public:
     float noticeTimer() const { return mNoticeTimer; }
     void setNotice(const char* text, float seconds = 1.8f);
 
-    // —— 房间 / 节点 ——
+    // —— 房间 / 波次（V1.6：一关 10 回合，每波有倒计时）——
     int roomIndex() const { return mRoomIndex; }
     int roomTotal() const { return roomNodeCount(); }
     const char* roomName() const;
     int zone() const { return mZone; }
     bool roomIsElite() const;
     bool roomIsBoss() const;    // 最终首领房（非精英房 + boss）
-    bool roomHasBoss() const;   // 本节点是否会出现 Boss（含层末 Boss）
+    bool roomHasBoss() const;   // 本波是否会出现 Boss（含层末 Boss）
     int enemiesAlive() const;
-    // 本节点刷怪预算（含精英/首领）；spawnRemaining = 还没刷出来的
+    // 本波刷怪预算（含精英/首领）；spawnRemaining = 还没刷出来的
     int enemiesTotal() const { return mWaveTotal; }
     int spawnRemaining() const { return mSpawnBudget; }
+    // 波次倒计时 / 阶段（HUD 与波末流程用）
+    float waveTimeLeft() const { return mWaveTimer; }
+    float waveTimeLimit() const { return mWaveLimit; }
+    bool waveSettling() const { return mPhase == WavePhase::Settle; }
+    bool waveOvertime() const { return mOvertime; }
+    int wavePhase() const { return static_cast<int>(mPhase); }
+    float settleTimer() const { return mSettleTimer; }
+    int pendingLevelUps() const { return mPendingCards; }
+    int waveKills() const { return mNodeKills; }
+    int waveGoldEarned() const { return mWaveGold; }
+    int waveXpEarned() const { return static_cast<int>(mWaveXp); }
+    const char* settleTitle() const { return mSettleTitle.c_str(); }
+    // 波末结算面板：Enter/空格继续（也会在 settleAutoSeconds 后自动推进）
+    void continueAfterSettle();
     // 同屏上限（V1.4.7）：spawnCap = 总上限（普通 + 精英/首领）；
     // specialSpawnCap = 给精英/首领预留的名额，普通怪最多占 spawnCap - specialSpawnCap
     int spawnCap() const { return mSpawnCap; }
@@ -320,10 +338,6 @@ public:
     int specialEnemiesAlive() const;
     int attackersCap() const { return mAttackersCap; }
     int attackersNow() const;
-    // GDD v1.0 §2：本节点设计核心数 / 已击杀 / 已掉出核心
-    int nodeCoreTarget() const { return mNodeCores; }
-    int nodeKills() const { return mNodeKills; }
-    int coresDropped() const { return mCoresDropped; }
     bool performanceSoft() const { return mParams.softwareRenderer; }
     bool degradeOutline() const;
     bool degradeShadow() const;
@@ -382,6 +396,9 @@ public:
     // —— V1.4 验证专用 ——
     void debugSetSpawning(bool enabled) { mSpawningEnabled = enabled; }
     void debugForceRoomEnd() { mSpawnBudget = 0; }
+    // V1.6 波次验证：直接结束当前波 / 改倒计时
+    void debugEndWave() { if (mPhase == WavePhase::Battle) endWave(mWaveTimer <= 0.0f); }
+    void debugSetWaveTime(float seconds) { mWaveTimer = seconds; }
     int debugDamageNumbersAlive() const;
     int debugDamageNumberCap() const { return mDamageNumberMax; }
     int debugRefundValue(int weaponId, int tier) const { return weaponRefundValue(weaponId, tier); }
@@ -447,7 +464,11 @@ private:
     // wholeBatch = 进节点首帧整批刷出；其余批按 spawnPerFrame 分摊到多帧（V1.4.3）
     void spawnBatch(bool wholeBatch = false);
     void spawnElite();
-    void completeRoom();
+    void spawnPendingBoss();
+    // 波次收尾：清普通怪 → 结算面板（Settle）→ 升级（LevelUp）→ 商店（Shop）
+    void endWave(bool timeout);
+    void advanceAfterSettle();
+    void wipeNormalEnemies();
     float roomSpawnCap() const;
     // 降级评估：只在波次边界（进节点 / 刷完一批）调用一次，带滞回
     void evaluatePerformance();
@@ -526,11 +547,17 @@ private:
     int mCardRerolls = 0;        // 本次升级已刷新次数（每次升级重置）
     int mCardRerollPrice = 0;    // 下次刷新价格
     int mCurrency = 0;
-    float mGoldCarry = 0.0f;               // 核心货币的浮点余数（3.4/个）
-    // GDD v1.0 §2：掉落改「每节点整数核心」，按 核心数 ÷ 预算 折算，不再按每杀份额累计
-    int mNodeKills = 0;                    // 本节点已击杀数
-    int mNodeCores = 0;                    // 本节点设计核心数
-    int mCoresDropped = 0;                 // 本节点已掉出的核心数
+    float mGoldCarry = 0.0f;               // 核心货币的浮点余数（每份材料可带小数）
+    // —— V1.6 波次（Brotato 节奏）——
+    WavePhase mPhase = WavePhase::Battle;
+    float mWaveTimer = 30.0f;              // 本波剩余时间（HUD 倒计时）
+    float mWaveLimit = 30.0f;              // 本波限时（精英/首领波更长）
+    float mSettleTimer = 0.0f;             // 波末结算面板剩余展示时间
+    bool mOvertime = false;                // 倒计时到点但精英/首领未死 → 加时清场
+    int mNodeKills = 0;                    // 本波击杀数
+    int mWaveGold = 0;                     // 本波入账货币（结算面板）
+    float mWaveXp = 0.0f;                  // 本波入账经验（结算面板）
+    std::string mSettleTitle;
     std::vector<int> mItemStacks;          // 与 passiveItems() 同序的层数
     std::vector<std::string> mOwnedMech;   // 已获得的机制卡（唯一）
 

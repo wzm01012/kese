@@ -497,7 +497,8 @@ int App::runDemo() {
         dt = std::clamp(dt, 0.0f, 0.1f);
         updateFps(dt);
 
-        const bool overlayOpen = mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen();
+        const bool overlayOpen =
+            mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen() || mGame->waveSettling();
         const bool uiMode = mPanelOpen || mCompareMode || overlayOpen;
         mInput.setVncMouseMode(mParams.vncMouseMode);
         mInput.setRawMouseAllowed(mParams.rawMouseMotion);
@@ -577,7 +578,8 @@ int App::runDemo() {
                         (mInput.down(Action::Left) ? 1.0f : 0.0f);
             gi.move.y = (mInput.down(Action::Forward) ? 1.0f : 0.0f) -
                         (mInput.down(Action::Back) ? 1.0f : 0.0f);
-            const bool blocking = mGame->cardOpen() || mGame->shopOpen() || mGame->replaceOpen();
+            const bool blocking = mGame->cardOpen() || mGame->shopOpen() || mGame->replaceOpen() ||
+                                  mGame->waveSettling();
             gi.fire = mInput.down(Action::Fire) && !blocking;
             gi.dash = mInput.pressed(Action::Dash) && !blocking;
             gi.reload = mInput.pressed(Action::Reload) && !blocking;
@@ -603,6 +605,9 @@ int App::runDemo() {
                 else if (mInput.pressed(Action::Weapon2)) gi.cardChoice = 1;
                 else if (mInput.pressed(Action::Weapon3)) gi.cardChoice = 2;
                 gi.cardReroll = mInput.pressed(Action::Reload);
+            } else if (mGame->waveSettling()) {
+                // 波末结算：Enter / 空格 继续（也会自动推进）
+                gi.shopContinue = mInput.pressed(Action::Continue);
             } else {
                 // 武器槽：1-6 直选，滚轮在已装备槽之间循环（滚轮上 = 上一槽）
                 for (int i = 0; i < kMaxSlots; ++i) {
@@ -663,6 +668,7 @@ int App::runDemo() {
             if (mUi.shopBuy() >= 0) mGame->buyShopItem(mUi.shopBuy());
             if (mUi.shopReroll()) mGame->rerollShop();
             if (mUi.shopContinue()) mGame->continueAfterShop();
+            if (mUi.settleContinue()) mGame->continueAfterSettle();
             if (mUi.replaceSlot() >= 0) mGame->chooseReplacement(mUi.replaceSlot());
             if (mUi.replaceCancel()) mGame->cancelReplacement();
             mUi.clearOverlayRequests();
@@ -752,7 +758,8 @@ int App::runStability(float seconds) {
         gi.weaponSwitch = static_cast<int>(elapsed / 6.0f) % kMaxSlots;
         if (mGame->runOver()) gi.restart = true;
         mGame->update(dt, gi);
-        // 自动推进成长循环：升级三选一选第一张（属性）、商店直接继续、满槽替换自动出售并替换
+        // 自动推进成长循环：波末结算继续、升级三选一选第一张（属性）、商店直接继续、满槽替换自动出售并替换
+        if (mGame->waveSettling()) mGame->continueAfterSettle();
         if (mGame->cardOpen()) mGame->chooseCard(0);
         if (mGame->shopOpen()) mGame->continueAfterShop();
         if (mGame->replaceOpen()) mGame->chooseReplacement(1);

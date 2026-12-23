@@ -13,9 +13,8 @@ namespace kese {
 // ============================================================================
 struct EconomyTuning {
     // —— 掉落物「能量核心」 ——
-    // V1.5：提高击杀收益（经验 24 → 40，货币 3.4 → 5.0），升级与购物节奏更快
-    int xpPerCore = 40;             // 每个核心经验
-    float currencyPerCore = 5.0f;   // 每个核心货币（浮点累计后取整）
+    // V1.6：改为 Brotato 式「每只怪必掉 1 份材料」，经验/货币的具体数值在
+    // Run.cpp 的 EnemyArchetype 表里（突袭体 8 经验 / 1 货币，首领 260 / 45）。
     float magnetRadius = 6.5f;      // 进入这个半径自动吸附
     float collectRadius = 1.8f;     // 收进背包的距离
     float attractSpeed = 14.0f;     // 吸附初速（m/s）
@@ -23,17 +22,17 @@ struct EconomyTuning {
     float blinkTime = 4.0f;         // 消失前闪烁时间
     float dropJitter = 0.55f;       // 掉落点随机偏移
     int maxPickups = 40;            // 同屏核心上限，超出收入最早的
+    float dropCollectRate = 0.92f;  // 吸附/拾取成功率基准（只用于设计口径与验收估算）
 
-    // GDD v1.0 §2：掉落改为「每节点整数核心数」，引擎按 cores ÷ 本节点预算折算成每杀核心率，
-    // 不再使用「每杀掉落份额」（v0.9 的 0.045 会让首店只掉 2 个核心）。合计 165，期望实收 152。
-    int nodeCores[19] = {6, 6, 6, 6, 5, 8,   9, 9, 9, 9, 8, 11,   12, 12, 12, 12, 11, 14,   0};
-    float coreCollectRate = 0.92f;  // 吸附/拾取成功率基准（只用于设计口径与验收估算）
+    // —— 波次节奏（V1.6，Brotato 参照）——
+    // 波末三段：波次结算 → 升级属性选择 → 商店；结算面板按此秒数自动推进
+    float settleAutoSeconds = 4.0f;
 
     // —— 开局 ——
     int startGold = 29;   // GDD v1.0：20 → 29（首店能买 2–3 件）
 
     // —— 价格（GDD v1.0 §3）——
-    // price = 基准价 × (1 + 7.6% × 已过节点数) × (1 - 商店折扣)；第 1 店 ×1.076、第 18 店 ×2.368
+    // price = 基准价 × (1 + 7.6% × 已过波次数) × (1 - 商店折扣)；第 1 店 ×1.076、第 9 店 ×1.684
     int shopItemCount = 4;
     int priceCommon = 15;
     int priceRare = 24;

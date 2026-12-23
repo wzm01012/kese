@@ -7,7 +7,9 @@
 namespace kese {
 
 // ============================================================================
-//  运行期成长数据（GDD v0.9）：敌人档位、19 个节点、经验曲线、被动道具池
+//  运行期成长数据（GDD v0.9）：敌人档位、10 个波次、经验曲线、被动道具池
+//  V1.6：一关 10 回合（波次），每只怪必掉 1 份材料（经验 + 货币），
+//        波次有独立限时（精英 / 首领波更长），波末按 Brotato 顺序结算。
 // ============================================================================
 
 enum class EnemyType { Grunt = 0, Shooter, Bomber, Shield, Elite, Boss, Count };
@@ -20,10 +22,10 @@ struct EnemyArchetype {
     float radius = 0.34f;
     float attackRange = 1.7f;
     bool ranged = false;       // 远程：不贴身，靠射线打
-    float xp = 26.0f;
+    float xp = 8.0f;           // V1.6：每只怪击杀必掉的经验
     float scale = 1.0f;
     glm::vec3 color{0.78f, 0.36f, 0.30f};
-    float dropShare = 0.045f;   // GDD v0.9 §1.2：单杀掉落份额（浮点累计满 1 掉一个核心）
+    float gold = 1.0f;         // V1.6：每只怪击杀必掉的货币
 };
 
 const EnemyArchetype& enemyArchetype(EnemyType type);
@@ -35,18 +37,16 @@ struct ZoneDef {
 };
 
 const ZoneDef& zoneDef(int zone);
-// GDD v1.0 §2：该节点的设计核心掉落数（首领房 0）
-int nodeCoreDrops(int index);
 
 struct SpawnEntry {
     EnemyType type = EnemyType::Grunt;
     int count = 1;
 };
 
-// 一个节点（房间）：GDD v0.9 §1.3 预算式连续涌入
-// budget = 本节点总刷怪预算；batch = 每批数量；gap = 批间隔(s)；
-// atk = 同时进攻数（Windup/攻击中的敌人上限）。精英房精英开场即在场（不计入预算）。
-// 同屏上限不在这里：按区域统一配置在 GameParams::zoneScreenCap / zoneSpecialCap。
+// 一个波次：GDD v0.9 §1.3 预算式连续涌入
+// budget = 本波总刷怪预算；batch = 每批数量；gap = 批间隔(s)；
+// atk = 同时进攻数（Windup/攻击中的敌人上限）；duration = 本波限时(s)。
+// 精英/首领波的 duration 明显更长（Brotato 节奏：普通波 30–40s，精英/首领波 45–60s）。
 struct RoomNode {
     int zone = 0;
     bool elite = false;
@@ -57,6 +57,7 @@ struct RoomNode {
     float gap = 1.5f;
     int atk = 4;
     std::vector<SpawnEntry> mix;   // 编成权重（按比例铺满 budget）
+    float duration = 30.0f;        // V1.6：本波倒计时（秒）
 };
 
 const std::vector<RoomNode>& roomNodes();

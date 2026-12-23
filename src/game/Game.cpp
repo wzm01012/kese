@@ -137,8 +137,14 @@ void Game::reset() {
     mCurrency = economyTuning().startGold;
     mGoldCarry = 0.0f;
     mNodeKills = 0;
-    mNodeCores = 0;
-    mCoresDropped = 0;
+    mPhase = WavePhase::Battle;
+    mWaveTimer = 30.0f;
+    mWaveLimit = 30.0f;
+    mSettleTimer = 0.0f;
+    mOvertime = false;
+    mWaveGold = 0;
+    mWaveXp = 0.0f;
+    mSettleTitle.clear();
     mItemStacks.assign(passiveItems().size(), 0);
     mOwnedMech.clear();
     mShopOpen = false;
@@ -209,6 +215,7 @@ void Game::debugSpawnEnemyAt(const glm::vec3& pos) {
     e.speed = 0.0f;   // 假人不移动，保持射击/后坐力测试稳定
     e.attackRange = mParams.enemyRange;
     e.xp = 0.0f;
+    e.gold = 0.0f;
     e.pos = pos;
     e.pos.y = 0.0f;
     e.spawnAnim = 1.0f;
@@ -462,19 +469,11 @@ void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
 
 void Game::onEnemyKilled(Enemy& enemy) {
     mStats.kills += 1;
-    const EconomyTuning& t = economyTuning();
-
-    // GDD v1.0 §2：本节点核心数按击杀进度均匀掉出（cores ÷ budget），不再按每杀份额累计
     ++mNodeKills;
-    if (mNodeCores > 0 && mWaveTotal > 0) {
-        const int want = std::min(
-            mNodeCores,
-            static_cast<int>(std::floor(static_cast<float>(mNodeKills) * static_cast<float>(mNodeCores) /
-                                        static_cast<float>(mWaveTotal))));
-        while (mCoresDropped < want) {
-            ++mCoresDropped;
-            spawnPickup(enemy.pos, static_cast<float>(t.xpPerCore), t.currencyPerCore);
-        }
+
+    // V1.6 Brotato 材料逻辑：每只怪必掉 1 份材料（经验 + 货币），拾取后才入账
+    if (enemy.xp > 0.0f || enemy.gold > 0.0f) {
+        spawnPickup(enemy.pos, enemy.xp, enemy.gold);
     }
 
     // GDD v0.9 §2.4：精英房必掉 1 把武器（V1.5：直接入槽 / 升阶 / 满槽弹替换确认）
@@ -497,6 +496,7 @@ void Game::addGold(float amount) {
     const int whole = static_cast<int>(std::floor(mGoldCarry + 1.0e-4f));
     if (whole > 0) {
         mCurrency += whole;
+        mWaveGold += whole;
         mGoldCarry -= static_cast<float>(whole);
     }
 }
@@ -606,7 +606,12 @@ void Game::debugAutoResolve() {
         chooseCard(0);
         return;
     }
-    if (mShopOpen) continueAfterShop();
+    if (mShopOpen) {
+        continueAfterShop();
+        return;
+    }
+    // V1.6：波末结算 → 升级 → 商店，自动按顺序推进
+    if (mPhase == WavePhase::Settle) continueAfterSettle();
 }
 
 bool Game::debugApplyItem(const char* id) {
@@ -1373,6 +1378,14 @@ void Game::update(float dt, const GameInput& input) {
         return;
     }
 
+    // 波末结算面板：Enter/空格继续；无人操作时 settleAutoSeconds 后自动推进
+    if (mPhase == WavePhase::Settle) {
+        mSettleTimer = std::max(0.0f, mSettleTimer - dt);
+        if (input.shopContinue || mSettleTimer <= 0.0f) continueAfterSettle();
+        updateCamera();
+        return;
+    }
+
     mElapsed += dt;
     mRoomElapsed += dt;
 
@@ -1600,6 +1613,16 @@ void Game::startRoom(int index) {
     mRoomElapsed = 0.0f;
     mSpawnTimer = 0.0f;
     mBatchRemaining = 0;
+    // V1.6：每波独立倒计时；精英 / 首领波在数据表里给更长的 duration
+    mPhase = WavePhase::Battle;
+    mWaveLimit = std::max(node.duration, 1.0f);
+    mWaveTimer = mWaveLimit;
+    mSettleTimer = 0.0f;
+    mOvertime = false;
+    mWaveGold = 0;
+    mWaveXp = 0.0f;
+    mNodeKills = 0;
+    mSettleTitle.clear();
     // V1.4.7：同屏上限改为按区域（层）统一配置；只有精英房/首领房才为特殊怪预留名额，
     // 普通房的普通怪可以占满整个区域上限。
     const int zoneIndex = std::clamp(node.zone, 0, 2);
@@ -1614,9 +1637,6 @@ void Game::startRoom(int index) {
     mSpawnBudget = node.budget;
     // V1.5：层末节点（精英 + Boss）的 Boss 与最后一波一起登场；最终首领房的 Boss 已在编成里
     mBossPending = node.boss && node.elite;
-    mNodeCores = nodeCoreDrops(mRoomIndex);
-    mNodeKills = 0;
-    mCoresDropped = 0;
     mEliteWeaponDropped = false;
 
     mEnemies.clear();
@@ -1634,14 +1654,26 @@ void Game::startRoom(int index) {
     evaluatePerformance();
 
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "节点 %d/%d · %s（%s）· 生命已回满", mRoomIndex + 1, roomNodeCount(), node.name,
-                  zoneDef(mZone).name);
+    std::snprintf(buf, sizeof(buf), "第 %d/%d 波 · %s（%s）· 限时 %d 秒", mRoomIndex + 1, roomNodeCount(), node.name,
+                  zoneDef(mZone).name, static_cast<int>(mWaveLimit));
     setBanner(buf, mParams.spawnBannerTime);
 }
 
 void Game::spawnElite() {
     const glm::vec3 base = mRoom.enemySpawn(0);
     spawnEnemyAt(EnemyType::Elite, base + glm::vec3(0.0f, 0.0f, -2.4f), false);
+}
+
+// V1.6：层末首领登场（预算清空 / 波次最后 1/4 / 时间到时触发）
+void Game::spawnPendingBoss() {
+    if (!mBossPending) return;
+    mBossPending = false;
+    const int spawnPoints = std::max(1, mRoom.enemySpawnCount());
+    const glm::vec3 base = mRoom.enemySpawn(mSpawnSide % spawnPoints);
+    ++mSpawnSide;
+    spawnEnemyAt(EnemyType::Boss, base + glm::vec3(0.0f, 0.0f, -2.6f), false);
+    setBanner("层末首领登场", 3.0f);
+    if (mAudio) mAudio->play(Sfx::Cannon, 0.7f);
 }
 
 void Game::spawnBatch(bool wholeBatch) {
@@ -1704,14 +1736,7 @@ void Game::spawnBatch(bool wholeBatch) {
     mBatchRemaining -= spawned;
     mSpawnBudget -= spawned;
     // 层末 Boss：预算刷完的这一批与 Boss 一起登场（"关卡最后一回合"）
-    if (mBossPending && mSpawnBudget <= 0) {
-        const int spawnPoints = std::max(1, mRoom.enemySpawnCount());
-        const glm::vec3 base = mRoom.enemySpawn(mSpawnSide % spawnPoints);
-        spawnEnemyAt(EnemyType::Boss, base + glm::vec3(0.0f, 0.0f, -2.6f), false);
-        mBossPending = false;
-        setBanner("层末首领登场", 3.0f);
-        if (mAudio) mAudio->play(Sfx::Cannon, 0.7f);
-    }
+    if (mBossPending && mSpawnBudget <= 0) spawnPendingBoss();
     // 批没刷完：把冷却清零，下一帧继续；刷完才进入正常批间隔
     mSpawnTimer = (mBatchRemaining > 0) ? 0.0f : node.gap;
     // 波次边界：同屏数变化只在这里评估降级（带滞回），不在渲染循环里逐帧跳
@@ -1738,6 +1763,7 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
     e.attackRange = a.attackRange;
     e.ranged = a.ranged;
     e.xp = a.xp;
+    e.gold = a.gold;
     e.scale = a.scale;
     e.color = a.color;
     e.reinforce = reinforce;
@@ -1749,26 +1775,62 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
     mEnemies.push_back(e);
 }
 
-void Game::completeRoom() {
-    const auto& nodes = roomNodes();
-    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
-    // 只有最终节点（非精英房）是通关首领；层末 Boss 房清完照常进商店
-    if (node.boss && !node.elite) {
-        mVictory = true;
-        setBanner("通关！熔炉之核已被摧毁", 8.0f);
+// V1.6 波次收尾（Brotato 节奏）：
+// 战斗结束（倒计时到点 / 提前清场）→ 自动收取地上材料 → 结算面板 →
+// 有升级就先弹人物属性三选一 → 最后进商店 → 商店继续后才开下一波。
+void Game::wipeNormalEnemies() {
+    for (Enemy& e : mEnemies) {
+        if (!e.alive) continue;
+        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss) continue;
+        e.alive = false;
+        e.state = Enemy::State::Dead;
+        e.deathTime = mElapsed;
+    }
+}
+
+void Game::endWave(bool timeout) {
+    if (mPhase != WavePhase::Battle) return;
+    if (mVictory || !mPlayer.alive) return;
+
+    // 到点先清掉普通怪（精英/首领留作加时目标，见 updateRoom）
+    if (timeout) wipeNormalEnemies();
+
+    mPhase = WavePhase::Settle;
+    mSettleTimer = economyTuning().settleAutoSeconds;
+
+    // Brotato：波末地上材料自动回收，避免玩家被倒计时“没收”收益
+    for (Pickup& p : mPickups) {
+        if (!p.alive) continue;
+        p.alive = false;
+        addGold(p.gold);
+        addXp(p.xp);
+    }
+    mPickups.clear();
+
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "第 %d/%d 波 结束 · 击杀 %d · 经验 +%d · 货币 +%d%s", mRoomIndex + 1, roomNodeCount(),
+                  mNodeKills, static_cast<int>(mWaveXp), mWaveGold, timeout ? " · 时间到" : " · 提前清场");
+    mSettleTitle = buf;
+    mOvertime = false;   // 波已结束：HUD 不再显示「加时」
+    setBanner("波次结算", 1.6f);
+    if (mAudio) mAudio->play(Sfx::LevelUp, 0.4f);
+}
+
+void Game::advanceAfterSettle() {
+    if (mPhase != WavePhase::Settle) return;
+    if (mVictory) return;
+    mSettleTimer = 0.0f;
+    if (mPendingCards > 0) {
+        // 升级排队在这里兑现：只给人物属性三选一
+        mPhase = WavePhase::LevelUp;
+        openCards();
         return;
     }
-
-    if (mRoomIndex + 1 >= roomNodeCount()) return;
-
-    // GDD v0.8 §2.2：删除层间补给 / 首领前补给（进节点即回满，这里不再回血）
-    const int next = mRoomIndex + 1;
-    const bool nextIsBoss = nodes[static_cast<size_t>(next)].boss;
-
-    // 清完一房 → 补给站（商店）；关闭后才进入下一节点
-    mShopNextRoom = next;
-    mShopNextIsBoss = nextIsBoss;
     openShop();
+}
+
+void Game::continueAfterSettle() {
+    if (mPhase == WavePhase::Settle) advanceAfterSettle();
 }
 
 // ============================================================================
@@ -1779,6 +1841,16 @@ int Game::shopNodesPassed() const {
 }
 
 void Game::openShop() {
+    // V1.6：商店在「波末准备阶段」弹出（结算 → 升级 → 商店），关闭后才开下一波
+    mPhase = WavePhase::Shop;
+    const int next = mRoomIndex + 1;
+    if (next < roomNodeCount()) {
+        mShopNextRoom = next;
+        mShopNextIsBoss = roomNodes()[static_cast<size_t>(next)].boss;
+    } else {
+        mShopNextRoom = -1;
+        mShopNextIsBoss = false;
+    }
     mShopOpen = true;
     mShopRerolls = 0;
     mShopFreeRerolls = mMods.freeShopRerolls;
@@ -1797,7 +1869,7 @@ void Game::openShop() {
         std::snprintf(buf, sizeof(buf), "补给站开张 · 利息 +%d 货币", interestGain);
         setBanner(buf, 2.0f);
     } else {
-        setBanner("本房已清 · 补给站开张", 2.0f);
+        setBanner("波次结束 · 补给站开张", 2.0f);
     }
     if (mAudio) mAudio->play(Sfx::LevelUp, 0.35f);
 }
@@ -2195,7 +2267,28 @@ void Game::updateDamageNumbers(float dt) {
 
 void Game::updateRoom(float dt) {
     if (!mRoomsEnabled) return;
+    if (mPhase != WavePhase::Battle) return;
     if (mVictory || !mPlayer.alive) return;
+
+    // V1.6：层末首领不再等预算彻底刷完（有倒计时可能来不及），
+    // 预算清空或波次进入最后 1/4 时登场，保证「有 Boss 的波次」名副其实
+    if (mBossPending && (mSpawnBudget <= 0 || mWaveTimer <= mWaveLimit * 0.25f)) {
+        spawnPendingBoss();
+    }
+
+    // V1.6：波次倒计时。到点先清普通怪；精英/首领没死就进入加时（HUD 显示“加时”）
+    mWaveTimer = std::max(0.0f, mWaveTimer - dt);
+    if (mWaveTimer <= 0.0f && !mOvertime) {
+        mOvertime = true;
+        if (mBossPending) spawnPendingBoss();
+        mSpawnBudget = 0;
+        mBatchRemaining = 0;
+        wipeNormalEnemies();
+        if (specialEnemiesAlive() > 0) {
+            setNotice("时间到：击败精英/首领后结算", 2.6f);
+            if (mAudio) mAudio->play(Sfx::Cannon, 0.5f);
+        }
+    }
 
     // GDD v0.9 §1.5：预算没刷完就持续补批；同屏上限由 spawnBatch 按普通/特殊名额判定
     if (mSpawnBudget > 0) {
@@ -2208,7 +2301,19 @@ void Game::updateRoom(float dt) {
     }
 
     if (enemiesAlive() > 0) return;
-    completeRoom();
+
+    // 最终首领被击杀 → 通关（不弹商店）
+    const auto& nodes = roomNodes();
+    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    if (node.boss && !node.elite) {
+        mVictory = true;
+        mPhase = WavePhase::Settle;
+        mSettleTitle = "通关：熔炉之核已被摧毁";
+        setBanner("通关！熔炉之核已被摧毁", 8.0f);
+        return;
+    }
+
+    endWave(mWaveTimer <= 0.0f);
 }
 
 // ============================================================================
@@ -2216,7 +2321,9 @@ void Game::updateRoom(float dt) {
 // ============================================================================
 void Game::addXp(float amount) {
     if (amount <= 0.0f) return;
-    mXp += amount * mMods.xpMul();
+    const float gained = amount * mMods.xpMul();
+    mXp += gained;
+    mWaveXp += gained;
 
     while (mXp >= mXpNeed && mLevel < 99) {
         mXp -= mXpNeed;
@@ -2232,7 +2339,8 @@ void Game::addXp(float amount) {
         if (mAudio) mAudio->play(Sfx::LevelUp, 0.7f);
     }
 
-    if (mPendingCards > 0 && !mCardOpen) openCards();
+    // V1.6 Brotato 时序：战斗中升级只排队，不打断战斗；波末结算后再弹人物属性三选一
+    if (mPendingCards > 0 && !mCardOpen && mPhase == WavePhase::LevelUp) openCards();
 }
 
 void Game::openCards() {
@@ -2410,7 +2518,12 @@ void Game::finishCurrentCard() {
     mCards.clear();
     mCardOpen = false;
     if (mPendingCards > 0) --mPendingCards;
-    if (mPendingCards > 0) openCards();
+    if (mPendingCards > 0) {
+        openCards();
+    } else if (mPhase == WavePhase::LevelUp) {
+        // 升级选完 → 波末准备阶段的商店（V1.6 Brotato 顺序）
+        openShop();
+    }
 }
 
 void Game::chooseCard(int index) {

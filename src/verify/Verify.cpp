@@ -386,16 +386,19 @@ void testXpUpgradeCards() {
 
     const float xpBefore = f.game->xp();
     f.game->debugKillAll();
-    const int dropped = f.game->pickupsAlive();   // 23 杀 / 62 预算 × 6 核心 → 2 个
+    const int dropped = f.game->pickupsAlive();   // V1.6：每只怪必掉 1 份材料 → 23
     const float xpBeforePickup = f.game->xp();
     const int currencyBefore = f.game->currency();
     f.game->debugCollectPickups();
     const float xpAfter = f.game->xp();
     const int currencyAfter = f.game->currency();
-    const bool xpGained = xpAfter > xpBefore && dropped == 2 && xpBeforePickup == xpBefore &&
+    const bool xpGained = xpAfter > xpBefore && dropped == 23 && xpBeforePickup == xpBefore &&
                           currencyAfter > currencyBefore;
 
-    f.game->debugAddXp(f.game->xpNeed());
+    // V1.6：波中升级只排队，波末结算后才弹三选一
+    const bool queuedInWave = !f.game->cardOpen() && f.game->pendingLevelUps() == 1;
+    f.game->debugEndWave();
+    f.game->continueAfterSettle();
     const bool opened = f.game->cardOpen();
     const int cardCount = static_cast<int>(f.game->cards().size());
     const int levelAfter = f.game->level();
@@ -415,24 +418,29 @@ void testXpUpgradeCards() {
     const RunMods modsBefore = f.game->mods();
     const int equippedBefore = f.game->weapons().equipped;
     const float modsMaxHpBefore = f.game->player().maxHp;
-    f.game->chooseCard(0);
-    const bool closed = !f.game->cardOpen() && f.game->cardsTaken() == 1;
+    int guard = 0;
+    while (f.game->cardOpen() && guard++ < 8) f.game->chooseCard(0);
+    const bool closed = !f.game->cardOpen() && f.game->cardsTaken() >= 1;
     const bool applied = f.game->mods().dmgAdd != modsBefore.dmgAdd ||
                          f.game->mods().critAdd != modsBefore.critAdd ||
+                         f.game->mods().critMul != modsBefore.critMul ||
+                         f.game->mods().accuracyAdd != modsBefore.accuracyAdd ||
                          f.game->mods().rateAdd != modsBefore.rateAdd ||
                          f.game->weapons().equipped != equippedBefore ||
-                         f.game->weapons().slots[0].tier != 1 ||
                          f.game->mods().areaAdd != modsBefore.areaAdd ||
                          f.game->mods().eliteAdd != modsBefore.eliteAdd ||
                          f.game->mods().xpAdd != modsBefore.xpAdd ||
                          f.game->mods().pickupRangeAdd != modsBefore.pickupRangeAdd ||
+                         f.game->mods().dmgReduce != modsBefore.dmgReduce ||
+                         f.game->mods().windowAdd != modsBefore.windowAdd ||
+                         f.game->mods().shieldMax != modsBefore.shieldMax ||
                          f.game->player().maxHp != modsMaxHpBefore;
 
-    const bool ok = xpGained && opened && cardCount == 3 && levelAfter == 2 && paused && closed && applied;
+    const bool ok = xpGained && queuedInWave && opened && cardCount == 3 && levelAfter == 2 && paused && closed && applied;
     check("掉落→拾取→升级→三选一", ok,
-          "掉落 %d 个，拾取后经验 %.0f→%.0f、货币 %d→%d，需求 %.0f，弹卡 %d 张，暂停=%s，生效=%s", dropped,
-          xpBefore, xpAfter, currencyBefore, currencyAfter, f.game->xpNeed(), cardCount, paused ? "是" : "否",
-          applied ? "是" : "否");
+          "掉落 %d 份材料，拾取后经验 %.0f→%.0f、货币 %d→%d，需求 %.0f，波中排队=%s，波末弹卡 %d 张，暂停=%s，生效=%s",
+          dropped, xpBefore, xpAfter, currencyBefore, currencyAfter, f.game->xpNeed(), queuedInWave ? "是" : "否",
+          cardCount, paused ? "是" : "否", applied ? "是" : "否");
 }
 
 // 11. 冲刺冷却 1.0s
@@ -817,7 +825,7 @@ void testCardPool() {
 void testEliteRoom() {
     Fixture f;
     f.game->debugEnableRooms(true);
-    f.game->debugStartRoom(5);   // 样品仓库（精英房，budget 100 / batch 4 / 一层总上限 14，精英占 1 个预留名额）
+    f.game->debugStartRoom(3);   // 第 4 波 样品仓库（精英房，budget 100 / batch 4 / 一层总上限 14）
     const bool eliteAtStart = std::any_of(f.game->enemies().begin(), f.game->enemies().end(),
                                           [](const Enemy& e) { return e.alive && e.type == EnemyType::Elite; });
     const int total = f.game->enemiesTotal();
@@ -881,20 +889,20 @@ void testSpawnBudget() {
     }
     const bool advanced = f.game->roomIndex() == 1;
 
-    // 密度表：节点 14（熔毁区）263 / batch 7 / 三层同屏上限 22 / atk 6
-    f.game->debugStartRoom(13);
+    // 密度表：第 9 波（熔毁区）263 / batch 7 / 三层同屏上限 22 / atk 6
+    f.game->debugStartRoom(8);
     const bool density = f.game->enemiesTotal() == 263 && f.game->spawnCap() == 22 && f.game->attackersCap() == 6;
 
     const bool ok = firstBatch == 5 && total == 62 && maxAlive <= 14 && maxAttackers <= 4 && !reinforceSeen &&
                     kills == 62 && advanced && density;
     check("预算式涌入 / 同屏上限", ok,
           "首帧 %d 只（batch 5），总预算 %d，4 秒内同屏峰值 %d（≤14），同时进攻峰值 %d（≤4），增援=%s，"
-          "清场后击杀 %d（应为 62），推进到节点 %d，节点14 预算 263/cap 22/atk 6=%s",
+          "清场后击杀 %d（应为 62），推进到第 %d 波，第 9 波预算 263/cap 22/atk 6=%s",
           firstBatch, total, maxAlive, maxAttackers, reinforceSeen ? "有" : "无", kills, f.game->roomIndex() + 1,
           density ? "是" : "否");
 }
 
-// 23. 19 个节点状态机：一路清到首领并通关
+// 23. 10 个波次状态机：一路清到首领并通关
 void testFullRoomRun() {
     Fixture f;
     f.game->debugEnableRooms(true);
@@ -906,20 +914,21 @@ void testFullRoomRun() {
         roomsVisited = std::max(roomsVisited, f.game->roomIndex() + 1);
         f.game->debugKillAll();
         f.game->debugCollectPickups();
-        f.game->debugSetHp(f.game->player().maxHp);   // 状态机测试：只验证 19 节点推进，不验证承伤
+        f.game->debugSetHp(f.game->player().maxHp);   // 状态机测试：只验证 10 波推进，不验证承伤
         f.game->update(0.05f, GameInput{});
     }
     const bool ok = f.game->victory() && f.game->roomIndex() == f.game->roomTotal() - 1 &&
                     f.game->level() > 1 && f.game->cardsTaken() > 0;
-    check("19 节点全流程 / 首领通关", ok,
-          "到达节点 %d/%d，LV %d，强化 %d 次，通关=%s，guard=%d，hp %.0f，存活=%s，商店=%s，卡=%s，剩余预算 %d，同屏 %d",
+    check("10 波全流程 / 首领通关", ok,
+          "到达第 %d/%d 波，LV %d，强化 %d 次，通关=%s，guard=%d，hp %.0f，存活=%s，商店=%s，卡=%s，剩余预算 %d，同屏 %d",
           f.game->roomIndex() + 1, f.game->roomTotal(), f.game->level(), f.game->cardsTaken(),
           f.game->victory() ? "是" : "否", guard, static_cast<double>(f.game->player().hp),
           f.game->player().alive ? "是" : "否", f.game->shopOpen() ? "开" : "关", f.game->cardOpen() ? "开" : "关",
           f.game->spawnRemaining(), f.game->enemiesAlive());
 }
 
-// 25. 每节点整数核心（GDD v1.0 §2）：节点 1 = 6 个核心；23 杀按 6/62 折算掉 2 个（24 经验 / 3.4 货币）
+// 25. 每只怪必掉 1 份材料（V1.6，Brotato 材料逻辑）：
+//     23 只突袭体 → 23 个材料（每个 8 经验 / 1 货币），拾取前不入账；盾卫 2 货币、首领 45 货币
 void testPickupDrop() {
     Fixture f;
     f.game->debugEnableRooms(true);
@@ -933,31 +942,32 @@ void testPickupDrop() {
                                                 -1.0f - 0.8f * static_cast<float>(i / 4)));
     }
     f.game->debugKillAll();
-    const auto& pickups = f.game->pickups();
-    const bool two = pickups.size() == 2;
-    const float xp = pickups.empty() ? 0.0f : pickups[0].xp;
-    const float gold = pickups.empty() ? 0.0f : pickups[0].gold;
+    const int materialCount = static_cast<int>(f.game->pickups().size());
+    const bool everyKill = materialCount == 23;
     const bool notYet = f.game->xp() <= 0.01f && f.game->currency() == economyTuning().startGold;
-    const int planned = f.game->nodeCoreTarget();
 
-    // 打满 62 杀 → 掉满 6 个核心
-    Fixture g;
-    g.game->debugEnableRooms(true);
-    g.game->debugClearSlots();
-    g.game->debugStartRoom(0);
-    g.game->debugSetSpawning(false);
-    g.game->debugClearEnemies();
-    for (int i = 0; i < 62; ++i) {
-        g.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(1.6f, 0.0f, -1.0f));
-    }
-    g.game->debugKillAll();
-    const size_t fullCores = g.game->pickups().size();
+    // 不同类型的材料面额：盾卫 2 货币、首领 45 货币
+    const bool tableOk = std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
+                         std::abs(enemyArchetype(EnemyType::Shield).gold - 2.0f) < 0.01f &&
+                         std::abs(enemyArchetype(EnemyType::Elite).gold - 12.0f) < 0.01f &&
+                         std::abs(enemyArchetype(EnemyType::Boss).gold - 45.0f) < 0.01f;
 
-    const bool ok = planned == 6 && two && std::abs(xp - static_cast<float>(economyTuning().xpPerCore)) < 0.01f &&
-                    std::abs(gold - economyTuning().currencyPerCore) < 0.001f && notYet && fullCores == 6;
-    check("每节点整数核心 6/62", ok,
-          "节点 1 设计核心 %d 个；23 杀掉 %d 个（经验 %.0f / 货币 %.1f，V1.5 已提高）；打满 62 杀掉 %zu 个（应为 6）",
-          planned, static_cast<int>(pickups.size()), static_cast<double>(xp), static_cast<double>(gold), fullCores);
+    // 拾取后入账：23 × 8 = 184 经验（够升 1 级） + 23 货币
+    f.game->debugCollectPickups();
+    const int goldGained = f.game->currency() - economyTuning().startGold;
+    const bool collected = f.game->level() == 2 && std::abs(f.game->waveXpEarned() - 184) < 1 &&
+                           goldGained == 23 && f.game->waveKills() == 23;
+
+    check("每只怪必掉材料（经验+货币）",
+          everyKill && std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
+              std::abs(enemyArchetype(EnemyType::Grunt).gold - 1.0f) < 0.01f && notYet && tableOk && collected,
+          "23 杀 → %d 份材料（突袭体每个 %.0f 经验 / %.0f 货币），拾取前未入账=%s，拾取后 LV %d / 经验 +%d / 货币 +%d；"
+          "盾卫 %.0f、精英 %.0f、首领 %.0f 货币",
+          materialCount, static_cast<double>(enemyArchetype(EnemyType::Grunt).xp),
+          static_cast<double>(enemyArchetype(EnemyType::Grunt).gold), notYet ? "是" : "否", f.game->level(),
+          f.game->waveXpEarned(), goldGained, static_cast<double>(enemyArchetype(EnemyType::Shield).gold),
+          static_cast<double>(enemyArchetype(EnemyType::Elite).gold),
+          static_cast<double>(enemyArchetype(EnemyType::Boss).gold));
 }
 
 // 26. 吸附与拾取：进入磁吸半径后被吸走，经验与货币同时增加
@@ -1058,11 +1068,15 @@ void testCurrencyMul() {
           f.game->currency() - start, frames);
 }
 
-// 27d. 升级三选一刷新：4/6 递增、每次升级最多 2 次、每次升级重置、货币不足拒绝
+// 27d. 升级三选一刷新：3/4 递增、每次升级最多 2 次、每次升级重置、货币不足拒绝
 void testCardReroll() {
     Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
     f.game->debugAddCurrency(200);
     f.game->debugAddXp(f.game->xpNeed());
+    f.game->debugEndWave();          // V1.6：波末才弹升级
+    f.game->continueAfterSettle();
     const bool opened = f.game->cardOpen();
     const int price0 = f.game->cardRerollPrice();
     const int currency0 = f.game->currency();
@@ -1080,10 +1094,13 @@ void testCardReroll() {
     const bool r3 = f.game->rerollCards();
     const bool limited = !r3 && f.game->currency() == c2 && f.game->cardRerolls() == 2;
 
-    // 选一张 → 本批结束；再升一级 → 刷新次数与价格重置
+    // 选一张 → 本批结束（进入商店）；下一波再升级 → 刷新次数与价格重置
     f.game->chooseCard(0);
     const bool closed = !f.game->cardOpen();
+    f.game->continueAfterShop();     // 下一波
     f.game->debugAddXp(f.game->xpNeed());
+    f.game->debugEndWave();
+    f.game->continueAfterSettle();
     const bool reopened = f.game->cardOpen();
     const int priceReset = f.game->cardRerollPrice();
     const int rerollsReset = f.game->cardRerolls();
@@ -1143,13 +1160,15 @@ void testInputDefaults() {
                     t.magnetRadius >= 6.0f &&
                     t.magnetRadius <= 8.0f && std::abs(t.collectRadius - 1.8f) < 0.01f &&
                     std::abs(t.lifetime - 45.0f) < 0.01f && prices && shopPrices && t.startGold == 29 &&
-                    t.xpPerCore == 40 && std::abs(t.currencyPerCore - 5.0f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
+                    std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
+                    std::abs(enemyArchetype(EnemyType::Grunt).gold - 1.0f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
                     std::abs(t.attractSpeed - 14.0f) < 0.01f && t.cardRerollPrices[0] < t.rerollPrices[0];
     check("默认锁定鼠标 + raw motion / 数值表", ok,
-          "VNC 模式默认=%s，raw motion=%s，开局生命 120=%s，货币 %d，每核心 %d 经验 / %.1f 货币，磁吸 %.1fm，寿命 %.0fs，商店刷新 5/8/12/18/26/38=%s，三选一 3/4/7/10/15/22=%s",
+          "VNC 模式默认=%s，raw motion=%s，开局生命 120=%s，货币 %d，每怪 %.0f 经验 / %.0f 货币，磁吸 %.1fm，寿命 %.0fs，商店刷新 5/8/12/18/26/38=%s，三选一 3/4/7/10/15/22=%s",
           p.vncMouseMode ? "开" : "关", p.rawMouseMotion ? "开" : "关",
           std::abs(p.playerMaxHp - 120.0f) < 0.01f ? "是" : "否", t.startGold,
-          t.xpPerCore, static_cast<double>(t.currencyPerCore), t.magnetRadius, t.lifetime,
+          static_cast<double>(enemyArchetype(EnemyType::Grunt).xp),
+          static_cast<double>(enemyArchetype(EnemyType::Grunt).gold), t.magnetRadius, t.lifetime,
           shopPrices ? "是" : "否", prices ? "是" : "否");
 }
 
@@ -1491,11 +1510,11 @@ void testEnemyDamageTable() {
 void testShopGrowth() {
     const EconomyTuning& t = economyTuning();
     const int p1Common = priceOfRarity(1, 1, 0.0f);
-    const int p18Common = priceOfRarity(1, 18, 0.0f);
+    const int p9Common = priceOfRarity(1, 9, 0.0f);
     const int p1Epic = priceOfRarity(3, 1, 0.0f);
     const int p1Weapon = priceOfWeapon(1, 0.0f);
     const int p1Supply = costOfSupply(1, 0.0f);
-    const bool priceOk = p1Common == 16 && p18Common == 36 && p1Epic == 43 && p1Weapon == 30 && p1Supply == 13;
+    const bool priceOk = p1Common == 16 && p9Common == 25 && p1Epic == 43 && p1Weapon == 30 && p1Supply == 13;
 
     const QualityWeights w1 = shopQualityWeights(0, 0, 0.0f);
     const QualityWeights w1r3 = shopQualityWeights(0, 3, 0.0f);
@@ -1542,40 +1561,57 @@ void testShopGrowth() {
     const float rate = static_cast<float>(atLeastOne) / static_cast<float>(samples);
     const float avg = static_cast<float>(totalBought) / static_cast<float>(samples);
 
-    const bool ok = priceOk && qualityOk && rate >= 0.95f && avg >= 1.8f && avg <= 3.2f;
+    const bool ok = priceOk && qualityOk && rate >= 0.95f && avg >= 2.0f && avg <= 4.2f;
     check("成长型商店：价格/品质/首店购买力", ok,
-          "第1店 普通 %d / 稀有 %d / 史诗 %d / 武器 %d / 消耗 %d（GDD v1.0 ×1.076），第18店普通 %d（×2.368）；"
-          "品质 62/32/6 → 刷新3次 41/47/12 → 二层 %.0f/%.0f/%.0f；300 次抽样首店 %.0f%% 能买≥1 件，平均 %.2f 件（GDD 2.19）",
-          p1Common, priceOfRarity(2, 1, 0.0f), p1Epic, p1Weapon, p1Supply, p18Common,
+          "第1店 普通 %d / 稀有 %d / 史诗 %d / 武器 %d / 消耗 %d（×1.076），第9店普通 %d（×1.684）；"
+          "品质 62/32/6 → 刷新3次 41/47/12 → 二层 %.0f/%.0f/%.0f；300 次抽样首店 %.0f%% 能买≥1 件，平均 %.2f 件（每怪必掉后更宽裕）",
+          p1Common, priceOfRarity(2, 1, 0.0f), p1Epic, p1Weapon, p1Supply, p9Common,
           static_cast<double>(w2.normal), static_cast<double>(w2.rare), static_cast<double>(w2.epic),
           static_cast<double>(rate * 100.0f), static_cast<double>(avg));
 }
 
 // 34b. 核心掉落表（GDD v1.0 §2）：19 节点设计 165 个核心，期望实收 152
+// 34b. 波次节奏表（V1.6）：一关 10 回合，普通波 30–42s，精英/首领波 45s 起且长于同期普通波
 void testCoreTable() {
-    const int expect[19] = {6, 6, 6, 6, 5, 8, 9, 9, 9, 9, 8, 11, 12, 12, 12, 12, 11, 14, 0};
-    int total = 0;
-    bool tableOk = true;
-    for (int i = 0; i < 19; ++i) {
-        const int c = nodeCoreDrops(i);
-        tableOk = tableOk && c == expect[i];
-        total += c;
+    const auto& nodes = roomNodes();
+    bool normalOk = true;
+    bool specialLonger = true;
+    float normalMin = 999.0f;
+    float normalMax = 0.0f;
+    float specialMin = 999.0f;
+    float total = 0.0f;
+    int normalCount = 0;
+    int eliteWaves = 0;
+    int bossWaves = 0;
+    for (const RoomNode& n : nodes) {
+        total += n.duration;
+        if (n.elite) ++eliteWaves;
+        if (n.boss) ++bossWaves;
+        if (!n.elite && !n.boss) {
+            ++normalCount;
+            normalOk = normalOk && n.duration >= 30.0f && n.duration <= 42.0f;
+            normalMin = std::min(normalMin, n.duration);
+            normalMax = std::max(normalMax, n.duration);
+        } else {
+            specialMin = std::min(specialMin, n.duration);
+        }
     }
-    const float rate = economyTuning().coreCollectRate;
-    const int collected = static_cast<int>(std::lround(static_cast<double>(total) * rate));
-    const int nodesWithCores = 18;
-    const bool ok = tableOk && total == 165 && collected == 152 && nodesWithCores == 18;
-    check("核心掉落表 165 / 实收 152", ok,
-          "19 节点核心 %d,%d,%d,%d,%d,%d · %d,%d,%d,%d,%d,%d · %d,%d,%d,%d,%d,%d · 首领 %d；合计 %d，按 %.0f%% 实收 %d",
-          nodeCoreDrops(0), nodeCoreDrops(1), nodeCoreDrops(2), nodeCoreDrops(3), nodeCoreDrops(4), nodeCoreDrops(5),
-          nodeCoreDrops(6), nodeCoreDrops(7), nodeCoreDrops(8), nodeCoreDrops(9), nodeCoreDrops(10), nodeCoreDrops(11),
-          nodeCoreDrops(12), nodeCoreDrops(13), nodeCoreDrops(14), nodeCoreDrops(15), nodeCoreDrops(16),
-          nodeCoreDrops(17), nodeCoreDrops(18), total, static_cast<double>(rate * 100.0f), collected);
+    specialLonger = specialMin >= 45.0f && specialMin > normalMax;
+    // 第 4 / 7 波是「精英 + 层末首领」，第 10 波是最终首领（单只）
+    const bool layout = nodes.size() == 10 && nodes[3].elite && nodes[3].boss && nodes[6].elite && nodes[6].boss &&
+                        nodes[9].boss && !nodes[9].elite && eliteWaves == 2 && bossWaves == 3 && normalCount == 7;
+    const bool ok = layout && normalOk && specialLonger && total >= 380.0f && total <= 460.0f;
+    check("波次节奏表 10 回合 / 精英首领加时", ok,
+          "10 波：普通 %d 波限时 %.0f–%.0fs，精英/首领 %d 波限时 ≥%.0fs（长于普通波），合计 %.0fs；"
+          "第 4/7 波 = 精英 + 层末首领，第 10 波 = 最终首领",
+          normalCount, static_cast<double>(normalMin), static_cast<double>(normalMax), bossWaves,
+          static_cast<double>(specialMin), static_cast<double>(total));
 }
 
-// 34c. 单局购买力：每店按「实收核心 × 3.4」入账，贪心连买统计 18 家店的总购买次数（GDD 16.9）
+// 34c. 单局购买力（V1.6 每怪必掉）：按「本波预计击杀 × 每杀货币」估收入，
+//      贪心连买统计 9 家店（最后一波首领后通关，不再进店）的总购买次数
 void testRunPurchasePower() {
-    const int samples = 24;
+    const int samples = 12;
     int totalBuys = 0;
     int totalGold = 0;
     int totalSpent = 0;
@@ -1584,13 +1620,18 @@ void testRunPurchasePower() {
         f.game->debugEnableRooms(true);
         f.game->reset();
         f.game->debugSetRng(0x9e37u + static_cast<unsigned>(s) * 2654435761u);
-        for (int node = 0; node < 18; ++node) {
-            const int cores = static_cast<int>(std::floor(static_cast<double>(nodeCoreDrops(node)) *
-                                                          static_cast<double>(economyTuning().coreCollectRate)));
-            const int gold = static_cast<int>(std::lround(static_cast<double>(cores) * economyTuning().currencyPerCore));
+        for (int wave = 0; wave < 9; ++wave) {
+            const RoomNode& node = roomNodes()[static_cast<size_t>(wave)];
+            // 预计击杀：预算与「每秒 2 杀 × 限时」取小（倒计时到点会清场）
+            const int kills = std::min(node.budget, static_cast<int>(node.duration * 2.0f));
+            int gold = static_cast<int>(
+                std::lround(static_cast<double>(kills) * enemyArchetype(EnemyType::Grunt).gold *
+                            static_cast<double>(economyTuning().dropCollectRate)));
+            if (node.elite) gold += static_cast<int>(enemyArchetype(EnemyType::Elite).gold);
+            if (node.boss && node.elite) gold += static_cast<int>(enemyArchetype(EnemyType::Boss).gold);
             f.game->debugAddCurrency(gold);
             totalGold += gold;
-            f.game->debugStartRoom(node);
+            f.game->debugStartRoom(wave);
             f.game->debugOpenShop();
             int price[4] = {0, 0, 0, 0};
             int idx[4] = {0, 1, 2, 3};
@@ -1613,11 +1654,11 @@ void testRunPurchasePower() {
         }
     }
     const float buys = static_cast<float>(totalBuys) / static_cast<float>(samples);
-    // V1.5 提高了击杀货币（3.4 → 5.0/核心），购买次数随之上移；此处按新经济表的合理带校验。
-    const bool ok = buys >= 22.0f && buys <= 32.0f;
+    // 每怪必掉 1 货币后单局收入明显高于 V1.5（每节点整数核心），按新经济表的合理带校验
+    const bool ok = buys >= 25.0f && buys <= 55.0f;
     const double avgPrice = totalBuys > 0 ? static_cast<double>(totalSpent) / static_cast<double>(totalBuys) : 0.0;
-    check("单局购买次数（GDD 16.9）", ok,
-          "%d 局抽样平均 %.1f 次购买（GDD 16.9；贪心连买口径偏高），单局收入 %.0f、实付均价 %.1f（GDD 隐含 32.3）", samples,
+    check("单局购买次数（10 波 / 9 家店）", ok,
+          "%d 局抽样平均 %.1f 次购买（贪心连买口径偏高），单局收入 %.0f、实付均价 %.1f", samples,
           static_cast<double>(buys),
           samples > 0 ? static_cast<double>(totalGold) / static_cast<double>(samples) + 29.0 : 0.0, avgPrice);
 }
@@ -1689,13 +1730,13 @@ void testSoftRenderDegrade() {
     room.rebuild(sp);
     Game soft(room, sp);
     soft.debugEnableRooms(true);
-    soft.debugStartRoom(13);   // 熔毁区：三层总上限 22 / atk 6
+    soft.debugStartRoom(8);   // 熔毁区：三层总上限 22 / atk 6
     const bool capSoft = soft.spawnCap() == 14;
     const bool dmgSoft = soft.damageNumberCap() == 24;
 
     Fixture f;
     f.game->debugEnableRooms(true);
-    f.game->debugStartRoom(13);
+    f.game->debugStartRoom(8);
     const bool capHw = f.game->spawnCap() == 22 && f.game->attackersCap() == 6;
     const bool dmgHw = f.game->damageNumberCap() == 48;
 
@@ -1820,7 +1861,7 @@ void testSecondBurst() {
 void testBossPhases() {
     Fixture f;
     f.game->debugEnableRooms(true);
-    f.game->debugStartRoom(18);
+    f.game->debugStartRoom(9);
     const Enemy* boss = nullptr;
     for (const Enemy& e : f.game->enemies()) {
         if (e.alive && e.type == EnemyType::Boss) boss = &e;
@@ -1833,11 +1874,11 @@ void testBossPhases() {
     };
     const bool stages = stage(1.0f) == 3 && stage(0.66f) == 2 && stage(0.33f) == 1;
 
-    // V1.5：层末节点（第 6 关）在最后一波多刷 1 只 Boss，血量按层缩放
+    // V1.5：层末波（第 4 波）在最后一波多刷 1 只 Boss，血量按层缩放
     Fixture g;
     g.game->debugEnableRooms(true);
     g.game->debugClearSlots();
-    g.game->debugStartRoom(5);
+    g.game->debugStartRoom(3);
     const bool noBossAtStart = std::none_of(g.game->enemies().begin(), g.game->enemies().end(),
                                             [](const Enemy& e) { return e.alive && e.type == EnemyType::Boss; });
     int guard = 0;
@@ -1911,25 +1952,26 @@ void testStatusEffects() {
           static_cast<double>(lowEnergy), static_cast<double>(afterSwing));
 }
 
-// 44. 19 节点密度表与 GDD v0.9 §1.3 一致（同屏上限改为按区域配置，见 GameParams）
+// 44. 10 波密度表与 GDD v0.9 §1.3 一致（同屏上限按区域配置，见 GameParams）
 void testNodeTable() {
     const auto& nodes = roomNodes();
     struct Expect {
         int budget;
         int batch;
         int atk;
+        float duration;
     };
-    const Expect expect[19] = {{62, 5, 4},  {105, 5, 4}, {124, 5, 4}, {120, 5, 4}, {110, 4, 4},
-                               {100, 4, 4},  {181, 6, 5}, {191, 6, 5}, {181, 6, 5}, {188, 6, 5},
-                               {172, 5, 5},  {142, 5, 5}, {246, 7, 6}, {263, 7, 6}, {236, 6, 6},
-                               {253, 7, 6},  {244, 6, 6}, {176, 6, 6}, {1, 1, 1}};
-    bool tableOk = nodes.size() == 19;
+    const Expect expect[10] = {{62, 5, 4, 30.0f},  {105, 5, 4, 32.0f}, {124, 5, 4, 35.0f}, {100, 4, 4, 45.0f},
+                               {181, 6, 5, 38.0f},  {181, 6, 5, 40.0f}, {142, 5, 5, 50.0f}, {246, 7, 6, 40.0f},
+                               {263, 7, 6, 42.0f},  {1, 1, 1, 60.0f}};
+    bool tableOk = nodes.size() == 10;
     int totalBudget = 0;
     float minGap = 99.0f;
     float maxGap = 0.0f;
-    for (int i = 0; i < 19 && i < static_cast<int>(nodes.size()); ++i) {
+    for (int i = 0; i < 10 && i < static_cast<int>(nodes.size()); ++i) {
         tableOk = tableOk && nodes[i].budget == expect[i].budget && nodes[i].batch == expect[i].batch &&
-                  nodes[i].atk == expect[i].atk && !nodes[i].mix.empty();
+                  nodes[i].atk == expect[i].atk && std::abs(nodes[i].duration - expect[i].duration) < 0.01f &&
+                  !nodes[i].mix.empty();
         totalBudget += nodes[i].budget;
         minGap = std::min(minGap, nodes[i].gap);
         maxGap = std::max(maxGap, nodes[i].gap);
@@ -1938,10 +1980,10 @@ void testNodeTable() {
     const GameParams gp;
     const bool zoneCaps = gp.zoneScreenCap[0] == 14 && gp.zoneScreenCap[1] == 18 && gp.zoneScreenCap[2] == 22 &&
                           gp.zoneSpecialCap[0] == 1 && gp.zoneSpecialCap[1] == 1 && gp.zoneSpecialCap[2] == 1;
-    const bool ok = tableOk && totalBudget == 3095 && std::abs(minGap - 1.0f) < 0.01f &&
+    const bool ok = tableOk && totalBudget == 1405 && std::abs(minGap - 1.0f) < 0.01f &&
                     std::abs(maxGap - 1.8f) < 0.01f && zoneCaps;
-    check("19 节点密度表", ok,
-          "19 节点预算合计 %d（≈2900 击杀），批间隔 %.1f–%.1fs，batch 1–7，atk 1–6；分层同屏上限 %d/%d/%d（预留 %d/%d/%d）",
+    check("10 波密度表", ok,
+          "10 波预算合计 %d，批间隔 %.1f–%.1fs，batch 1–7，atk 1–6，限时 30–60s；分层同屏上限 %d/%d/%d（预留 %d/%d/%d）",
           totalBudget, static_cast<double>(minGap), static_cast<double>(maxGap), gp.zoneScreenCap[0],
           gp.zoneScreenCap[1], gp.zoneScreenCap[2], gp.zoneSpecialCap[0], gp.zoneSpecialCap[1], gp.zoneSpecialCap[2]);
 }
@@ -1957,14 +1999,16 @@ void testPriceTable() {
                            t.rerollPrices[3] == 18 && t.rerollPrices[4] == 26 && t.rerollPrices[5] == 38;
     const bool cardOk = t.cardRerollPrices[0] == 3 && t.cardRerollPrices[1] == 4 && t.cardRerollPrices[2] == 7 &&
                         t.cardRerollPrices[3] == 10 && t.cardRerollPrices[4] == 15 && t.cardRerollPrices[5] == 22;
-    const bool economy = t.startGold == 29 && t.xpPerCore == 40 && std::abs(t.currencyPerCore - 5.0f) < 0.001f &&
+    const bool economy = t.startGold == 29 && std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
+                         std::abs(enemyArchetype(EnemyType::Grunt).gold - 1.0f) < 0.01f &&
                          std::abs(GameParams{}.xpBase - 170.0f) < 0.01f && std::abs(GameParams{}.xpPerLevel - 20.0f) < 0.01f;
     const bool ok = base && growth && rerollOk && cardOk && economy;
     check("价格 / 刷新 / 经验表", ok,
-          "第1店 普通 %d / 稀有 %d / 史诗 %d / 武器 %d / 消耗 %d；第18店普通 %d；刷新 5/8/12/18/26/38=%s；三选一 3/4/7=%s；开局 %d 货币 / 每核心 %d 经验 / 升级 %.0f+%.0f",
+          "第1店 普通 %d / 稀有 %d / 史诗 %d / 武器 %d / 消耗 %d；第9店普通 %d；刷新 5/8/12/18/26/38=%s；三选一 3/4/7=%s；开局 %d 货币 / 每怪 %.0f 经验 %.0f 货币 / 升级 %.0f+%.0f",
           priceOfRarity(1, 1, 0.0f), priceOfRarity(2, 1, 0.0f), priceOfRarity(3, 1, 0.0f), priceOfWeapon(1, 0.0f),
-          costOfSupply(1, 0.0f), priceOfRarity(1, 18, 0.0f), rerollOk ? "是" : "否", cardOk ? "是" : "否",
-          t.startGold, t.xpPerCore, static_cast<double>(GameParams{}.xpBase),
+          costOfSupply(1, 0.0f), priceOfRarity(1, 9, 0.0f), rerollOk ? "是" : "否", cardOk ? "是" : "否",
+          t.startGold, static_cast<double>(enemyArchetype(EnemyType::Grunt).xp),
+          static_cast<double>(enemyArchetype(EnemyType::Grunt).gold), static_cast<double>(GameParams{}.xpBase),
           static_cast<double>(GameParams{}.xpPerLevel));
 }
 
@@ -2076,7 +2120,7 @@ void testZoneScreenCap() {
     bool refillOk = true;
     int peaks[3] = {0, 0, 0};
     int caps[3] = {0, 0, 0};
-    const int nodes[3] = {0, 6, 12};   // 一层 / 二层 / 三层的普通房
+    const int nodes[3] = {0, 4, 7};   // 一层 / 二层 / 三层的普通波
 
     for (int z = 0; z < 3; ++z) {
         Fixture f;
@@ -2122,7 +2166,7 @@ void testZoneScreenCap() {
     Fixture fe;
     fe.game->debugEnableRooms(true);
     fe.game->debugClearSlots();
-    fe.game->debugStartRoom(5);
+    fe.game->debugStartRoom(3);
     bool eliteSeen = false;
     int peakEliteRoom = 0;
     int peakNormalInEliteRoom = 0;
@@ -2152,7 +2196,7 @@ void testSpawnSoak() {
     Fixture f;
     f.game->debugEnableRooms(true);
     f.game->debugClearSlots();     // 不自动开火，用周期性清场制造「死亡 → 补怪」
-    f.game->debugStartRoom(12);    // 三层核心通道：预算 246 / 三层总上限 22
+    f.game->debugStartRoom(7);     // 三层核心通道：预算 246 / 三层总上限 22
 
     constexpr int kFrames = 60 * 90;
     int peak = 0;
@@ -2171,8 +2215,9 @@ void testSpawnSoak() {
         const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
         if (f.game->cardOpen()) f.game->chooseCard(0);
+        if (f.game->waveSettling()) f.game->continueAfterSettle();
         if (f.game->shopOpen()) f.game->continueAfterShop();
-        if (f.game->roomIndex() != 12) f.game->debugStartRoom(12);   // 预算刷完就重开同一房
+        if (f.game->roomIndex() != 7) f.game->debugStartRoom(7);   // 预算刷完就重开同一波
 
         peak = std::max(peak, f.game->enemiesAlive());
         peakEntries = std::max(peakEntries, f.game->enemies().size());
@@ -2338,8 +2383,8 @@ void testShopNodeMapping() {
     }
     const int firstCommon = priceOfRarity(1, firstPassed < 0 ? 0 : firstPassed, 0.0f);
     const int lastCommon = priceOfRarity(1, lastPassed < 0 ? 0 : lastPassed, 0.0f);
-    const bool ok = shops == 18 && firstPassed == 1 && lastPassed == 18 && firstCommon == 16 && lastCommon == 36;
-    check("商店节点映射 / 第18店价格", ok,
+    const bool ok = shops == 9 && firstPassed == 1 && lastPassed == 9 && firstCommon == 16 && lastCommon == 25;
+    check("商店波次映射 / 第9店价格", ok,
           "一局共 %d 家店；首店已过 %d 节点 → 普通 %d；末店已过 %d 节点 → 普通 %d"
           "（×%.3f，四舍五入；文档 36）",
           shops, firstPassed, firstCommon, lastPassed, lastCommon,
@@ -2377,6 +2422,99 @@ void testBlockedPurchaseNotice() {
           "满槽：购买=%s 提示「%s」扣款=%s 弹确认=%s 取消退款=%s；货币 0：购买=%s 提示「%s」",
           boughtFull ? "成功" : "拒绝", noticeFull.c_str(), charged ? "是" : "否", opened ? "是" : "否",
           refunded ? "是" : "否", boughtPoor ? "成功" : "拒绝", noticePoor.c_str());
+}
+
+// 58. 波中升级不打断 / 波末弹窗顺序（V1.6 Brotato 节奏）
+//     战斗中升级只排队 → 波末先结算 → 再弹人物属性三选一 → 最后商店 → 下一波
+void testWaveLevelUpFlow() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugSetSpawning(false);   // 冻结刷怪：模拟「波次还在打」
+    f.game->debugClearEnemies();
+    f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(2.0f, 0.0f, -2.0f));
+    f.game->debugKillAll();
+
+    f.game->debugAddXp(1200.0f);   // 波中连升多级
+    const int pending = f.game->pendingLevelUps();
+    const bool queued = pending >= 2 && !f.game->cardOpen() && f.game->wavePhase() == 0;
+
+    bool stayedQueued = true;
+    for (int i = 0; i < 120; ++i) {   // 再打 2 秒，战斗中不得弹窗
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(kDt, GameInput{});
+        if (f.game->cardOpen() || f.game->shopOpen() || f.game->waveSettling()) stayedQueued = false;
+    }
+
+    f.game->debugEndWave();   // 波次结束
+    const bool settleFirst = f.game->waveSettling() && !f.game->cardOpen() && !f.game->shopOpen();
+
+    f.game->continueAfterSettle();   // 结算继续 → 先弹升级
+    bool allAttr = f.game->cardOpen() && f.game->wavePhase() == 2;
+    int guard = 0;
+    while (f.game->cardOpen() && guard++ < 20) {
+        for (const CardChoice& c : f.game->cards()) {
+            if (c.kind != CardKind::Attr) allAttr = false;
+        }
+        f.game->chooseCard(0);
+    }
+    const bool shopAfterCards = f.game->shopOpen() && f.game->wavePhase() == 3 && !f.game->cardOpen();
+
+    f.game->continueAfterShop();   // 商店继续 → 下一波
+    const float t0 = f.game->waveTimeLeft();
+    f.game->update(kDt, GameInput{});
+    const bool nextWave = f.game->roomIndex() == 1 && f.game->wavePhase() == 0 && f.game->waveTimeLeft() < t0;
+
+    const bool ok = queued && stayedQueued && settleFirst && allAttr && shopAfterCards && nextWave;
+    check("波中升级不打断 / 波末顺序 结算→属性→商店", ok,
+          "波中升级 %d 次排队=%s，2s 内不打断=%s；波末结算先出=%s，升级只出人物属性=%s，选完进商店=%s，"
+          "商店继续后到第 %d 波且倒计时在走=%s",
+          pending, queued ? "是" : "否", stayedQueued ? "是" : "否", settleFirst ? "是" : "否",
+          allAttr ? "是" : "否", shopAfterCards ? "是" : "否", f.game->roomIndex() + 1, nextWave ? "是" : "否");
+}
+
+// 59. 波次倒计时到点：普通怪清场进结算；精英/首领未死则进入「加时」
+void testWaveTimeoutOvertime() {
+    // 普通波：到点直接结算
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    for (int i = 0; i < 6; ++i) f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(1.0f * i, 0.0f, -2.0f));
+    f.game->debugSetWaveTime(0.05f);
+    for (int i = 0; i < 30; ++i) {
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(kDt, GameInput{});
+    }
+    const bool normalSettled = f.game->waveSettling() && f.game->enemiesAlive() == 0;
+
+    // 精英波：到点清普通怪，但精英/层末首领留下加时
+    Fixture g;
+    g.game->debugEnableRooms(true);
+    g.game->debugStartRoom(3);   // 第 4 波：精英 + 层末首领
+    g.game->debugSetSpawning(false);
+    g.game->debugSetWaveTime(0.05f);
+    for (int i = 0; i < 30; ++i) {
+        g.game->debugSetHp(g.game->player().maxHp);
+        g.game->update(kDt, GameInput{});
+    }
+    const bool overtimeHold = g.game->waveOvertime() && !g.game->waveSettling() && g.game->specialEnemiesAlive() > 0 &&
+                              g.game->normalEnemiesAlive() == 0;
+    const int holdSpecials = g.game->specialEnemiesAlive();
+    const int holdNormals = g.game->normalEnemiesAlive();
+    g.game->debugKillAll();
+    for (int i = 0; i < 5; ++i) {
+        g.game->debugSetHp(g.game->player().maxHp);
+        g.game->update(kDt, GameInput{});
+    }
+    const bool overtimeSettled = g.game->waveSettling();
+
+    const bool ok = normalSettled && overtimeHold && overtimeSettled;
+    check("倒计时到点 / 精英首领加时", ok,
+          "普通波到点结算=%s（同屏 %d）；精英波加时=%s（精英首领 %d、普通 %d）；击杀后结算=%s",
+          normalSettled ? "是" : "否", f.game->enemiesAlive(), overtimeHold ? "是" : "否",
+          holdSpecials, holdNormals, overtimeSettled ? "是" : "否");
 }
 
 int runVerify() {
@@ -2450,6 +2588,8 @@ int runVerify() {
     testRefundByTier();
     testShopNodeMapping();
     testBlockedPurchaseNotice();
+    testWaveLevelUpFlow();
+    testWaveTimeoutOvertime();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

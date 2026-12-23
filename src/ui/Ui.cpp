@@ -259,25 +259,34 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                        IM_COL32(185, 198, 212, 215), buf);
     }
 
-    // —— 节点 / 波次 / 剩余 ——
+    // —— 波次 / 倒计时（V1.6：一关 10 回合，Brotato 节奏）——
     {
-        char buf[192];
-        std::snprintf(buf, sizeof(buf), "节点 %d/%d · %s", game.roomIndex() + 1, game.roomTotal(),
-                      game.roomName());
-        textCentered(dl, ImVec2(center.x, 30.0f), IM_COL32(235, 240, 245, 245), buf);
+        char buf[224];
+        std::snprintf(buf, sizeof(buf), "第 %d / %d 波 · %s", game.roomIndex() + 1, game.roomTotal(), game.roomName());
+        textCentered(dl, ImVec2(center.x, 24.0f), IM_COL32(235, 240, 245, 245), buf);
 
+        const float left = std::max(game.waveTimeLeft(), 0.0f);
+        const float limit = std::max(game.waveTimeLimit(), 1.0f);
+        const bool urgent = left <= 8.0f && !game.waveOvertime();
+        const ImU32 timeColor = game.waveOvertime() ? IM_COL32(255, 170, 90, 245)
+                                                    : (urgent ? IM_COL32(240, 96, 84, 245) : IM_COL32(196, 210, 226, 230));
+        const int leftSec = static_cast<int>(std::ceil(left));
         const int alive = game.enemiesAlive();
-        const int total = std::max(game.enemiesTotal(), 1);
-        if (game.roomIsBoss()) {
-            std::snprintf(buf, sizeof(buf), "首领战 · 剩余 %d", alive);
+        if (game.wavePhase() != 0) {
+            std::snprintf(buf, sizeof(buf), "波次结束 · 击杀 %d · 经验 +%d · 货币 +%d", game.waveKills(),
+                          game.waveXpEarned(), game.waveGoldEarned());
+        } else if (game.waveOvertime()) {
+            std::snprintf(buf, sizeof(buf), "加时 · 击败精英/首领后结算 · 同屏 %d", alive);
+        } else if (game.pendingLevelUps() > 0) {
+            std::snprintf(buf, sizeof(buf), "剩余 %02d:%02d / 限时 %02d:%02d · 击杀 %d · 同屏 %d/%d · 待升级 ×%d",
+                          leftSec / 60, leftSec % 60, static_cast<int>(limit) / 60, static_cast<int>(limit) % 60,
+                          game.waveKills(), alive, game.spawnCap(), game.pendingLevelUps());
         } else {
-            const int spawned = std::max(0, total - game.spawnRemaining());
-            const int killed = std::max(0, spawned - alive);
-            std::snprintf(buf, sizeof(buf), "击杀 %d / %d · 同屏 %d/%d · 同时进攻 %d/%d · 待刷 %d", killed,
-                          game.enemiesTotal(), alive, game.spawnCap(), game.attackersNow(), game.attackersCap(),
-                          game.spawnRemaining());
+            std::snprintf(buf, sizeof(buf), "剩余 %02d:%02d / 限时 %02d:%02d · 击杀 %d · 同屏 %d/%d", leftSec / 60,
+                          leftSec % 60, static_cast<int>(limit) / 60, static_cast<int>(limit) % 60, game.waveKills(),
+                          alive, game.spawnCap());
         }
-        textCentered(dl, ImVec2(center.x, 48.0f), IM_COL32(190, 205, 220, 220), buf);
+        textCentered(dl, ImVec2(center.x, 44.0f), timeColor, buf);
     }
 
     // —— 当前手动槽：弹药 / 能量 / 冷却 ——
@@ -538,6 +547,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     drawBossBar(game, screen);
 
     // —— 覆盖层：商店 / 替换确认 / 升级三选一（都暂停战斗）——
+    drawSettlePanel(game, ctx);
     drawShopPanel(game, params, ctx);
     drawReplacePanel(game, ctx);
     drawCardPanel(game, ctx);
@@ -567,7 +577,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         }
 
         char line[192];
-        std::snprintf(line, sizeof(line), "到达节点 %d/%d · LV %d · 击杀 %d", game.roomIndex() + 1, game.roomTotal(),
+        std::snprintf(line, sizeof(line), "到达第 %d/%d 波 · LV %d · 击杀 %d", game.roomIndex() + 1, game.roomTotal(),
                       game.level(), stats.kills);
         textCentered(dl, ImVec2(center.x, center.y - 50.0f), IM_COL32(225, 232, 240, 245), line);
         std::snprintf(line, sizeof(line), "用时 %d 分 %d 秒 · 强化 %d 次", static_cast<int>(game.runTime()) / 60,
@@ -586,8 +596,55 @@ void Ui::clearOverlayRequests() {
     mShopBuy = -1;
     mShopReroll = false;
     mShopContinue = false;
+    mSettleContinue = false;
     mReplaceSlot = -1;
     mReplaceCancel = false;
+}
+
+// 波次结算（V1.6）：Brotato 波末第一段，展示本波战果，之后才是升级属性 → 商店
+void Ui::drawSettlePanel(Game& game, const UiContext& ctx) {
+    (void)ctx;
+    if (!game.waveSettling()) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(6, 8, 12, 205));
+
+    const ImVec2 center(screen.x * 0.5f, screen.y * 0.5f);
+    char title[96];
+    std::snprintf(title, sizeof(title), "第 %d / %d 波 · 结算", game.roomIndex() + 1, game.roomTotal());
+    textCentered(dl, ImVec2(center.x, center.y - 118.0f), IM_COL32(240, 246, 252, 250), title);
+    textCentered(dl, ImVec2(center.x, center.y - 84.0f), IM_COL32(150, 225, 250, 245), game.settleTitle());
+    textCentered(dl, ImVec2(center.x, center.y - 52.0f), IM_COL32(200, 214, 228, 235),
+                 "波末顺序：结算 → 升级属性（仅人物）→ 商店 → 下一波");
+
+    char line[160];
+    std::snprintf(line, sizeof(line), "击杀 %d    经验 +%d    货币 +%d    等级 LV %d", game.waveKills(),
+                  game.waveXpEarned(), game.waveGoldEarned(), game.level());
+    textCentered(dl, ImVec2(center.x, center.y - 14.0f), IM_COL32(255, 224, 150, 245), line);
+
+    if (game.pendingLevelUps() > 0) {
+        std::snprintf(line, sizeof(line), "待升级 ×%d：结算后先选人物属性，再进商店", game.pendingLevelUps());
+        textCentered(dl, ImVec2(center.x, center.y + 16.0f), IM_COL32(160, 235, 205, 240), line);
+    } else {
+        textCentered(dl, ImVec2(center.x, center.y + 16.0f), IM_COL32(170, 184, 198, 225), "本波没有升级，直接进商店");
+    }
+
+    // 继续按钮（鼠标可点，键盘 Enter / 空格）
+    const float btnW = 260.0f;
+    const float btnH = 46.0f;
+    const ImVec2 a(center.x - btnW * 0.5f, center.y + 52.0f);
+    const ImVec2 b(a.x + btnW, a.y + btnH);
+    const bool hover = ImGui::IsMouseHoveringRect(a, b, false);
+    if (hover && ImGui::IsMouseClicked(0)) mSettleContinue = true;
+    dl->AddRectFilled(a, b, hover ? IM_COL32(40, 48, 62, 245) : IM_COL32(24, 28, 36, 235), 5.0f);
+    dl->AddRect(a, b, IM_COL32(150, 205, 245, 225), 5.0f, 0, hover ? 3.0f : 2.0f);
+    const char* label = "继续（Enter / 空格）";
+    const ImVec2 lsz = ImGui::CalcTextSize(label);
+    dl->AddText(ImVec2(a.x + (btnW - lsz.x) * 0.5f, a.y + 13.0f), IM_COL32(232, 242, 250, 245), label);
+
+    char sub[96];
+    std::snprintf(sub, sizeof(sub), "%.1f 秒后自动继续", std::max(game.settleTimer(), 0.0f));
+    textCentered(dl, ImVec2(center.x, b.y + 24.0f), IM_COL32(168, 180, 194, 210), sub);
 }
 
 // 商店：左侧 4 件商品 + 刷新 / 继续；右侧本局属性面板（主要 / 次要）
@@ -1255,13 +1312,14 @@ UiActions Ui::drawPanel(bool* open, GameParams& params, Game& game, const UiCont
         }
     }
 
-    ImGui::SeparatorText("成长循环（GDD v0.9 · V1.5）");
+    ImGui::SeparatorText("成长循环（GDD v0.9 · V1.6 波次）");
     ImGui::Text("LV %d  经验 %.0f / %.0f  槽位 %d/6  强化 %d 次", game.level(), game.xp(), game.xpNeed(),
                 game.unlockedSlots(), game.cardsTaken());
-    ImGui::Text("节点 %d/%d · %s", game.roomIndex() + 1, game.roomTotal(), game.roomName());
-    ImGui::Text("击杀 %d / 预算 %d · 同屏 %d/%d · 进攻 %d/%d · 待刷 %d", game.stats().kills, game.enemiesTotal(),
-                game.enemiesAlive(), game.spawnCap(), game.attackersNow(), game.attackersCap(),
-                game.spawnRemaining());
+    ImGui::Text("第 %d/%d 波 · %s · 剩余 %.1fs / 限时 %.0fs", game.roomIndex() + 1, game.roomTotal(), game.roomName(),
+                game.waveTimeLeft(), game.waveTimeLimit());
+    ImGui::Text("击杀 %d / 预算 %d · 同屏 %d/%d · 进攻 %d/%d · 待刷 %d · 待升级 %d", game.stats().kills,
+                game.enemiesTotal(), game.enemiesAlive(), game.spawnCap(), game.attackersNow(), game.attackersCap(),
+                game.spawnRemaining(), game.pendingLevelUps());
     ImGui::Text("武器槽 %d/%d · 伤害数字 %d/%d%s", game.weapons().equipped, kMaxSlots,
                 game.debugDamageNumbersAlive(), game.damageNumberCap(),
                 game.performanceSoft() ? " · 软渲染降级" : "");
