@@ -10,7 +10,9 @@ in float vViewDepth;
 
 layout(location = 0) out vec4 oColor;
 
+uniform sampler2D uAlbedo;   // 无贴图时绑定 1x1 白图
+
 void main() {
-    vec3 c = uBaseColor.rgb * (1.0 + uMatParams.x);
+    vec3 c = uBaseColor.rgb * texture(uAlbedo, vUv).rgb * (1.0 + uMatParams.x);
     oColor = vec4(c, uMatParams.y);
 }

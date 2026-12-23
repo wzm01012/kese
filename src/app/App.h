@@ -5,6 +5,7 @@
 #include "core/Input.h"
 #include "core/Params.h"
 #include "game/Game.h"
+#include "game/AssetLibrary.h"
 #include "game/Room.h"
 #include "gfx/GLCommon.h"
 #include "gfx/Pipeline.h"
@@ -64,6 +65,7 @@ private:
     GameParams mParams;
     Room mRoom;
     std::unique_ptr<Game> mGame;
+    AssetLibrary mAssets;   // V1.9.0：武器/道具模型与图标
     Pipeline mPipeline;
     Ui mUi;
     Input mInput;

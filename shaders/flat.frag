@@ -13,14 +13,16 @@ layout(location = 1) out vec4 oNormal;
 layout(location = 2) out vec4 oDepth;
 
 uniform sampler2D uShadowMap;
+uniform sampler2D uAlbedo;
 
 void main() {
     vec3 n = normalize(vNormalWorld);
     vec3 l = normalize(-uLightDir.xyz);
     float shadow = sampleShadow(uShadowMap, vWorldPos, n);
     float ndl = max(dot(n, l), 0.0) * mix(0.42, 1.0, shadow);
-    vec3 color = uBaseColor.rgb * (hemisphereAmbient(n) + ndl * uLightColor.rgb * uLightDir.w);
-    color += uBaseColor.rgb * uMatParams.x;
+    vec3 albedo = uBaseColor.rgb * texture(uAlbedo, vUv).rgb;
+    vec3 color = albedo * (hemisphereAmbient(n) + ndl * uLightColor.rgb * uLightDir.w);
+    color += albedo * uMatParams.x;
 
     oColor = vec4(color, 1.0);
     oNormal = vec4(normalize(vNormalView), 1.0);

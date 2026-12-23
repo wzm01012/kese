@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 #include <imgui.h>
 #include "core/Params.h"
 #include "game/Game.h"
@@ -49,6 +50,10 @@ public:
 
     bool wantsMouse() const;
 
+    // V1.9.0：资产图标（GL 纹理 id，0 = 无图标 → 回退文字标记）
+    void setWeaponIcons(const std::vector<unsigned int>& ids) { mWeaponIcons = ids; }
+    void setItemIcons(const std::vector<unsigned int>& ids) { mItemIcons = ids; }
+
     // 覆盖层面板里点击的返回值
     int cardChoice() const { return mCardChoice; }
     bool cardReroll() const { return mCardReroll; }
@@ -74,6 +79,8 @@ private:
     void drawBossBar(Game& game, const ImVec2& screen);
 
     float mScale = 1.0f;
+    std::vector<unsigned int> mWeaponIcons;   // 按 WeaponId 索引
+    std::vector<unsigned int> mItemIcons;     // 按 passiveItems() 索引
     int mCardChoice = -1;
     bool mCardReroll = false;
     int mShopBuy = -1;

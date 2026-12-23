@@ -1,0 +1,70 @@
+#pragma once
+#include <memory>
+#include <string>
+#include <vector>
+#include <glm/glm.hpp>
+#include "gfx/Mesh.h"
+#include "gfx/ModelLoader.h"
+#include "gfx/Texture.h"
+
+namespace kese {
+
+// 8 把武器的资产映射：模型 / 图标 / 本地偏航（让枪口朝 +Z）/ 手持显示长度 / 平色
+struct WeaponAssetDef {
+    const char* key;        // 资产名（日志与自检用）
+    const char* model;      // assets/weapons/<model>
+    const char* icon;       // assets/icons/weapons/<icon>
+    float yawDeg;           // 模型本地偏航：CC0 包里枪口朝 -Z，转 180° 后朝 +Z
+    float displayLength;    // 第一人称手持时模型长度（米）
+    glm::vec3 tint;         // 无贴图时的平色
+};
+
+const WeaponAssetDef& weaponAssetDef(int weaponId);
+int weaponAssetCount();
+
+// 资产库：CPU 解析（OBJ / PNG）与 GL 上传分离。
+// 自检环境没有 GL 上下文，只调 load()；游戏启动时再调 uploadGpu()。
+class AssetLibrary {
+public:
+    bool load(const std::string& assetRoot);
+    void uploadGpu();
+    void shutdown();
+
+    bool gpuReady() const { return mGpuReady; }
+    const std::string& assetRoot() const { return mRoot; }
+    const std::string& lastError() const { return mError; }
+
+    const ModelData* weaponModel(int weaponId) const;
+    const Mesh* weaponMesh(int weaponId) const;
+    int weaponModelCount() const { return mModelCount; }
+    int weaponMeshCount() const;
+    int weaponIconCount() const { return mWeaponIconCount; }
+    const ImageData* weaponIconImage(int weaponId) const;
+    const Texture* weaponIcon(int weaponId) const;
+
+    int itemIconCount() const { return mItemIconCount; }
+    const ImageData* itemIconImage(int index) const;
+    const Texture* itemIcon(int index) const;
+
+    int totalTriangles() const;
+    int missingCount() const { return mMissing; }
+
+private:
+    std::string mRoot;
+    std::string mError;
+    bool mGpuReady = false;
+    bool mLoaded = false;
+    int mModelCount = 0;
+    int mWeaponIconCount = 0;
+    int mItemIconCount = 0;
+    int mMissing = 0;
+
+    std::vector<ModelData> mModels;
+    std::vector<std::unique_ptr<Mesh>> mMeshes;
+    std::vector<ImageData> mWeaponIcons;
+    std::vector<std::unique_ptr<Texture>> mWeaponTextures;
+    std::vector<ImageData> mItemIcons;
+    std::vector<std::unique_ptr<Texture>> mItemTextures;
+};
+
+} // namespace kese

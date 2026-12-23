@@ -6,6 +6,7 @@
 #include "gfx/Scene.h"
 #include "gfx/Shader.h"
 #include "gfx/ShadowMap.h"
+#include "gfx/Texture.h"
 
 namespace kese {
 
@@ -54,6 +55,7 @@ private:
     void uploadMaterial(const RenderObject& obj);
     void drawObjects(const std::vector<RenderObject>& objects);
     void drawShadowCasters(const std::vector<RenderObject>& objects);
+    void drawViewmodel(const SceneView& scene, Shader& surface, const GameParams& params);
     void drawFullscreen() const;
     glm::mat4 computeLightMatrix(const SceneView& scene) const;
     void renderSafe(const SceneView& scene, int width, int height, const GameParams& params);
@@ -61,6 +63,7 @@ private:
 
     RenderTargets mTargets;
     ShadowMap mShadow;
+    Texture mWhite;   // 无贴图物体的默认 1x1 白图（保证旧平色路径逐像素不变）
     Shader mToon;
     Shader mFlat;
     Shader mTransparent;

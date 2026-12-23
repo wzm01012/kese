@@ -1,0 +1,220 @@
+#include "game/AssetLibrary.h"
+
+#include "core/Log.h"
+#include "game/Run.h"
+#include "game/Weapon.h"
+
+#include <string>
+
+namespace kese {
+namespace {
+
+const WeaponAssetDef kWeaponAssets[kWeaponCount] = {
+    // id, 模型, 图标, 本地偏航, 手持长度, 平色
+    {"rifle", "m16.obj", "rifle.png", 180.0f, 0.55f, {0.46f, 0.48f, 0.52f}},
+    {"pistol", "pistol.obj", "pistol.png", 180.0f, 0.30f, {0.50f, 0.51f, 0.55f}},
+    {"shotgun", "12_gauge.obj", "shotgun.png", 180.0f, 0.52f, {0.55f, 0.40f, 0.28f}},
+    {"laser", "sniper.obj", "laser.png", 180.0f, 0.66f, {0.34f, 0.58f, 0.72f}},
+    {"blade", "karambit.obj", "blade.png", 180.0f, 0.34f, {0.74f, 0.78f, 0.84f}},
+    {"tesla", "stg44.obj", "tesla.png", 180.0f, 0.52f, {0.44f, 0.44f, 0.68f}},
+    {"grenade", "rpg7_1.obj", "grenade.png", 180.0f, 0.62f, {0.40f, 0.48f, 0.36f}},
+    {"drone", "drone.obj", "drone.png", 0.0f, 0.40f, {0.38f, 0.50f, 0.44f}},
+};
+
+bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCount; }
+
+} // namespace
+
+const WeaponAssetDef& weaponAssetDef(int weaponId) {
+    if (!inWeaponRange(weaponId)) return kWeaponAssets[0];
+    return kWeaponAssets[weaponId];
+}
+
+int weaponAssetCount() { return kWeaponCount; }
+
+bool AssetLibrary::load(const std::string& assetRoot) {
+    mRoot = assetRoot;
+    mError.clear();
+    mMissing = 0;
+    mModelCount = 0;
+    mWeaponIconCount = 0;
+    mItemIconCount = 0;
+    mLoaded = false;
+    mGpuReady = false;
+    mModels.assign(kWeaponCount, ModelData{});
+    mWeaponIcons.assign(kWeaponCount, ImageData{});
+    mModels.clear();
+    mModels.resize(kWeaponCount);
+
+    // —— 8 把武器模型 ——
+    for (int i = 0; i < kWeaponCount; ++i) {
+        const WeaponAssetDef& def = weaponAssetDef(i);
+        const std::string path = assetRoot + "/assets/weapons/" + def.model;
+        std::string err;
+        ModelData model;
+        if (!loadObjModel(path, model, &err)) {
+            ++mMissing;
+            logWarn("武器模型缺失：%s（%s），该武器回退到程序化模型", def.model, err.c_str());
+            continue;
+        }
+        normalizeModel(model);
+        model.name = def.model;
+        mModels[static_cast<size_t>(i)] = std::move(model);
+        ++mModelCount;
+    }
+
+    // —— 8 个武器图标 ——
+    for (int i = 0; i < kWeaponCount; ++i) {
+        const WeaponAssetDef& def = weaponAssetDef(i);
+        const std::string path = assetRoot + "/assets/icons/weapons/" + def.icon;
+        std::string err;
+        ImageData img;
+        if (!loadImageFile(path, img, &err)) {
+            ++mMissing;
+            logWarn("武器图标缺失：%s（%s）", def.icon, err.c_str());
+            continue;
+        }
+        mWeaponIcons[static_cast<size_t>(i)] = std::move(img);
+        ++mWeaponIconCount;
+    }
+
+    // —— 道具图标（顺序与 passiveItems() 一致）——
+    const auto& items = passiveItems();
+    mItemIcons.assign(items.size(), ImageData{});
+    for (size_t i = 0; i < items.size(); ++i) {
+        const std::string path = assetRoot + "/assets/icons/items/" + items[i].id + ".png";
+        std::string err;
+        ImageData img;
+        if (!loadImageFile(path, img, &err)) {
+            ++mMissing;
+            continue;
+        }
+        mItemIcons[i] = std::move(img);
+        ++mItemIconCount;
+    }
+
+    mLoaded = true;
+    logInfo("资产库：模型 %d/%d，武器图标 %d/%d，道具图标 %zu/%zu（缺失 %d）", mModelCount, kWeaponCount,
+            mWeaponIconCount, kWeaponCount, static_cast<size_t>(mItemIconCount), items.size(), mMissing);
+    if (mMissing > 0) {
+        logWarn("资产缺失 %d 项：缺失模型/图标的武器会回退（模型回退程序化几何，图标回退文字标记）",
+                mMissing);
+    }
+    return mModelCount > 0 || mWeaponIconCount > 0 || mItemIconCount > 0;
+}
+
+void AssetLibrary::uploadGpu() {
+    if (!mLoaded) return;
+    mMeshes.clear();
+    mMeshes.resize(kWeaponCount);
+    mWeaponTextures.clear();
+    mWeaponTextures.resize(kWeaponCount);
+    for (int i = 0; i < kWeaponCount; ++i) {
+        ModelData& model = mModels[static_cast<size_t>(i)];
+        if (!model.valid()) continue;
+        auto mesh = std::make_unique<Mesh>();
+        std::vector<Vertex> vertices;
+        vertices.reserve(model.meshes[0].vertices.size());
+        for (const ModelVertex& mv : model.meshes[0].vertices) {
+            Vertex v;
+            v.pos = mv.pos;
+            v.normal = mv.normal;
+            v.uv = mv.uv;
+            vertices.push_back(v);
+        }
+        mesh->upload(vertices, model.meshes[0].indices);
+        if (mesh->valid()) {
+            mMeshes[static_cast<size_t>(i)] = std::move(mesh);
+        }
+    }
+
+    for (int i = 0; i < kWeaponCount; ++i) {
+        const ImageData& img = mWeaponIcons[static_cast<size_t>(i)];
+        if (!img.valid()) continue;
+        auto tex = std::make_unique<Texture>();
+        if (tex->createFromImage(img)) mWeaponTextures[static_cast<size_t>(i)] = std::move(tex);
+    }
+
+    mItemTextures.clear();
+    mItemTextures.resize(mItemIcons.size());
+    for (size_t i = 0; i < mItemIcons.size(); ++i) {
+        if (!mItemIcons[i].valid()) continue;
+        auto tex = std::make_unique<Texture>();
+        if (tex->createFromImage(mItemIcons[i])) mItemTextures[i] = std::move(tex);
+    }
+
+    mGpuReady = true;
+    logInfo("资产库：GPU 上传完成（模型 %d，武器图标 %d，道具图标 %d）", weaponMeshCount(),
+            static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()));
+}
+
+void AssetLibrary::shutdown() {
+    for (auto& mesh : mMeshes) {
+        if (mesh) mesh->destroy();
+    }
+    mMeshes.clear();
+    for (auto& tex : mWeaponTextures) {
+        if (tex) tex->destroy();
+    }
+    mWeaponTextures.clear();
+    for (auto& tex : mItemTextures) {
+        if (tex) tex->destroy();
+    }
+    mItemTextures.clear();
+    mGpuReady = false;
+}
+
+const ModelData* AssetLibrary::weaponModel(int weaponId) const {
+    if (!inWeaponRange(weaponId)) return nullptr;
+    const ModelData& m = mModels[static_cast<size_t>(weaponId)];
+    return m.valid() ? &m : nullptr;
+}
+
+const Mesh* AssetLibrary::weaponMesh(int weaponId) const {
+    if (!inWeaponRange(weaponId)) return nullptr;
+    if (!mGpuReady || mMeshes.empty()) return nullptr;
+    const auto& mesh = mMeshes[static_cast<size_t>(weaponId)];
+    return (mesh && mesh->valid()) ? mesh.get() : nullptr;
+}
+
+int AssetLibrary::weaponMeshCount() const {
+    int n = 0;
+    for (const auto& mesh : mMeshes) {
+        if (mesh && mesh->valid()) ++n;
+    }
+    return n;
+}
+
+const ImageData* AssetLibrary::weaponIconImage(int weaponId) const {
+    if (!inWeaponRange(weaponId)) return nullptr;
+    const ImageData& img = mWeaponIcons[static_cast<size_t>(weaponId)];
+    return img.valid() ? &img : nullptr;
+}
+
+const Texture* AssetLibrary::weaponIcon(int weaponId) const {
+    if (!inWeaponRange(weaponId)) return nullptr;
+    if (!mGpuReady || mWeaponTextures.empty()) return nullptr;
+    const auto& tex = mWeaponTextures[static_cast<size_t>(weaponId)];
+    return (tex && tex->valid()) ? tex.get() : nullptr;
+}
+
+const ImageData* AssetLibrary::itemIconImage(int index) const {
+    if (index < 0 || index >= static_cast<int>(mItemIcons.size())) return nullptr;
+    const ImageData& img = mItemIcons[static_cast<size_t>(index)];
+    return img.valid() ? &img : nullptr;
+}
+
+const Texture* AssetLibrary::itemIcon(int index) const {
+    if (index < 0 || index >= static_cast<int>(mItemTextures.size())) return nullptr;
+    if (!mGpuReady) return nullptr;
+    const auto& tex = mItemTextures[static_cast<size_t>(index)];
+    return (tex && tex->valid()) ? tex.get() : nullptr;
+}
+
+int AssetLibrary::totalTriangles() const {
+    int n = 0;
+    for (const ModelData& m : mModels) n += m.triangleCount;
+    return n;
+}
+
+} // namespace kese

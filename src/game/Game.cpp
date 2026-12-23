@@ -1,6 +1,8 @@
 #include "game/Game.h"
 #include "core/Audio.h"
 #include "core/Profiler.h"
+#include "game/AssetLibrary.h"
+#include "game/Viewmodel.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -2851,6 +2853,7 @@ void Game::chooseCard(int index) {
 void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     out.opaque.clear();
     out.transparent.clear();
+    out.viewmodel.clear();
 
     out.camera = mCamera;
     out.worldExtent = mRoom.worldExtent();
@@ -3037,26 +3040,31 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         }
     }
 
-    // 视角模型：8 把武器各自的几何
+    // —— 第一人称手持武器（V1.9.0）——
+    // 优先用资产库加载的 OBJ 模型；模型缺失时回退到程序化灰盒（不崩、不空手）。
+    // 统一进 SceneView::viewmodel 独立队列，Pipeline 清深度后单独画一遍，永不被场景遮挡。
     if (includeViewmodel) {
-        const glm::vec3 fwd = mCamera.forward();
-        const glm::vec3 right = mCamera.right();
-        const glm::vec3 up = mCamera.up();
+        const WeaponSlot& slot = mWeapons.slots[mWeapons.selected];
+        const WeaponId wid = slot.occupied() ? static_cast<WeaponId>(slot.weaponId) : WeaponId::Rifle;
+        const WeaponDef def = weaponDef(wid, mParams);
+        const WeaponAssetDef& adef = weaponAssetDef(static_cast<int>(wid));
+        const float raise = 1.0f - glm::clamp(mWeapons.switchTimer / 0.18f, 0.0f, 1.0f);
+        const Mesh* modelMesh = mAssets ? mAssets->weaponMesh(static_cast<int>(wid)) : nullptr;
+        const ViewmodelPose pose = planViewmodel(slot, def, mCamera, mElapsed, raise, modelMesh != nullptr,
+                                                 adef.yawDeg, adef.displayLength, adef.tint, adef.model);
+        const glm::vec3 fwd = pose.fwd;
+        const glm::vec3 right = pose.right;
+        const glm::vec3 up = pose.up;
+        const glm::vec3 base = pose.base;
 
         glm::mat4 basis(1.0f);
         basis[0] = glm::vec4(right, 0.0f);
         basis[1] = glm::vec4(up, 0.0f);
         basis[2] = glm::vec4(fwd, 0.0f);
 
-        const WeaponSlot& slot = mWeapons.slots[mWeapons.selected];
-        const float raise = 1.0f - glm::clamp(mWeapons.switchTimer / 0.18f, 0.0f, 1.0f);
-        const float kick = slot.muzzleTimer > 0.0f ? 0.035f : 0.0f;
-        const glm::vec3 base =
-            mCamera.position + fwd * (0.55f - kick) + right * 0.175f - up * (0.155f + 0.12f * raise);
-
-        const WeaponDef def = activeWeaponDef();
         auto pushBox = [&](const glm::vec3& pos, const glm::vec3& size, const glm::vec4& color, float specular,
                            bool transparent, float emissive) {
+            (void)transparent;   // 手持队列统一排序，透明件靠 alpha 混合
             RenderObject obj;
             obj.mesh = &prims::cube();
             obj.color = color;
@@ -3068,14 +3076,20 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             m = m * basis;
             m = glm::scale(m, size);
             obj.model = m;
-            if (transparent) {
-                out.transparent.push_back(obj);
-            } else {
-                out.opaque.push_back(obj);
-            }
+            out.viewmodel.push_back(obj);
         };
 
-        const WeaponId wid = slot.occupied() ? static_cast<WeaponId>(slot.weaponId) : WeaponId::Rifle;
+        if (pose.useModel) {
+            RenderObject gun;
+            gun.mesh = modelMesh;
+            gun.color = glm::vec4(pose.tint, 1.0f);
+            gun.specular = 0.55f;
+            gun.castShadow = false;
+            gun.emissive = def.kind == WeaponKind::Beam ? 0.35f : (wid == WeaponId::Tesla ? 0.15f : 0.0f);
+            gun.model = pose.transform;
+            out.viewmodel.push_back(gun);
+        } else {
+        const float kick = pose.kick;
         switch (wid) {
             case WeaponId::Rifle:
                 pushBox(base, glm::vec3(0.075f, 0.09f, 0.50f), glm::vec4(0.20f, 0.21f, 0.24f, 1.0f), 0.5f, false,
@@ -3133,7 +3147,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 bm = glm::translate(bm, glm::vec3(0.0f, 0.0f, 0.28f));
                 bm = glm::scale(bm, glm::vec3(0.022f, 0.085f, 0.50f));
                 blade.model = bm;
-                out.opaque.push_back(blade);
+                out.viewmodel.push_back(blade);
 
                 if (swing > 0.0f) {
                     for (int k = 0; k < 3; ++k) {
@@ -3151,7 +3165,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                         tm = glm::translate(tm, glm::vec3(0.0f, 0.0f, 0.28f));
                         tm = glm::scale(tm, glm::vec3(0.012f, 0.075f, 0.48f));
                         trail.model = tm;
-                        out.transparent.push_back(trail);
+                        out.viewmodel.push_back(trail);
                     }
                 }
                 break;
@@ -3176,7 +3190,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 break;
             case WeaponId::Drone: {
                 // 无人机悬浮在右前方，机体随开火轻微后坐
-                const glm::vec3 pos = base + right * 0.10f + up * 0.12f + fwd * (0.10f - kick * 2.0f);
+                const glm::vec3 pos = base + right * 0.10f + up * 0.12f + fwd * (0.10f - 0.07f * kick);
                 pushBox(pos, glm::vec3(0.14f, 0.09f, 0.14f), glm::vec4(0.28f, 0.34f, 0.30f, 1.0f), 0.6f, false,
                         0.0f);
                 pushBox(pos + fwd * 0.09f, glm::vec3(0.06f, 0.05f, 0.06f),
@@ -3185,6 +3199,13 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             }
             case WeaponId::Count:
                 break;
+        }
+        }
+
+        // 用加载模型时：统一在模型枪口位置补一层火光（回退分支各自有火光）
+        if (pose.useModel && slot.muzzleTimer > 0.0f) {
+            pushBox(pose.muzzle, glm::vec3(0.075f, 0.075f, 0.10f), glm::vec4(1.0f, 0.80f, 0.38f, 0.85f), 0.0f,
+                    true, 1.3f);
         }
 
         // —— 三阶视觉分层（GDD v0.9 §3）——
@@ -3217,7 +3238,6 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 }
             }
         }
-        (void)def;
     }
 
     // 对比场景用的静态展示假人

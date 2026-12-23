@@ -47,6 +47,8 @@ set(KESE_SOURCES
     src/core/Input.cpp
     src/gfx/Shader.cpp
     src/gfx/Mesh.cpp
+    src/gfx/ModelLoader.cpp
+    src/gfx/Texture.cpp
     src/gfx/RenderTargets.cpp
     src/gfx/ShadowMap.cpp
     src/gfx/Pipeline.cpp
@@ -58,6 +60,8 @@ set(KESE_SOURCES
     src/game/Shop.cpp
     src/game/Weapon.cpp
     src/game/Game.cpp
+    src/game/Viewmodel.cpp
+    src/game/AssetLibrary.cpp
     src/ui/Ui.cpp
     src/app/App.cpp
     src/verify/Verify.cpp

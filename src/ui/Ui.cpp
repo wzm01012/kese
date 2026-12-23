@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 #include <glm/glm.hpp>
@@ -20,6 +21,25 @@ namespace kese {
 bool projectWorld(const Camera& cam, const glm::vec3& point, float screenW, float screenH, ImVec2& out);
 
 namespace {
+
+// GL 纹理 id → ImGui 纹理句柄（0 表示没有图标）
+ImTextureID iconTex(unsigned int id) {
+    return reinterpret_cast<ImTextureID>(static_cast<intptr_t>(id));
+}
+
+bool hasIcon(const std::vector<unsigned int>& icons, int index) {
+    return index >= 0 && index < static_cast<int>(icons.size()) && icons[static_cast<size_t>(index)] != 0;
+}
+
+// 道具 id → passiveItems() 下标（商店卡片用）
+int itemIconIndex(const CardDef* def) {
+    if (!def) return -1;
+    const auto& items = passiveItems();
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (&items[i] == def) return static_cast<int>(i);
+    }
+    return -1;
+}
 
 void drawBar(ImDrawList* dl, ImVec2 pos, ImVec2 size, float ratio, ImU32 fill, ImU32 back, ImU32 border) {
     ratio = std::clamp(ratio, 0.0f, 1.0f);
@@ -384,6 +404,15 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                 dl->AddRectFilled(ImVec2(x, y), ImVec2(x + chipW, y + 3.0f), IM_COL32(110, 205, 245, 245), 2.0f);
             }
 
+            // V1.9.0：武器图标（左上角 24×24；没有图标时回退纯文字，和旧版一致）
+            const bool hasWeaponIcon = slot.occupied() && hasIcon(mWeaponIcons, slot.weaponId);
+            if (hasWeaponIcon) {
+                const ImVec2 ia(x + 3.0f, y + 7.0f);
+                dl->AddImage(iconTex(mWeaponIcons[static_cast<size_t>(slot.weaponId)]), ia,
+                             ImVec2(ia.x + 24.0f, ia.y + 24.0f));
+            }
+            const float textX = hasWeaponIcon ? (x + 30.0f) : (x + 8.0f);
+
             char label[64];
             char sub[64] = {0};
             if (!slot.occupied()) {
@@ -408,8 +437,8 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             const ImU32 textColor = active ? IM_COL32(238, 246, 252, 255)
                                            : (slot.occupied() ? IM_COL32(160, 172, 186, 225)
                                                               : IM_COL32(108, 114, 124, 200));
-            dl->AddText(ImVec2(x + 8.0f, y + 4.0f), maxTier ? IM_COL32(255, 214, 120, 250) : textColor, label);
-            dl->AddText(ImVec2(x + 8.0f, y + 21.0f),
+            dl->AddText(ImVec2(textX, y + 4.0f), maxTier ? IM_COL32(255, 214, 120, 250) : textColor, label);
+            dl->AddText(ImVec2(textX, y + 21.0f),
                         active ? IM_COL32(170, 220, 240, 230) : IM_COL32(120, 130, 142, 200), sub);
             // 空槽用虚线感的细边表示
             const ImU32 border = active ? IM_COL32(110, 205, 245, 240)
@@ -445,8 +474,14 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cell, y + cell), fill, 3.0f);
             dl->AddRect(ImVec2(x, y), ImVec2(x + cell, y + cell), edge, 3.0f, 0, 1.4f);
             const ImVec2 tsz = ImGui::CalcTextSize(items[i].abbr);
-            dl->AddText(ImVec2(x + (cell - tsz.x) * 0.5f, y + (cell - tsz.y) * 0.5f),
-                        IM_COL32(c.x, c.y, c.z, 245), items[i].abbr);
+            if (hasIcon(mItemIcons, static_cast<int>(i))) {
+                // V1.9.0：道具图标（没有图标时回退文字缩写，保证信息不丢）
+                const ImVec2 ia(x + 2.0f, y + 2.0f);
+                dl->AddImage(iconTex(mItemIcons[i]), ia, ImVec2(x + cell - 2.0f, y + cell - 2.0f));
+            } else {
+                dl->AddText(ImVec2(x + (cell - tsz.x) * 0.5f, y + (cell - tsz.y) * 0.5f),
+                            IM_COL32(c.x, c.y, c.z, 245), items[i].abbr);
+            }
             if (stack > 1) {
                 char badge[8];
                 std::snprintf(badge, sizeof(badge), "%d", stack);
@@ -838,6 +873,21 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         dl->AddRect(a, b, it.sold ? IM_COL32(70, 74, 80, 180) : accent,
                     6.0f, 0, hovered ? 3.0f : 2.0f);
         if (!it.sold) dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f), accent, 4.0f);
+
+        // V1.9.0：卡片右上角资产图标（武器 / 道具；没有图标时只显示文字）
+        {
+            unsigned int tex = 0;
+            if (it.kind == ShopItemKind::Weapon && hasIcon(mWeaponIcons, it.weaponId)) {
+                tex = mWeaponIcons[static_cast<size_t>(it.weaponId)];
+            } else if (it.kind == ShopItemKind::Item) {
+                const int ii = itemIconIndex(it.def);
+                if (hasIcon(mItemIcons, ii)) tex = mItemIcons[static_cast<size_t>(ii)];
+            }
+            if (tex != 0) {
+                const ImVec2 ia(b.x - 56.0f, a.y + 13.0f);
+                dl->AddImage(iconTex(tex), ia, ImVec2(ia.x + 42.0f, ia.y + 42.0f));
+            }
+        }
 
         char head[80];
         std::snprintf(head, sizeof(head), "%s · %s", kindName,

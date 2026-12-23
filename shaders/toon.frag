@@ -13,6 +13,7 @@ layout(location = 1) out vec4 oNormal;  // 视空间法线
 layout(location = 2) out vec4 oDepth;   // 线性深度（视空间 z）
 
 uniform sampler2D uShadowMap;
+uniform sampler2D uAlbedo;   // 反照率贴图：无贴图时绑定 1x1 白图，平色路径结果不变
 
 void main() {
     vec3 n = normalize(vNormalWorld);
@@ -23,7 +24,7 @@ void main() {
     float band = toonStep3(lambert);                 // 0.45 / 0.75 / 1.0
     float shadow = sampleShadow(uShadowMap, vWorldPos, n);
 
-    vec3 base = uBaseColor.rgb;
+    vec3 base = uBaseColor.rgb * texture(uAlbedo, vUv).rgb;
     vec3 ambient = hemisphereAmbient(n);   // 半球环境光，保证暗部不塌成全黑
     vec3 lit = base * (ambient + band * uLightColor.rgb * uLightDir.w * mix(0.42, 1.0, shadow));
 

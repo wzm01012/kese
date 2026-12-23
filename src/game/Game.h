@@ -14,6 +14,7 @@
 namespace kese {
 
 class AudioSystem;
+class AssetLibrary;
 
 struct GameInput {
     glm::vec2 move{0.0f};   // x = 右, y = 前
@@ -406,6 +407,9 @@ public:
     void setPoseDummy(bool show) { mShowPoseDummy = show; }
     bool poseDummy() const { return mShowPoseDummy; }
     void setAudio(AudioSystem* audio) { mAudio = audio; }
+    // V1.9.0：武器模型/图标资产库（为空时手持武器回退程序化几何）
+    void setAssets(AssetLibrary* assets) { mAssets = assets; }
+    const AssetLibrary* assets() const { return mAssets; }
 
     // —— 验证/测试专用（不影响正式玩法）——
     void debugPlacePlayer(const glm::vec3& pos, float yawDeg);
@@ -601,6 +605,7 @@ private:
     std::vector<DelayedBlast> mDelayedBlasts;
     GameStats mStats;
     AudioSystem* mAudio = nullptr;
+    AssetLibrary* mAssets = nullptr;
 
     // 成长
     int mLevel = 1;

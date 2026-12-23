@@ -16,6 +16,7 @@ namespace kese {
 namespace {
 constexpr GLuint kCameraBinding = 0;
 constexpr GLuint kMaterialBinding = 1;
+constexpr GLuint kAlbedoBinding = 3;   // 0=阴影图 / 1,2=描边输入，贴图放 3 号单元避免互相覆盖
 } // namespace
 
 bool Pipeline::init(const std::string& shaderDir) {
@@ -43,11 +44,19 @@ bool Pipeline::init(const std::string& shaderDir) {
     glGenVertexArrays(1, &mEmptyVao);
 
     if (!mShadow.init(2048)) return false;
+    if (!mWhite.createWhite()) {
+        logError("默认白贴图创建失败");
+        return false;
+    }
 
     mToon.use();
     mToon.setInt("uShadowMap", 0);
+    mToon.setInt("uAlbedo", kAlbedoBinding);
     mFlat.use();
     mFlat.setInt("uShadowMap", 0);
+    mFlat.setInt("uAlbedo", kAlbedoBinding);
+    mTransparent.use();
+    mTransparent.setInt("uAlbedo", kAlbedoBinding);
 
     mOutline.use();
     mOutline.setInt("uColorTex", 0);
@@ -77,6 +86,7 @@ void Pipeline::shutdown() {
     mGrade.destroy();
     mPresent.destroy();
     mShadow.destroy();
+    mWhite.destroy();
     mTargets.destroy();
     if (mCameraUbo) glDeleteBuffers(1, &mCameraUbo);
     if (mMaterialUbo) glDeleteBuffers(1, &mMaterialUbo);
@@ -105,10 +115,32 @@ void Pipeline::drawObjects(const std::vector<RenderObject>& objects) {
     for (const RenderObject& obj : objects) {
         if (!obj.mesh) continue;
         uploadMaterial(obj);
+        glActiveTexture(GL_TEXTURE0 + kAlbedoBinding);
+        glBindTexture(GL_TEXTURE_2D, (obj.albedo && obj.albedo->valid()) ? obj.albedo->id() : mWhite.id());
         obj.mesh->draw();
         ++mDrawCalls;
         mTriangles += obj.mesh->indexCount() / 3;
     }
+}
+
+void Pipeline::drawViewmodel(const SceneView& scene, Shader& surface, const GameParams& params) {
+    if (scene.viewmodel.empty()) return;
+    // 关键：清掉场景深度再画手持武器，保证永远压在场景之上（不被墙/敌人切）
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    surface.use();
+    surface.setVec3("uAmbientSky", params.ambientSky);
+    surface.setVec3("uAmbientGround", params.ambientGround);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, mShadow.texture());
+    glActiveTexture(GL_TEXTURE0);
+    drawObjects(scene.viewmodel);
+    checkGl("手持武器");
 }
 
 void Pipeline::drawShadowCasters(const std::vector<RenderObject>& objects) {
@@ -253,6 +285,16 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     frameProfiler().add("pass:transparent", FrameProfiler::elapsedMs(tPass));
     tPass = FrameProfiler::Clock::now();
 
+    // —— 2.5 第一人称手持武器：清深度后单独一遍，永不被场景遮挡 ——
+    if (!scene.viewmodel.empty()) {
+        glBindFramebuffer(GL_FRAMEBUFFER, mTargets.mrtFbo);
+        glViewport(0, 0, width, height);
+        glDrawBuffers(3, mrtBuffers);
+        drawViewmodel(scene, surface, params);
+    }
+    frameProfiler().add("pass:viewmodel", FrameProfiler::elapsedMs(tPass));
+    tPass = FrameProfiler::Clock::now();
+
     // —— 3. 全屏描边（只采样 Opaque 的深度与法线）——
     // flat 调试模式不做描边，便于和 toon（色阶 + 描边）形成对照
     // GDD v0.9 §1.6：同屏敌人 >12 时 App 会关掉 outlines，省一遍全屏 pass
@@ -368,6 +410,9 @@ void Pipeline::renderSafe(const SceneView& scene, int width, int height, const G
     glDisable(GL_BLEND);
     glEnable(GL_CULL_FACE);
     checkGl("兼容渲染 透明");
+
+    // 兼容渲染路径同样清深度后画手持武器
+    drawViewmodel(scene, mToon, params);
 
     mFinalFbo = 0;
     mFinalTex = 0;

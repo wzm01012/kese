@@ -299,6 +299,26 @@ bool App::init(int width, int height, const char* title, bool hidden) {
     mRoomHeightCached = mParams.roomHeight;
     mLabSceneCached = mParams.labScene;
     mGame = std::make_unique<Game>(mRoom, mParams);
+    // V1.9.0：加载武器/道具模型与图标（CPU 解析 + GL 上传），缺资源时游戏照常跑并回退程序化模型
+    mAssets.load(mAssetRoot);
+    mAssets.uploadGpu();
+    mGame->setAssets(&mAssets);
+    {
+        std::vector<unsigned int> weaponIcons(static_cast<size_t>(weaponAssetCount()), 0u);
+        for (int i = 0; i < weaponAssetCount(); ++i) {
+            const Texture* tex = mAssets.weaponIcon(i);
+            weaponIcons[static_cast<size_t>(i)] = tex ? tex->id() : 0u;
+        }
+        mUi.setWeaponIcons(weaponIcons);
+
+        const auto& items = passiveItems();
+        std::vector<unsigned int> itemIcons(items.size(), 0u);
+        for (size_t i = 0; i < items.size(); ++i) {
+            const Texture* tex = mAssets.itemIcon(static_cast<int>(i));
+            itemIcons[i] = tex ? tex->id() : 0u;
+        }
+        mUi.setItemIcons(itemIcons);
+    }
     mAudio.init();                      // 没有音频设备就自动静音，不影响游戏
     mGame->setAudio(&mAudio);
 
@@ -309,6 +329,7 @@ bool App::init(int width, int height, const char* title, bool hidden) {
 
 void App::shutdown() {
     mGame.reset();
+    mAssets.shutdown();
     mAudio.shutdown();
     if (mUiReady) {
         mUi.shutdown();
