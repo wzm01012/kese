@@ -5,19 +5,32 @@ namespace kese {
 
 // GDD v0.9 §1.2：单只血量降到 v0.8 的 1/7，靠数量堆密度（多、密、脆）
 // V1.6：每只怪都掉 1 份材料（xp / gold），普通怪 8 经验 1 货币，精英/首领给大份
+// V1.8 经济重平衡：单只货币下调（0.5 / 1.0 / 6 / 22），与下调后的商店价格一起收敛购买力
 const EnemyArchetype& enemyArchetype(EnemyType type) {
     static const EnemyArchetype kTable[] = {
         // 名称       hp      伤害   速度   半径   攻击距离 远程  xp     体型  颜色                      货币
-        {"突袭体", 20.0f, 4.3f, 2.9f, 0.34f, 1.70f, false, 8.0f, 1.00f, {0.78f, 0.36f, 0.30f}, 1.0f},
-        {"狙击体", 14.0f, 3.8f, 2.2f, 0.30f, 14.0f, true, 8.0f, 0.90f, {0.85f, 0.64f, 0.25f}, 1.0f},
-        {"自爆体", 10.0f, 8.0f, 3.4f, 0.30f, 1.60f, false, 7.0f, 0.80f, {0.69f, 0.39f, 0.85f}, 1.0f},
-        {"盾卫", 40.0f, 5.4f, 1.9f, 0.46f, 1.90f, false, 14.0f, 1.25f, {0.35f, 0.66f, 1.00f}, 2.0f},
-        {"守卫者", 420.0f, 11.7f, 2.6f, 0.80f, 2.20f, false, 90.0f, 2.00f, {1.00f, 0.37f, 0.54f}, 12.0f},
-        {"熔炉之核", 30000.0f, 7.4f, 1.6f, 2.00f, 3.20f, false, 260.0f, 4.00f, {1.00f, 0.23f, 0.23f}, 45.0f},
+        {"突袭体", 20.0f, 4.3f, 2.9f, 0.34f, 1.70f, false, 8.0f, 1.00f, {0.78f, 0.36f, 0.30f}, 0.5f},
+        {"狙击体", 14.0f, 3.8f, 2.2f, 0.30f, 14.0f, true, 8.0f, 0.90f, {0.85f, 0.64f, 0.25f}, 0.5f},
+        {"自爆体", 10.0f, 8.0f, 3.4f, 0.30f, 1.60f, false, 7.0f, 0.80f, {0.69f, 0.39f, 0.85f}, 0.5f},
+        {"盾卫", 40.0f, 5.4f, 1.9f, 0.46f, 1.90f, false, 14.0f, 1.25f, {0.35f, 0.66f, 1.00f}, 1.0f},
+        {"守卫者", 420.0f, 11.7f, 2.6f, 0.80f, 2.20f, false, 90.0f, 2.00f, {1.00f, 0.37f, 0.54f}, 6.0f},
+        {"熔炉之核", 30000.0f, 7.4f, 1.6f, 2.00f, 3.20f, false, 260.0f, 4.00f, {1.00f, 0.23f, 0.23f}, 22.0f},
     };
     const int i = std::clamp(static_cast<int>(type), 0, static_cast<int>(EnemyType::Count) - 1);
     return kTable[i];
 }
+
+// V1.8 关卡表：关卡可自选（不需要先通关），每关只是「主题 + 难度 + 起点」不同
+const std::vector<LevelDef>& levelDefs() {
+    static const std::vector<LevelDef> kLevels = {
+        {"第一关 · 废弃实验区", "标准难度 · 10 波 · 炼金实验室", LevelTheme::Lab, 1.00f, 1.00f, 1.00f, 1, 0},
+        {"第二关 · 沉降池", "高压难度 · 10 波 · 毒水沉降池（敌人更硬、掉落更多）", LevelTheme::SinkPool,
+         1.20f, 1.10f, 1.15f, 3, 12},
+    };
+    return kLevels;
+}
+
+int levelDefCount() { return static_cast<int>(levelDefs().size()); }
 
 const ZoneDef& zoneDef(int zone) {
     static const ZoneDef kZones[] = {
@@ -105,7 +118,7 @@ const std::vector<CardDef>& passiveItems() {
 
         CardEffect e;
 
-        // —— 攻击 8 ——
+        // —— 攻击 9 ——
         e = CardEffect{};
         e.dmgAdd = 0.07f;
         add("i_dmg", "弹头镀层", "镀层", ItemCategory::Attack, 1, 10, "全部武器伤害 +7%", e);
@@ -131,6 +144,10 @@ const std::vector<CardDef>& passiveItems() {
         e.areaAdd = 0.07f;
         e.accuracyAdd = 0.03f;
         add("i_pierce", "穿透弹头", "穿透", ItemCategory::Attack, 2, 4, "群战伤害 +7%，命中率 +3%", e);
+        // V1.8：攻击距离（脚下范围圈）
+        e = CardEffect{};
+        e.attackRange = 2.5f;
+        add("i_range", "测距仪", "测距", ItemCategory::Attack, 1, 3, "攻击距离 +2.5 m（脚下范围圈变大）", e);
 
         // —— 防御 6 ——
         e = CardEffect{};
@@ -266,6 +283,10 @@ const std::vector<CardDef>& attributeUpgrades() {
         e = CardEffect{};
         e.areaAdd = 0.08f;
         add("a_area", "群体压制", ItemCategory::Attack, 2, "群战伤害 +8%", e);
+        // V1.8：攻击距离属性强化
+        e = CardEffect{};
+        e.attackRange = 1.5f;
+        add("a_range", "战术测距", ItemCategory::Attack, 1, "攻击距离 +1.5 m", e);
 
         e = CardEffect{};
         e.maxHp = 15.0f;

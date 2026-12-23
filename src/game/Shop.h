@@ -29,16 +29,17 @@ struct EconomyTuning {
     float settleAutoSeconds = 4.0f;
 
     // —— 开局 ——
-    int startGold = 29;   // GDD v1.0：20 → 29（首店能买 2–3 件）
+    int startGold = 20;   // V1.8 经济重平衡：29 → 20（单只货币下调，首店仍能买 1.5–3 件）
 
-    // —— 价格（GDD v1.0 §3）——
+    // —— 价格（GDD v1.0 §3 / V1.8 重平衡）——
     // price = 基准价 × (1 + 7.6% × 已过波次数) × (1 - 商店折扣)；第 1 店 ×1.076、第 9 店 ×1.684
+    // V1.8：产出与价格两头一起收（gold 0.7 / 8 / 28 对应 12 / 19 / 32 / 24 / 10），避免只砍一头
     int shopItemCount = 4;
-    int priceCommon = 15;
-    int priceRare = 24;
-    int priceEpic = 40;
-    int priceWeapon = 28;
-    int priceConsumable = 12;
+    int priceCommon = 12;
+    int priceRare = 19;
+    int priceEpic = 32;
+    int priceWeapon = 24;
+    int priceConsumable = 10;
     float priceGrowthPerNode = 0.076f;
     float refundFrac = 0.30f;       // 异名替换分解返还 30% 售价（最少 1）
 

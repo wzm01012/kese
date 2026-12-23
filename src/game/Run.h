@@ -38,6 +38,27 @@ struct ZoneDef {
 
 const ZoneDef& zoneDef(int zone);
 
+// ============================================================================
+//  V1.8：关卡（可选，不需要通关才能进下一关）
+//  每个关卡 = 一套场景主题 + 一组难度倍率 + 起始等级 / 额外货币。
+//  关卡只影响「这一局」的起点，波次表仍然是同一份 10 波（保留现有全部玩法）。
+// ============================================================================
+enum class LevelTheme { Lab = 0, SinkPool, Count };
+
+struct LevelDef {
+    const char* name = "";
+    const char* tagline = "";
+    LevelTheme theme = LevelTheme::Lab;
+    float hpMul = 1.0f;         // 敌人生命倍率（叠在层倍率 / 逐波成长之上）
+    float dmgMul = 1.0f;        // 敌人伤害倍率
+    float goldMul = 1.0f;       // 货币掉落倍率
+    int startLevel = 1;         // 开局等级
+    int startGoldBonus = 0;     // 开局额外货币
+};
+
+const std::vector<LevelDef>& levelDefs();
+int levelDefCount();
+
 struct SpawnEntry {
     EnemyType type = EnemyType::Grunt;
     int count = 1;
@@ -80,6 +101,7 @@ struct RunMods {
     float xpAdd = 0.0f;           // 经验获取 +x%
     float currencyAdd = 0.0f;     // 货币获取 +x%
     float pickupRangeAdd = 0.0f;  // 拾取范围加成（m，叠加到磁吸半径）
+    float attackRangeAdd = 0.0f;  // V1.8：攻击距离加成（m，叠加到脚下范围圈）
     float lowHpDmg = 1.0f;        // 低血伤害倍率（肾上腺素，唯一）
     float areaAdd = 0.0f;         // 群战武器对普通敌人 +x%
     float eliteAdd = 0.0f;        // 对精英/首领 +x%
@@ -100,7 +122,7 @@ struct RunMods {
 };
 
 // ============================================================================
-//  卡池：25 件被动道具（可叠加）+ 6 张机制卡（唯一）+ 8 把武器（动态生成）
+//  卡池：26 件被动道具（可叠加）+ 6 张机制卡（唯一）+ 8 把武器（动态生成）
 // ============================================================================
 enum class CardKind { Item, Weapon, Mech, Attr };
 
@@ -130,6 +152,7 @@ struct CardEffect {
     float eliteAdd = 0.0f;
     float lowHpDmg = 0.0f;
     float pickupRange = 0.0f;
+    float attackRange = 0.0f;    // V1.8：攻击距离 +x m（脚下范围圈变大）
     float shopDiscount = 0.0f;
     float rerollDiscount = 0.0f;
     float shopLuck = 0.0f;
@@ -150,7 +173,7 @@ struct CardDef {
     CardEffect effect;
 };
 
-const std::vector<CardDef>& passiveItems();   // 25 件（商店道具）
+const std::vector<CardDef>& passiveItems();   // 26 件（商店道具）
 const std::vector<CardDef>& mechCards();      // 6 张（商店机制）
 // V1.5：升级三选一只给人物属性（不含武器/道具），商店仍然只卖道具与武器
 const std::vector<CardDef>& attributeUpgrades();

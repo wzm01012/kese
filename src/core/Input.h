@@ -33,6 +33,7 @@ enum class Action {
     SafeToggle,
     Continue,
     Zero,
+    LevelSelect,
     Count
 };
 

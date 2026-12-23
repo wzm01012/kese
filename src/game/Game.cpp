@@ -143,7 +143,11 @@ void Game::reset() {
     mRng = 0x9E3779B9u;
     mVictory = false;
     mPickups.clear();
-    mCurrency = economyTuning().startGold;
+    // V1.8：关卡自选——起始等级 / 额外货币由关卡定义给（第一关 = 1 级 / 无额外货币）
+    const LevelDef& level = currentLevel();
+    mCurrency = economyTuning().startGold + level.startGoldBonus;
+    mLevel = std::max(level.startLevel, 1);
+    mXpNeed = xpNeedForLevel(mLevel, mParams);
     mGoldCarry = 0.0f;
     mNodeKills = 0;
     mPhase = WavePhase::Battle;
@@ -188,6 +192,44 @@ float Game::randomRange(float lo, float hi) const {
 }
 
 glm::vec3 Game::debugEyePosition() const { return mCamera.position; }
+
+// ============================================================================
+//  V1.8：关卡自选 + 攻击距离
+// ============================================================================
+const LevelDef& Game::currentLevel() const {
+    const auto& levels = levelDefs();
+    if (levels.empty()) {
+        static const LevelDef kFallback;
+        return kFallback;
+    }
+    const int i = std::clamp(mLevelIndex, 0, static_cast<int>(levels.size()) - 1);
+    return levels[static_cast<size_t>(i)];
+}
+
+const char* Game::levelName() const { return currentLevel().name; }
+
+void Game::chooseLevel(int index) {
+    mLevelIndex = std::clamp(index, 0, std::max(levelDefCount() - 1, 0));
+    mLevelSelectOpen = false;
+    reset();   // 选关立即以该关起点重开本局（不需要先通关）
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "进入 %s", levelName());
+    setBanner(buf, 3.0f);
+}
+
+// 生效攻击距离：基础值 + 道具/属性加成，夹在 [attackRangeMin, attackRangeMax]
+float Game::attackRange() const {
+    return glm::clamp(mParams.attackRange + mMods.attackRangeAdd, mParams.attackRangeMin,
+                      mParams.attackRangeMax);
+}
+
+// 命中过滤：只有与玩家水平距离在圈内的敌人才结算伤害（圈外完全不掉血）
+bool Game::inAttackRange(const glm::vec3& pos) const {
+    const float dx = pos.x - mPlayer.pos.x;
+    const float dz = pos.z - mPlayer.pos.z;
+    const float r = attackRange();
+    return dx * dx + dz * dz <= r * r;
+}
 
 void Game::debugPlacePlayer(const glm::vec3& pos, float yawDeg) {
     mPlayer.pos = pos;
@@ -370,6 +412,7 @@ Game::AimTarget Game::pickTarget(float range, bool requireLos) const {
     for (size_t i = 0; i < mEnemies.size(); ++i) {
         const Enemy& e = mEnemies[i];
         if (!e.alive) continue;
+        if (!inAttackRange(e.pos)) continue;   // V1.8：圈外不锁敌
         const glm::vec3 aim = e.pos + glm::vec3(0.0f, 1.05f * e.scale, 0.0f);
         const float dist = glm::length(aim - eye);
         if (dist > range || dist >= bestDist) continue;
@@ -408,6 +451,7 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
     for (size_t i = 0; i < mEnemies.size(); ++i) {
         const Enemy& e = mEnemies[i];
         if (!e.alive) continue;
+        if (!inAttackRange(e.pos)) continue;   // V1.8：攻击范围圈外不结算（射线直接穿过）
         const glm::vec3 feet = e.pos + glm::vec3(0.0f, 0.25f * e.scale, 0.0f);
         const glm::vec3 head = e.pos + glm::vec3(0.0f, 1.72f * e.scale, 0.0f);
         float th = 0.0f;
@@ -640,6 +684,9 @@ bool Game::debugApplyItem(const char* id) {
     for (const CardDef& def : mechCards()) {
         if (std::string(def.id) == id) return tryApplyCard(debugMakeCard(def));
     }
+    for (const CardDef& def : attributeUpgrades()) {
+        if (std::string(def.id) == id) return tryApplyCard(debugMakeCard(def));
+    }
     return false;
 }
 
@@ -777,6 +824,7 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
                 for (size_t i = 0; i < mEnemies.size(); ++i) {
                     if (static_cast<int>(i) == hit.enemyIndex) continue;
                     if (!mEnemies[i].alive) continue;
+                    if (!inAttackRange(mEnemies[i].pos)) continue;   // V1.8：连锁也只在圈内跳
                     const float d = glm::distance(mEnemies[i].pos, hit.point);
                     if (d <= 8.0f) neighbors.emplace_back(d, static_cast<int>(i));
                 }
@@ -861,6 +909,7 @@ void Game::explodeAt(const glm::vec3& center, const WeaponDef& def, int tier, in
         if (i == excludeIndex) continue;
         const Enemy& e = mEnemies[static_cast<size_t>(i)];
         if (!e.alive) continue;
+        if (!inAttackRange(e.pos)) continue;   // V1.8：爆炸也只在圈内结算
         glm::vec3 delta = e.pos - c;
         delta.y = 0.0f;
         const float d = glm::length(delta);
@@ -906,6 +955,7 @@ void Game::meleeSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, cons
     for (int i = 0; i < static_cast<int>(mEnemies.size()); ++i) {
         const Enemy& e = mEnemies[static_cast<size_t>(i)];
         if (!e.alive) continue;
+        if (!inAttackRange(e.pos)) continue;   // V1.8：圈外挥砍不命中
         const glm::vec3 to = (e.pos + glm::vec3(0.0f, 1.0f * e.scale, 0.0f)) - eye;
         const float dist = glm::length(to);
         if (dist > def.range + 0.45f * e.scale) continue;
@@ -1509,6 +1559,14 @@ void Game::update(float dt, const GameInput& input) {
     // 旧写法用带 vsync 的 dt（60Hz 下恒 16.7ms）会让真机永久停在降级档。
     if (mParams.softwareRenderer) mDamageNumberMax = mParams.damageNumSoft;
 
+    // V1.8 关卡选择面板：打开时战斗完全暂停，只接受选关 / 取消（不需要先通关）
+    if (mLevelSelectOpen) {
+        if (input.levelSelectCancel) mLevelSelectOpen = false;
+        if (input.levelChoice >= 0) chooseLevel(input.levelChoice);
+        updateCamera();
+        return;
+    }
+
     // 异名替换确认框优先：0 = 取消 / 1 = 替换并出售 / 2 = 直接替换（不出售）
     if (mReplaceOpen) {
         if (input.replaceCancel || input.replaceSlot == 0) confirmReplace(0);
@@ -1978,17 +2036,20 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     Enemy e;
     e.type = type;
     e.uid = mNextEnemyUid++;
+    // V1.8 关卡倍率：第二关（沉降池）敌人更硬更疼、掉落更多；第一关全部 ×1
+    const LevelDef& level = currentLevel();
     // V1.5：层末 Boss 是「中途首领」，血量按层缩放（最终熔炉之核仍是 30000）
     e.maxHp = midBoss ? a.hp * 0.08f * static_cast<float>(mZone + 1)
                       : (boss ? a.hp : a.hp * z.hpMul * waveHp);
+    e.maxHp *= level.hpMul;
     e.hp = e.maxHp;
-    e.damage = a.damage * z.dmgMul * waveDmg;
+    e.damage = a.damage * z.dmgMul * waveDmg * level.dmgMul;
     e.speed = a.speed * waveSpeed;
     e.radius = a.radius;
     e.attackRange = a.attackRange;
     e.ranged = a.ranged;
     e.xp = a.xp;
-    e.gold = a.gold;
+    e.gold = a.gold * level.goldMul;
     e.scale = a.scale;
     e.color = a.color;
     e.reinforce = reinforce;
@@ -2729,6 +2790,7 @@ void Game::applyItemEffect(const CardDef& def, int totalStacks) {
     mMods.areaAdd += e.areaAdd;
     mMods.eliteAdd += e.eliteAdd;
     mMods.pickupRangeAdd += e.pickupRange;
+    mMods.attackRangeAdd += e.attackRange;
     mMods.shopDiscount = std::min(0.32f, mMods.shopDiscount + e.shopDiscount);
     mMods.rerollDiscount = std::min(0.45f, mMods.rerollDiscount + e.rerollDiscount);
     mMods.shopLuck += e.shopLuck;
@@ -2790,6 +2852,16 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
 
     mRoom.buildRenderObjects(out.opaque, out.transparent, mElapsed, mCamera.position);
 
+    // V1.8 关卡主题：沉降池换成冷绿毒水氛围（同一套几何，只换光色 / 清除色）
+    const LevelDef& level = currentLevel();
+    const bool sinkPool = (level.theme == LevelTheme::SinkPool);
+    if (sinkPool) {
+        out.lightDir = glm::normalize(glm::vec3(-0.22f, -0.90f, 0.38f));
+        out.lightColor = glm::vec3(0.55f, 1.00f, 0.82f);
+        out.lightIntensity = 1.05f;
+        out.clearColor = glm::vec3(0.02f, 0.06f, 0.055f);
+    }
+
     // 出生点 / 出怪点标记（透明）
     {
         RenderObject marker;
@@ -2807,6 +2879,68 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         const glm::vec3 p = mRoom.playerSpawn();
         marker.model = boxMatrix(glm::vec3(p.x, 0.015f, p.z), glm::vec3(2.0f, 0.03f, 2.0f));
         out.transparent.push_back(marker);
+    }
+
+    // V1.8 攻击范围圈（脚下）：半透明圆盘标出「只有圈内敌人才打得到」，半径随道具/属性实时变化
+    {
+        const float r = attackRange();
+        RenderObject area;
+        area.mesh = &prims::cylinder();
+        area.color = glm::vec4(0.32f, 0.88f, 1.0f, 0.05f);
+        area.alpha = 0.05f;
+        area.emissive = 0.35f;
+        area.castShadow = false;
+        area.model = boxMatrix(glm::vec3(mPlayer.pos.x, 0.016f, mPlayer.pos.z),
+                               glm::vec3(r * 2.0f, 0.012f, r * 2.0f));
+        out.transparent.push_back(area);
+    }
+
+    // V1.8 沉降池关卡：中央毒水池 + 上浮气泡 + 池边警示柱（复用现有透明管线，不新增 pass）
+    if (sinkPool) {
+        RenderObject rim;
+        rim.mesh = &prims::cylinder();
+        rim.color = glm::vec4(0.18f, 0.26f, 0.23f, 1.0f);
+        rim.specular = 0.45f;
+        rim.model = boxMatrix(glm::vec3(0.0f, 0.09f, 0.0f), glm::vec3(13.8f, 0.18f, 13.8f));
+        out.opaque.push_back(rim);
+
+        RenderObject water;
+        water.mesh = &prims::cylinder();
+        water.color = glm::vec4(0.16f, 0.74f, 0.58f, 0.46f);
+        water.alpha = 0.46f;
+        water.emissive = 0.55f;
+        water.castShadow = false;
+        water.model = boxMatrix(glm::vec3(0.0f, 0.20f, 0.0f), glm::vec3(12.9f, 0.02f, 12.9f));
+        out.transparent.push_back(water);
+
+        for (int i = 0; i < 26; ++i) {
+            const float fi = static_cast<float>(i);
+            const float ang = fi * 2.399963f;   // 黄金角：气泡分布不扎堆
+            const float rad = 0.9f + 5.1f * glm::fract(fi * 0.618f);
+            const float phase = glm::fract(mElapsed * 0.22f + fi * 0.371f);
+            const float y = 0.22f + 3.6f * phase;
+            const float size = 0.10f + 0.16f * glm::fract(fi * 0.317f);
+            const float alpha = 0.45f * (1.0f - phase) + 0.05f;
+            RenderObject bubble;
+            bubble.mesh = &prims::sphere();
+            bubble.color = glm::vec4(0.62f, 1.0f, 0.86f, alpha);
+            bubble.alpha = alpha;
+            bubble.emissive = 0.75f;
+            bubble.castShadow = false;
+            bubble.model = boxMatrix(glm::vec3(std::cos(ang) * rad, y, std::sin(ang) * rad), glm::vec3(size));
+            out.transparent.push_back(bubble);
+        }
+
+        for (int i = 0; i < 4; ++i) {
+            const float a = 0.7853982f + static_cast<float>(i) * 1.5707963f;
+            RenderObject post;
+            post.mesh = &prims::cylinder();
+            post.color = glm::vec4(0.30f, 0.42f, 0.36f, 1.0f);
+            post.specular = 0.5f;
+            post.model = boxMatrix(glm::vec3(std::cos(a) * 7.2f, 1.1f, std::sin(a) * 7.2f),
+                                   glm::vec3(0.5f, 2.2f, 0.5f));
+            out.opaque.push_back(post);
+        }
     }
 
     // 敌人与尸体

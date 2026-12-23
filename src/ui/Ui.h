@@ -56,6 +56,7 @@ public:
     bool shopReroll() const { return mShopReroll; }
     bool shopContinue() const { return mShopContinue; }
     bool settleContinue() const { return mSettleContinue; }
+    int levelChoice() const { return mLevelChoice; }
     int replaceSlot() const { return mReplaceSlot; }
     bool replaceCancel() const { return mReplaceCancel; }
     void clearOverlayRequests();
@@ -64,6 +65,8 @@ private:
     void drawCardPanel(Game& game, const UiContext& ctx);
     void drawShopPanel(Game& game, const GameParams& params, const UiContext& ctx);
     void drawSettlePanel(Game& game, const UiContext& ctx);
+    void drawLevelSelectPanel(Game& game, const UiContext& ctx);
+    void drawRangeRing(Game& game, const UiContext& ctx, const ImVec2& screen);
     void drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, const ImVec2& b);
     void drawReplacePanel(Game& game, const UiContext& ctx);
     void drawEnemyBars(Game& game, const GameParams& params, const UiContext& ctx, const ImVec2& screen);
@@ -77,6 +80,7 @@ private:
     bool mShopReroll = false;
     bool mShopContinue = false;
     bool mSettleContinue = false;
+    int mLevelChoice = -1;
     int mReplaceSlot = -1;
     bool mReplaceCancel = false;
     float mAttrScroll = 0.0f;   // 属性面板滚动位置

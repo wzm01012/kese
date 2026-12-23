@@ -497,8 +497,8 @@ int App::runDemo() {
         dt = std::clamp(dt, 0.0f, 0.1f);
         updateFps(dt);
 
-        const bool overlayOpen =
-            mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen() || mGame->waveSettling();
+        const bool overlayOpen = mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen() ||
+                                 mGame->waveSettling() || mGame->levelSelectOpen();
         const bool uiMode = mPanelOpen || mCompareMode || overlayOpen;
         mInput.setVncMouseMode(mParams.vncMouseMode);
         mInput.setRawMouseAllowed(mParams.rawMouseMotion);
@@ -531,6 +531,14 @@ int App::runDemo() {
             }
         }
         if (mInput.pressed(Action::Quit)) mQuitRequested = true;
+        // V1.8：M 打开/关闭关卡选择面板（随时可用，不需要先通关）
+        if (!mCompareMode && mInput.pressed(Action::LevelSelect)) {
+            if (mGame->levelSelectOpen()) {
+                mGame->closeLevelSelect();
+            } else {
+                mGame->openLevelSelect();
+            }
+        }
         const bool hotkeyScreenshot = mInput.pressed(Action::Screenshot);
 
         if (!uiMode) {
@@ -579,13 +587,20 @@ int App::runDemo() {
             gi.move.y = (mInput.down(Action::Forward) ? 1.0f : 0.0f) -
                         (mInput.down(Action::Back) ? 1.0f : 0.0f);
             const bool blocking = mGame->cardOpen() || mGame->shopOpen() || mGame->replaceOpen() ||
-                                  mGame->waveSettling();
+                                  mGame->waveSettling() || mGame->levelSelectOpen();
             gi.fire = mInput.down(Action::Fire) && !blocking;
             gi.dash = mInput.pressed(Action::Dash) && !blocking;
             gi.reload = mInput.pressed(Action::Reload) && !blocking;
             gi.restart = mInput.pressed(Action::Restart);
 
-            if (mGame->replaceOpen()) {
+            if (mGame->levelSelectOpen()) {
+                // V1.8 关卡选择：1..N 直接选关（选中立即以该关起点重开），Esc / M 关闭
+                for (int i = 0; i < mGame->levelCount() && i < 9; ++i) {
+                    const Action key = static_cast<Action>(static_cast<int>(Action::Weapon1) + i);
+                    if (mInput.pressed(key)) gi.levelChoice = i;
+                }
+                gi.levelSelectCancel = mInput.pressed(Action::Cancel);
+            } else if (mGame->replaceOpen()) {
                 // 异名替换确认：1 确认 / 0 或 Esc 取消（优先于商店，商店买武器时商店仍开着）
                 if (mInput.pressed(Action::Weapon1)) gi.replaceSlot = 1;       // 替换并出售
                 else if (mInput.pressed(Action::Weapon2)) gi.replaceSlot = 2;  // 直接替换
@@ -664,6 +679,7 @@ int App::runDemo() {
             // 覆盖层（商店 / 槽满替换 / 三选一）的键盘与鼠标请求
             if (actions.requestCardChoice >= 0) mGame->chooseCard(actions.requestCardChoice);
             if (mUi.cardChoice() >= 0) mGame->chooseCard(mUi.cardChoice());
+            if (mUi.levelChoice() >= 0) mGame->chooseLevel(mUi.levelChoice());
             if (mUi.cardReroll()) mGame->rerollCards();
             if (mUi.shopBuy() >= 0) mGame->buyShopItem(mUi.shopBuy());
             if (mUi.shopReroll()) mGame->rerollShop();

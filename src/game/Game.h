@@ -32,6 +32,8 @@ struct GameInput {
     bool shopContinue = false;
     int replaceSlot = -1;   // 异名替换确认框：0 = 取消 / 1 = 确认
     bool replaceCancel = false;
+    int levelChoice = -1;        // V1.8 关卡选择：0..N-1，-1 = 无
+    bool levelSelectCancel = false;
 };
 
 struct PlayerState {
@@ -350,11 +352,22 @@ public:
     // 当前准心有效散布（度）：基础散布 ÷ 命中率加成 × 移动惩罚 + 连射扩散
     float crosshairSpreadDeg() const;
     float settleTimer() const { return mSettleTimer; }
-    int pendingLevelUps() const { return mPendingCards; }
-    int waveKills() const { return mNodeKills; }
+    int pendingLevelUps() const { return mPendingCards; }    int waveKills() const { return mNodeKills; }
     int waveGoldEarned() const { return mWaveGold; }
     int waveXpEarned() const { return static_cast<int>(mWaveXp); }
     const char* settleTitle() const { return mSettleTitle.c_str(); }
+    // —— V1.8 关卡自选（随时可开，不需要先通关）——
+    int levelIndex() const { return mLevelIndex; }
+    const char* levelName() const;
+    int levelCount() const { return levelDefCount(); }
+    bool levelSelectOpen() const { return mLevelSelectOpen; }
+    void openLevelSelect() { mLevelSelectOpen = true; }
+    void closeLevelSelect() { mLevelSelectOpen = false; }
+    // 选关 = 立即以该关起点重开本局（等级 / 货币 / 难度倍率 / 场景主题全部重置）
+    void chooseLevel(int index);
+    // —— V1.8 攻击距离（脚下范围圈）——
+    float attackRange() const;                       // 生效范围（基础 + 道具/属性，带上下限）
+    bool inAttackRange(const glm::vec3& pos) const;  // 圈内才结算伤害
     // 波末结算面板：Enter/空格继续（也会在 settleAutoSeconds 后自动推进）
     void continueAfterSettle();
     // 同屏上限（V1.4.7）：spawnCap = 总上限（普通 + 精英/首领）；
@@ -553,6 +566,7 @@ private:
     void setBanner(const char* text, float seconds);
     glm::vec3 enemyEye(const Enemy& enemy) const;
     float randomRange(float lo, float hi) const;
+    const LevelDef& currentLevel() const;   // V1.8：当前关卡定义（难度倍率 / 主题）
     void spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bool waveScale = true);
 
     Room& mRoom;
@@ -636,6 +650,9 @@ private:
     // 房间（预算式连续涌入）
     int mRoomIndex = 0;
     int mZone = 0;
+    // V1.8：当前关卡（0 起）+ 关卡选择面板是否打开
+    int mLevelIndex = 0;
+    bool mLevelSelectOpen = false;
     int mWaveTotal = 0;          // 本节点总预算（含精英/首领）
     int mSpawnBudget = 0;        // 还没刷出来的预算
     int mSpawnCap = 14;          // 同屏总上限（按区域，见 GameParams::zoneScreenCap）

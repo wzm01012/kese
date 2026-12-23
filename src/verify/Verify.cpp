@@ -928,7 +928,7 @@ void testFullRoomRun() {
 }
 
 // 25. 每只怪必掉 1 份材料（V1.6，Brotato 材料逻辑）：
-//     23 只突袭体 → 23 个材料（每个 8 经验 / 1 货币），拾取前不入账；盾卫 2 货币、首领 45 货币
+//     23 只突袭体 → 23 个材料（每个 8 经验 / 0.5 货币），拾取前不入账；盾卫 1 货币、首领 22 货币
 void testPickupDrop() {
     Fixture f;
     f.game->debugEnableRooms(true);
@@ -946,21 +946,21 @@ void testPickupDrop() {
     const bool everyKill = materialCount == 23;
     const bool notYet = f.game->xp() <= 0.01f && f.game->currency() == economyTuning().startGold;
 
-    // 不同类型的材料面额：盾卫 2 货币、首领 45 货币
+    // 不同类型的材料面额：盾卫 1 货币、首领 22 货币
     const bool tableOk = std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
-                         std::abs(enemyArchetype(EnemyType::Shield).gold - 2.0f) < 0.01f &&
-                         std::abs(enemyArchetype(EnemyType::Elite).gold - 12.0f) < 0.01f &&
-                         std::abs(enemyArchetype(EnemyType::Boss).gold - 45.0f) < 0.01f;
+                         std::abs(enemyArchetype(EnemyType::Shield).gold - 1.0f) < 0.01f &&
+                         std::abs(enemyArchetype(EnemyType::Elite).gold - 6.0f) < 0.01f &&
+                         std::abs(enemyArchetype(EnemyType::Boss).gold - 22.0f) < 0.01f;
 
-    // 拾取后入账：23 × 8 = 184 经验（够升 1 级） + 23 货币
+    // 拾取后入账：23 × 8 = 184 经验（够升 1 级） + 23 × 0.5 = 11 货币（浮点累计取整）
     f.game->debugCollectPickups();
     const int goldGained = f.game->currency() - economyTuning().startGold;
     const bool collected = f.game->level() == 2 && std::abs(f.game->waveXpEarned() - 184) < 1 &&
-                           goldGained == 23 && f.game->waveKills() == 23;
+                           goldGained == 11 && f.game->waveKills() == 23;
 
     check("每只怪必掉材料（经验+货币）",
           everyKill && std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
-              std::abs(enemyArchetype(EnemyType::Grunt).gold - 1.0f) < 0.01f && notYet && tableOk && collected,
+              std::abs(enemyArchetype(EnemyType::Grunt).gold - 0.5f) < 0.01f && notYet && tableOk && collected,
           "23 杀 → %d 份材料（突袭体每个 %.0f 经验 / %.0f 货币），拾取前未入账=%s，拾取后 LV %d / 经验 +%d / 货币 +%d；"
           "盾卫 %.0f、精英 %.0f、首领 %.0f 货币",
           materialCount, static_cast<double>(enemyArchetype(EnemyType::Grunt).xp),
@@ -1159,9 +1159,9 @@ void testInputDefaults() {
     const bool ok = !p.vncMouseMode && p.rawMouseMotion && std::abs(p.playerMaxHp - 120.0f) < 0.01f &&
                     t.magnetRadius >= 6.0f &&
                     t.magnetRadius <= 8.0f && std::abs(t.collectRadius - 1.8f) < 0.01f &&
-                    std::abs(t.lifetime - 45.0f) < 0.01f && prices && shopPrices && t.startGold == 29 &&
+                    std::abs(t.lifetime - 45.0f) < 0.01f && prices && shopPrices && t.startGold == 20 &&
                     std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
-                    std::abs(enemyArchetype(EnemyType::Grunt).gold - 1.0f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
+                    std::abs(enemyArchetype(EnemyType::Grunt).gold - 0.5f) < 0.01f && t.cardRerollMaxPerLevel == 2 &&
                     std::abs(t.attractSpeed - 14.0f) < 0.01f && t.cardRerollPrices[0] < t.rerollPrices[0];
     check("默认锁定鼠标 + raw motion / 数值表", ok,
           "VNC 模式默认=%s，raw motion=%s，开局生命 120=%s，货币 %d，每怪 %.0f 经验 / %.0f 货币，磁吸 %.1fm，寿命 %.0fs，商店刷新 5/8/12/18/26/38=%s，三选一 3/4/7/10/15/22=%s",
@@ -1521,7 +1521,7 @@ void testShopGrowth() {
     const int p1Epic = priceOfRarity(3, 1, 0.0f);
     const int p1Weapon = priceOfWeapon(1, 0.0f);
     const int p1Supply = costOfSupply(1, 0.0f);
-    const bool priceOk = p1Common == 16 && p9Common == 25 && p1Epic == 43 && p1Weapon == 30 && p1Supply == 13;
+    const bool priceOk = p1Common == 13 && p9Common == 20 && p1Epic == 34 && p1Weapon == 26 && p1Supply == 11;
 
     const QualityWeights w1 = shopQualityWeights(0, 0, 0.0f);
     const QualityWeights w1r3 = shopQualityWeights(0, 3, 0.0f);
@@ -1568,10 +1568,11 @@ void testShopGrowth() {
     const float rate = static_cast<float>(atLeastOne) / static_cast<float>(samples);
     const float avg = static_cast<float>(totalBought) / static_cast<float>(samples);
 
-    const bool ok = priceOk && qualityOk && rate >= 0.95f && avg >= 2.0f && avg <= 4.2f;
+    // V1.8 经济重平衡后的首店购买力目标：1.5–3.5 件（不能一件买不起，也不能一次买满）
+    const bool ok = priceOk && qualityOk && rate >= 0.95f && avg >= 1.5f && avg <= 3.5f;
     check("成长型商店：价格/品质/首店购买力", ok,
           "第1店 普通 %d / 稀有 %d / 史诗 %d / 武器 %d / 消耗 %d（×1.076），第9店普通 %d（×1.684）；"
-          "品质 62/32/6 → 刷新3次 41/47/12 → 二层 %.0f/%.0f/%.0f；300 次抽样首店 %.0f%% 能买≥1 件，平均 %.2f 件（每怪必掉后更宽裕）",
+          "品质 62/32/6 → 刷新3次 41/47/12 → 二层 %.0f/%.0f/%.0f；300 次抽样首店 %.0f%% 能买≥1 件，平均 %.2f 件（目标 1.5–3.5）",
           p1Common, priceOfRarity(2, 1, 0.0f), p1Epic, p1Weapon, p1Supply, p9Common,
           static_cast<double>(w2.normal), static_cast<double>(w2.rare), static_cast<double>(w2.epic),
           static_cast<double>(rate * 100.0f), static_cast<double>(avg));
@@ -1661,11 +1662,12 @@ void testRunPurchasePower() {
         }
     }
     const float buys = static_cast<float>(totalBuys) / static_cast<float>(samples);
-    // 每怪必掉 1 货币后单局收入明显高于 V1.5（每节点整数核心），按新经济表的合理带校验
-    const bool ok = buys >= 25.0f && buys <= 55.0f;
+    // V1.8 经济重平衡：单只 0.5 货币 + 商店基础价下调（12/19/32/24/10），
+    // 目标区间从 V1.7 的 25–55 次收敛到 15–22 次（别只砍产出、也别只砍价格）
+    const bool ok = buys >= 15.0f && buys <= 22.0f;
     const double avgPrice = totalBuys > 0 ? static_cast<double>(totalSpent) / static_cast<double>(totalBuys) : 0.0;
     check("单局购买次数（10 波 / 9 家店）", ok,
-          "%d 局抽样平均 %.1f 次购买（贪心连买口径偏高），单局收入 %.0f、实付均价 %.1f", samples,
+          "%d 局抽样平均 %.1f 次购买（贪心连买口径偏高，目标 15–22），单局收入 %.0f、实付均价 %.1f", samples,
           static_cast<double>(buys),
           samples > 0 ? static_cast<double>(totalGold) / static_cast<double>(samples) + 29.0 : 0.0, avgPrice);
 }
@@ -1678,7 +1680,7 @@ void testItemStacks() {
         const int c = static_cast<int>(d.cat);
         if (c >= 0 && c < 4) ++byCat[c];
     }
-    const bool counts = items.size() == 25 && byCat[0] == 8 && byCat[1] == 6 && byCat[2] == 6 && byCat[3] == 5;
+    const bool counts = items.size() == 26 && byCat[0] == 9 && byCat[1] == 6 && byCat[2] == 6 && byCat[3] == 5;
 
     Fixture f;
     for (int i = 0; i < 4; ++i) f.game->debugApplyItem("i_dmg");
@@ -1998,16 +2000,16 @@ void testNodeTable() {
 // 45. 价格表（GDD v0.9 §5）：15/24/40/28/12、7%/节点、刷新 5/8/12、三选一 3/4/7
 void testPriceTable() {
     const EconomyTuning& t = economyTuning();
-    const bool base = t.priceCommon == 15 && t.priceRare == 24 && t.priceEpic == 40 && t.priceWeapon == 28 &&
-                      t.priceConsumable == 12;
-    const bool growth = priceOfRarity(1, 1, 0.0f) == 16 && priceOfRarity(1, 18, 0.0f) == 36 &&
-                        priceOfRarity(3, 12, 0.0f) == 76 && std::abs(t.priceGrowthPerNode - 0.076f) < 0.0001f;
+    const bool base = t.priceCommon == 12 && t.priceRare == 19 && t.priceEpic == 32 && t.priceWeapon == 24 &&
+                      t.priceConsumable == 10;
+    const bool growth = priceOfRarity(1, 1, 0.0f) == 13 && priceOfRarity(1, 18, 0.0f) == 28 &&
+                        priceOfRarity(3, 12, 0.0f) == 61 && std::abs(t.priceGrowthPerNode - 0.076f) < 0.0001f;
     const bool rerollOk = t.rerollPrices[0] == 5 && t.rerollPrices[1] == 8 && t.rerollPrices[2] == 12 &&
                            t.rerollPrices[3] == 18 && t.rerollPrices[4] == 26 && t.rerollPrices[5] == 38;
     const bool cardOk = t.cardRerollPrices[0] == 3 && t.cardRerollPrices[1] == 4 && t.cardRerollPrices[2] == 7 &&
                         t.cardRerollPrices[3] == 10 && t.cardRerollPrices[4] == 15 && t.cardRerollPrices[5] == 22;
-    const bool economy = t.startGold == 29 && std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
-                         std::abs(enemyArchetype(EnemyType::Grunt).gold - 1.0f) < 0.01f &&
+    const bool economy = t.startGold == 20 && std::abs(enemyArchetype(EnemyType::Grunt).xp - 8.0f) < 0.01f &&
+                         std::abs(enemyArchetype(EnemyType::Grunt).gold - 0.5f) < 0.01f &&
                          std::abs(GameParams{}.xpBase - 170.0f) < 0.01f && std::abs(GameParams{}.xpPerLevel - 20.0f) < 0.01f;
     const bool ok = base && growth && rerollOk && cardOk && economy;
     check("价格 / 刷新 / 经验表", ok,
@@ -2358,7 +2360,7 @@ void testRefundByTier() {
     const bool installed = slot >= 0 && f.game->weapons().slots[slot].weaponId == static_cast<int>(WeaponId::Shotgun);
     const bool refundOk = pending == t3 && gained == t3;
 
-    const bool ok = base == 9 && t2 == 18 && t3 == 27 && r == AcquireResult::NeedsReplace && refundOk && installed;
+    const bool ok = base == 7 && t2 == 15 && t3 == 23 && r == AcquireResult::NeedsReplace && refundOk && installed;
     check("出售返还按阶数累进", ok,
           "返还 T1 %d / T2 %d / T3 %d（基础价 %d ×30%%×阶数）；确认框显示 %d，实收 %d，被替换槽装上新枪=%s",
           base, t2, t3, priceOfWeapon(1, 0.0f), pending, gained, installed ? "是" : "否");
@@ -2390,7 +2392,7 @@ void testShopNodeMapping() {
     }
     const int firstCommon = priceOfRarity(1, firstPassed < 0 ? 0 : firstPassed, 0.0f);
     const int lastCommon = priceOfRarity(1, lastPassed < 0 ? 0 : lastPassed, 0.0f);
-    const bool ok = shops == 9 && firstPassed == 1 && lastPassed == 9 && firstCommon == 16 && lastCommon == 25;
+    const bool ok = shops == 9 && firstPassed == 1 && lastPassed == 9 && firstCommon == 13 && lastCommon == 20;
     check("商店波次映射 / 第9店价格", ok,
           "一局共 %d 家店；首店已过 %d 节点 → 普通 %d；末店已过 %d 节点 → 普通 %d"
           "（×%.3f，四舍五入；文档 36）",
@@ -2850,6 +2852,196 @@ void testShootFeel() {
           f.game->activeSlot().occupied() ? f.game->activeSlot().weaponId : -1);
 }
 
+// 66. 关卡自选（V1.8）：随时可切换、不需要先通关；第二关更硬并带起始等级 / 额外货币
+void testLevelSelect() {
+    const auto& levels = levelDefs();
+    const bool tableOk = levelDefCount() == 2 && std::string(levels[0].name).size() > 0 &&
+                         levels[1].hpMul > levels[0].hpMul && levels[1].dmgMul > levels[0].dmgMul &&
+                         levels[1].startLevel > levels[0].startLevel;
+
+    // 战斗刚开始（没有任何通关进度）就能选第二关：面板打开 → 选关 → 直接以第二关起点重开
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    const bool noProgress = !f.game->victory() && f.game->roomIndex() == 0;
+    f.game->openLevelSelect();
+    GameInput pick;
+    pick.levelChoice = 1;
+    f.game->update(kDt, pick);
+    const bool switched = noProgress && !f.game->levelSelectOpen() && f.game->levelIndex() == 1 &&
+                          f.game->roomIndex() == 0 && f.game->wavePhase() == 0 && f.game->roomTotal() == 10;
+    const bool startOk = f.game->level() == levels[1].startLevel &&
+                         f.game->currency() == economyTuning().startGold + levels[1].startGoldBonus;
+
+    // 取消不换关
+    Fixture c;
+    c.game->debugEnableRooms(true);
+    c.game->openLevelSelect();
+    GameInput cancel;
+    cancel.levelSelectCancel = true;
+    c.game->update(kDt, cancel);
+    const bool cancelOk = !c.game->levelSelectOpen() && c.game->levelIndex() == 0;
+
+    // 第二关的怪更硬更疼：同一波突袭体血量 / 伤害 = 第一关 × 关卡倍率
+    Fixture a;
+    a.game->debugEnableRooms(true);
+    a.game->debugStartRoom(0);
+    float hp0 = 0.0f;
+    float dmg0 = 0.0f;
+    for (const Enemy& e : a.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Grunt) {
+            hp0 = e.maxHp;
+            dmg0 = e.damage;
+            break;
+        }
+    }
+    Fixture b;
+    b.game->debugEnableRooms(true);
+    b.game->chooseLevel(1);
+    b.game->debugStartRoom(0);
+    float hp1 = 0.0f;
+    float dmg1 = 0.0f;
+    for (const Enemy& e : b.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Grunt) {
+            hp1 = e.maxHp;
+            dmg1 = e.damage;
+            break;
+        }
+    }
+    const bool harder = hp0 > 0.0f && std::abs(hp1 - hp0 * levels[1].hpMul) < 0.01f &&
+                        std::abs(dmg1 - dmg0 * levels[1].dmgMul) < 0.01f;
+
+    // 选回第一关：等级 / 货币回到第一关起点，10 波流程不变
+    b.game->chooseLevel(0);
+    const bool backOk = b.game->levelIndex() == 0 && b.game->level() == 1 &&
+                        b.game->currency() == economyTuning().startGold && b.game->roomTotal() == 10;
+
+    const bool ok = tableOk && switched && startOk && cancelOk && harder && backOk;
+    check("关卡自选 / 第二关难度", ok,
+          "关卡 %d 个：%s（生命 ×%.2f）→ %s（生命 ×%.2f，起始 LV %d +%d 货币）；未通关即可选=%s，"
+          "取消不换关=%s，第二关突袭体 %.1f 血 / %.2f 伤（第一关 %.1f / %.2f），10 波不变=%s",
+          levelDefCount(), levels[0].name, static_cast<double>(levels[0].hpMul), levels[1].name,
+          static_cast<double>(levels[1].hpMul), levels[1].startLevel, levels[1].startGoldBonus,
+          switched ? "是" : "否", cancelOk ? "是" : "否", static_cast<double>(hp1), static_cast<double>(dmg1),
+          static_cast<double>(hp0), static_cast<double>(dmg0), backOk ? "是" : "否");
+}
+
+// 67. 攻击范围圈（V1.8）：圈外敌人不结算伤害；范围道具/属性把圈变大后同一目标才吃伤害
+// 用参数化灰盒房（labScene=false）做靶场：走廊上没有遮挡，只验证「距离过滤」这一件事
+void testAttackRangeFilter() {
+    auto greyBox = [](Fixture& f) {
+        f.params.labScene = false;
+        f.room.rebuild(f.params);
+        f.game->reset();
+    };
+
+    Fixture f;
+    greyBox(f);
+    f.soloWeapon(WeaponId::Rifle);
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);   // 面向 -z
+    f.game->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(0.0f, 0.0f, 3.0f));    // 9m
+    f.game->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(0.0f, 0.0f, -5.0f));   // 17m
+    const float range0 = f.game->attackRange();
+
+    GameInput gi;
+    gi.fire = true;
+    for (int i = 0; i < 60; ++i) f.game->update(kDt, gi);
+
+    float nearHp = 0.0f;
+    float farHp = 0.0f;
+    for (const Enemy& e : f.game->enemies()) {
+        if (e.type != EnemyType::Shield) continue;
+        if (e.pos.z > 0.0f) {
+            nearHp = e.hp;
+        } else {
+            farHp = e.hp;
+        }
+    }
+    const bool nearHit = nearHp < 39.0f;
+    const bool farSafe = std::abs(farHp - 40.0f) < 0.01f;
+
+    // 叠两件测距仪（+5m）→ 圈扩到 19m，17m 的目标才进入结算范围
+    Fixture g;
+    greyBox(g);
+    g.soloWeapon(WeaponId::Rifle);
+    g.clearAndPlace(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);
+    g.game->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(0.0f, 0.0f, -5.0f));
+    g.game->debugApplyItem("i_range");
+    g.game->debugApplyItem("i_range");
+    const float range2 = g.game->attackRange();
+    for (int i = 0; i < 60; ++i) g.game->update(kDt, gi);
+    float farHp2 = 40.0f;
+    for (const Enemy& e : g.game->enemies()) {
+        if (e.type == EnemyType::Shield) farHp2 = e.hp;
+    }
+    const bool farHitAfter = farHp2 < 39.0f;
+    const bool rangeGrew = range2 > range0 + 4.9f;
+
+    const bool ok = std::abs(range0 - f.params.attackRange) < 0.001f && nearHit && farSafe && rangeGrew &&
+                    farHitAfter;
+    check("攻击范围圈：圈外不结算", ok,
+          "基础范围 %.1fm：9m 目标掉血=%s（%.0f 血），17m 目标无伤=%s（%.0f 血）；+2 件测距仪 → %.1fm，"
+          "17m 目标掉血=%s（%.0f 血）",
+          static_cast<double>(range0), nearHit ? "是" : "否", static_cast<double>(nearHp), farSafe ? "是" : "否",
+          static_cast<double>(farHp), static_cast<double>(range2), farHitAfter ? "是" : "否",
+          static_cast<double>(farHp2));
+}
+
+// 68. 范围道具 / 属性（V1.8）：测距仪 +2.5m（3 层上限）、战术测距 +1.5m，范围有上下限
+void testRangeItems() {
+    const CardDef* item = nullptr;
+    for (const CardDef& d : passiveItems()) {
+        if (std::string(d.id) == "i_range") item = &d;
+    }
+    float attrAdd = 0.0f;
+    for (const CardDef& d : attributeUpgrades()) {
+        if (d.effect.attackRange > 0.0f) attrAdd = d.effect.attackRange;
+    }
+    const bool tableOk = item != nullptr && std::abs(item->effect.attackRange - 2.5f) < 0.001f &&
+                         item->stackMax == 3 && std::abs(attrAdd - 1.5f) < 0.001f;
+
+    Fixture f;
+    const float base = f.game->attackRange();
+    const bool a1 = f.game->debugApplyItem("i_range");
+    const float r1 = f.game->attackRange();
+    f.game->debugApplyItem("i_range");
+    f.game->debugApplyItem("i_range");
+    const float r3 = f.game->attackRange();
+    const bool a4 = f.game->debugApplyItem("i_range");   // 满 3 层 → 拒绝
+    const int stacks = f.game->itemStackCount("i_range");
+    const bool stackOk = a1 && std::abs(r1 - (base + 2.5f)) < 0.001f && std::abs(r3 - (base + 7.5f)) < 0.001f &&
+                         !a4 && stacks == 3;
+
+    // 升级三选一里的「战术测距」也在同一套加成里
+    const bool attrOk = f.game->debugApplyItem("a_range") &&
+                        std::abs(f.game->attackRange() - (base + 9.0f)) < 0.001f;
+
+    // 命中判定跟着圈走：16m 处道具前打不到、+2.5m 后能打到
+    Fixture g;
+    g.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f);
+    const bool before = g.game->inAttackRange(glm::vec3(0.0f, 0.0f, -16.0f));
+    g.game->debugApplyItem("i_range");
+    const bool after = g.game->inAttackRange(glm::vec3(0.0f, 0.0f, -16.0f));
+
+    // 上下限：叠爆后不超过 attackRangeMax
+    Fixture h;
+    h.game->debugMods().attackRangeAdd = 100.0f;
+    const float capped = h.game->attackRange();
+    h.game->debugMods().attackRangeAdd = -100.0f;
+    const float floored = h.game->attackRange();
+    const bool clampOk = std::abs(capped - h.params.attackRangeMax) < 0.001f &&
+                         std::abs(floored - h.params.attackRangeMin) < 0.001f;
+
+    const bool ok = tableOk && stackOk && attrOk && !before && after && clampOk;
+    check("范围道具 / 属性叠加", ok,
+          "测距仪 +%.1fm ×%d 层（上限 %d）→ %.1fm → %.1fm；战术测距 +%.1fm → %.1fm；"
+          "16m 目标 道具前=%s / 道具后=%s；上下限 %.1f–%.1f m 生效=%s",
+          static_cast<double>(item ? item->effect.attackRange : 0.0f), stacks,
+          item ? item->stackMax : 0, static_cast<double>(r1), static_cast<double>(r3),
+          static_cast<double>(attrAdd), static_cast<double>(f.game->attackRange()), before ? "圈内" : "圈外",
+          after ? "圈内" : "圈外", static_cast<double>(h.params.attackRangeMin),
+          static_cast<double>(h.params.attackRangeMax), clampOk ? "是" : "否");
+}
+
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
@@ -2928,6 +3120,9 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEliteVolley();
     testBossVolley();
     testShootFeel();
+    testLevelSelect();
+    testAttackRangeFilter();
+    testRangeItems();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

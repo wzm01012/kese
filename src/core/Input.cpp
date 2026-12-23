@@ -38,6 +38,7 @@ constexpr KeyPair kKeys[] = {
     {GLFW_KEY_F9, GLFW_KEY_UNKNOWN},          // SafeToggle（兼容渲染）
     {GLFW_KEY_SPACE, GLFW_KEY_ENTER},         // Continue（商店/确认）
     {GLFW_KEY_0, GLFW_KEY_UNKNOWN},           // Zero（槽满替换时取消）
+    {GLFW_KEY_M, GLFW_KEY_UNKNOWN},           // LevelSelect（V1.8：关卡自选）
 };
 
 } // namespace

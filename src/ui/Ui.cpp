@@ -15,6 +15,10 @@
 #include <glm/glm.hpp>
 
 namespace kese {
+
+// 世界坐标 → 屏幕像素（定义见文件下方）：范围圈 / 血条 / 伤害数字共用
+bool projectWorld(const Camera& cam, const glm::vec3& point, float screenW, float screenH, ImVec2& out);
+
 namespace {
 
 void drawBar(ImDrawList* dl, ImVec2 pos, ImVec2 size, float ratio, ImU32 fill, ImU32 back, ImU32 border) {
@@ -298,6 +302,16 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         textCentered(dl, ImVec2(center.x, 44.0f), timeColor, buf);
     }
 
+    // —— 关卡 / 攻击距离（V1.8：关卡可自选，攻击范围有圈）——
+    {
+        char buf[192];
+        std::snprintf(buf, sizeof(buf), "%s · 攻击距离 %.1f m（圈外不结算）", game.levelName(),
+                      static_cast<double>(game.attackRange()));
+        textWithShadow(dl, ImVec2(36.0f, 30.0f), IM_COL32(170, 215, 235, 230), buf);
+        std::snprintf(buf, sizeof(buf), "M 关卡选择（不需要通关就能换关）");
+        textWithShadow(dl, ImVec2(36.0f, 50.0f), IM_COL32(140, 160, 175, 200), buf);
+    }
+
     // —— 当前手动槽：弹药 / 能量 / 冷却 ——
     {
         const WeaponDef def = game.activeWeaponDef();
@@ -489,7 +503,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     {
         char hint[192];
         std::snprintf(hint, sizeof(hint),
-                      "WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · Esc 释放鼠标 · F1 参数");
+                      "WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · M 关卡 · Esc 释放鼠标 · F1 参数");
         textCentered(dl, ImVec2(center.x, screen.y - 22.0f), IM_COL32(170, 180, 190, 190), hint);
 
         if (game.bannerTimer() > 0.0f) {
@@ -551,15 +565,17 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     }
 
     // —— 敌人血条 / 伤害数字 / 首领大血条（GDD v0.9 §4，层级 1-2）——
+    drawRangeRing(game, ctx, screen);
     drawEnemyBars(game, params, ctx, screen);
     drawDamageNumbers(game, screen);
     drawBossBar(game, screen);
 
-    // —— 覆盖层：商店 / 替换确认 / 升级三选一（都暂停战斗）——
+    // —— 覆盖层：商店 / 替换确认 / 升级三选一 / 关卡选择（都暂停战斗）——
     drawSettlePanel(game, ctx);
     drawShopPanel(game, params, ctx);
     drawReplacePanel(game, ctx);
     drawCardPanel(game, ctx);
+    drawLevelSelectPanel(game, ctx);
 
     // —— 操作提示（最后画：必须在商店/三选一/替换的全屏遮罩之上，V1.4.5 NEW-1）——
     if (game.noticeTimer() > 0.0f && game.noticeText()[0] != '\0') {
@@ -595,7 +611,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         std::snprintf(line, sizeof(line), "命中率 %.0f%%（%d/%d）· 闪避 %d · 承受伤害 %.0f", stats.accuracy() * 100.0f,
                       stats.hits, stats.shots, stats.dodges, stats.damageTaken);
         textCentered(dl, ImVec2(center.x, center.y + 10.0f), IM_COL32(195, 205, 218, 235), line);
-        textCentered(dl, ImVec2(center.x, center.y + 62.0f), IM_COL32(180, 195, 210, 230), "按 Enter 重新开始");
+        textCentered(dl, ImVec2(center.x, center.y + 62.0f), IM_COL32(180, 195, 210, 230), "Enter 重新开始 · M 选择关卡");
     }
 }
 
@@ -606,6 +622,7 @@ void Ui::clearOverlayRequests() {
     mShopReroll = false;
     mShopContinue = false;
     mSettleContinue = false;
+    mLevelChoice = -1;
     mReplaceSlot = -1;
     mReplaceCancel = false;
 }
@@ -655,6 +672,92 @@ void Ui::drawSettlePanel(Game& game, const UiContext& ctx) {
     std::snprintf(sub, sizeof(sub), "%.1f 秒后自动继续", std::max(game.settleTimer(), 0.0f));
     textCentered(dl, ImVec2(center.x, b.y + 24.0f), IM_COL32(168, 180, 194, 210), sub);
 }
+
+// V1.8 关卡选择（随时可开，不需要先通关）：列出全部关卡与难度，选中立即以该关起点重开
+void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
+    (void)ctx;
+    if (!game.levelSelectOpen()) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(6, 8, 12, 212));
+
+    const auto& levels = levelDefs();
+    const int n = static_cast<int>(levels.size());
+    const float cardW = 360.0f;
+    const float cardH = 190.0f;
+    const float gap = 24.0f;
+    const float totalW = cardW * static_cast<float>(n) + gap * static_cast<float>(std::max(n - 1, 0));
+    const float x0 = screen.x * 0.5f - totalW * 0.5f;
+    const float y0 = screen.y * 0.5f - cardH * 0.5f + 16.0f;
+
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 58.0f), IM_COL32(240, 246, 252, 250), "关卡选择");
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 32.0f), IM_COL32(178, 194, 210, 235),
+                 "随时可切换 · 不需要先通关 · 选中立即以该关起点重开本局");
+
+    for (int i = 0; i < n; ++i) {
+        const LevelDef& lv = levels[static_cast<size_t>(i)];
+        const ImVec2 a(x0 + static_cast<float>(i) * (cardW + gap), y0);
+        const ImVec2 b(a.x + cardW, a.y + cardH);
+        const bool current = (i == game.levelIndex());
+        const bool hover = ImGui::IsMouseHoveringRect(a, b, false);
+        if (hover && ImGui::IsMouseClicked(0)) mLevelChoice = i;
+
+        const ImU32 accent = current ? IM_COL32(150, 235, 205, 255) : IM_COL32(110, 175, 235, 255);
+        dl->AddRectFilled(a, b, hover ? IM_COL32(30, 38, 48, 248) : IM_COL32(18, 21, 26, 242), 6.0f);
+        dl->AddRect(a, b, hover ? IM_COL32(255, 255, 255, 235) : accent, 6.0f, 0, hover ? 3.0f : 2.0f);
+        dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f), accent, 4.0f);
+
+        char head[64];
+        std::snprintf(head, sizeof(head), "按 %d%s", i + 1, current ? " · 当前关卡" : "");
+        dl->AddText(ImVec2(a.x + 16.0f, a.y + 16.0f), accent, head);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.10f, ImVec2(a.x + 16.0f, a.y + 40.0f),
+                    IM_COL32(240, 246, 252, 250), lv.name, nullptr, cardW - 32.0f);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.90f, ImVec2(a.x + 16.0f, a.y + 78.0f),
+                    IM_COL32(196, 208, 222, 235), lv.tagline, nullptr, cardW - 32.0f);
+
+        char line[160];
+        std::snprintf(line, sizeof(line), "敌人生命 ×%.2f · 伤害 ×%.2f · 货币 ×%.2f", static_cast<double>(lv.hpMul),
+                      static_cast<double>(lv.dmgMul), static_cast<double>(lv.goldMul));
+        dl->AddText(ImVec2(a.x + 16.0f, a.y + 122.0f),
+                    (lv.hpMul > 1.001f || lv.dmgMul > 1.001f) ? IM_COL32(240, 176, 130, 240)
+                                                             : IM_COL32(150, 200, 170, 235),
+                    line);
+        std::snprintf(line, sizeof(line), "起始 LV %d · 额外货币 +%d · 10 波", lv.startLevel, lv.startGoldBonus);
+        dl->AddText(ImVec2(a.x + 16.0f, a.y + 144.0f), IM_COL32(170, 190, 208, 225), line);
+    }
+
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 34.0f), IM_COL32(168, 180, 194, 215),
+                 "按 1 / 2 或点击选择 · Esc / M 取消");
+}
+
+// V1.8 攻击范围圈（HUD）：把脚下的世界空间圆环投影成屏幕折线，随道具/属性实时变大
+void Ui::drawRangeRing(Game& game, const UiContext& ctx, const ImVec2& screen) {
+    (void)ctx;
+    if (!game.player().alive || game.levelSelectOpen() || game.cardOpen() || game.shopOpen()) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    Camera cam = game.camera();
+    cam.aspect = screen.x / std::max(screen.y, 1.0f);
+
+    const float radius = game.attackRange();
+    const glm::vec3 center = game.player().pos;
+    const int seg = 72;
+    const ImU32 color = IM_COL32(110, 225, 250, 120);
+    ImVec2 prev(0.0f, 0.0f);
+    bool prevOk = false;
+    for (int i = 0; i <= seg; ++i) {
+        const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(seg);
+        const glm::vec3 p(center.x + std::cos(a) * radius, 0.03f, center.z + std::sin(a) * radius);
+        ImVec2 s;
+        if (!projectWorld(cam, p, screen.x, screen.y, s)) {
+            prevOk = false;
+            continue;
+        }
+        if (prevOk) dl->AddLine(prev, s, color, 2.0f);
+        prev = s;
+        prevOk = true;
+    }
+}
+
 
 // 商店：左侧 4 件商品 + 刷新 / 继续；右侧本局属性面板（主要 / 次要）
 void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ctx) {
@@ -850,6 +953,9 @@ void Ui::drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, co
     add(primary, "护甲（减伤）", v, "", toneOf(m.dmgReduce, 0.0f));
 
     // —— 次要 ——
+    std::snprintf(v, sizeof(v), "%.1f m", static_cast<double>(game.attackRange()));
+    deltaText(d, sizeof(d), m.attackRangeAdd, "m");
+    add(secondary, "攻击距离", v, d, toneOf(m.attackRangeAdd, 0.0f));
     std::snprintf(v, sizeof(v), "+%.2fs", static_cast<double>(m.windowAdd));
     add(secondary, "闪避窗口", v, "", toneOf(m.windowAdd, 0.0f));
     std::snprintf(v, sizeof(v), "%.1f m", static_cast<double>(game.pickupMagnetRadius()));
