@@ -10,4 +10,5 @@ out/
 *.o
 *.png
 !docs/img/*.png
+!assets/icons/**/*.png
 imgui.ini
