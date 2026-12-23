@@ -3250,17 +3250,19 @@ void testViewmodelPlan() {
         const ViewmodelPose pose = planViewmodel(slot, def, cam, 1.0f, 0.0f, true, ad.yawDeg, ad.displayLength,
                                                  ad.tint, ad.model);
         if (!pose.useModel) continue;
-        const glm::vec3 center(pose.transform[3]);
+        // 近战的刀身在待机/挥砍时会绕手摆到身侧，用“手”的位置判断是否在右下方更准确
+        const glm::vec3 center = pose.base;
         const glm::vec3 rel = center - camPos;
         const float forward = glm::dot(rel, fwd);
         const float side = glm::dot(rel, right);
         const float height = glm::dot(rel, up);
         const float scale = glm::length(glm::vec3(pose.transform[0]));
+        const float expectScale = def.kind == WeaponKind::Melee ? 0.50f : ad.displayLength;
         const float muzzleAhead = glm::dot(pose.muzzle - pose.base, fwd);
         minForward = std::min(minForward, forward);
         minRight = std::min(minRight, side);
         maxUp = std::max(maxUp, height);
-        if (std::abs(scale - ad.displayLength) > 0.01f) scaleOk = false;
+        if (std::abs(scale - expectScale) > 0.01f) scaleOk = false;
         if (forward > 0.3f && side > 0.05f && height < -0.05f) ++placed;
         if (muzzleAhead > 0.05f) ++muzzleOk;
     }
@@ -3294,8 +3296,9 @@ void testViewmodelSwitch() {
 
     const ViewmodelPose bladeRest = planFor(WeaponId::Blade, 0.0f, 0.0f);
     const ViewmodelPose bladeSwing = planFor(WeaponId::Blade, 0.0f, 0.20f);
+    // 刀刃长轴是模型 +Y（矩阵第 1 列），挥砍时该轴会明显转动
     const bool swingMoves =
-        glm::length(glm::vec3(bladeSwing.transform[2]) - glm::vec3(bladeRest.transform[2])) > 0.01f;
+        glm::length(glm::vec3(bladeSwing.transform[1]) - glm::vec3(bladeRest.transform[1])) > 0.01f;
 
     const ViewmodelPose lowered = planFor(WeaponId::Rifle, 1.0f, 0.0f);
     const bool raiseMoves = glm::dot(glm::vec3(lowered.transform[3]) - glm::vec3(rifle.transform[3]),
@@ -3640,7 +3643,9 @@ void testFloatingWeapons() {
         onBorder = onBorder && std::abs(std::sqrt(rx * rx + ry * ry) - 1.0f) < 0.06f;
         minCenterDist = std::min(minCenterDist, std::sqrt(x * x + y * y));
         const glm::vec3 dir = glm::normalize(poses[i].muzzle - poses[i].pos);
-        muzzleOut = muzzleOut && glm::dot(dir, poses[i].fwd) > 0.995f;
+        // V1.10.2：所有悬浮枪统一朝视角正前方，枪口也朝前（射进场景）
+        muzzleOut = muzzleOut && glm::dot(poses[i].fwd, cam.forward()) > 0.999f &&
+                    glm::dot(dir, cam.forward()) > 0.999f;
         const float tip = glm::length(poses[i].muzzle - poses[i].pos);
         muzzleOnTip = muzzleOnTip && std::abs(tip - 0.5f * poses[i].scale) < 1.0e-4f;
     }
@@ -3653,7 +3658,8 @@ void testFloatingWeapons() {
     const bool scaled = poses[0].scale > 0.05f && poses[1].scale > 0.05f;
     const ShowcasePose single = planShowcase(0, 1, cam, 0.0f, 0.5f, 180.0f);
     const ShowcasePose drone = planShowcase(0, 1, cam, 0.0f, 0.4f, 0.0f);
-    const bool droneOut = drone.visible && glm::dot(glm::normalize(drone.muzzle - drone.pos), drone.fwd) > 0.995f;
+    const bool droneOut = drone.visible && glm::dot(drone.fwd, cam.forward()) > 0.999f &&
+                          glm::dot(glm::normalize(drone.muzzle - drone.pos), cam.forward()) > 0.999f;
 
     // 资产库为空时手持/悬浮的纯数学摆位仍有效（不碰 GL，不崩）
     const bool emptyAssetsSafe = !planViewmodel(WeaponSlot{}, WeaponDef{}, cam, 0.0f, 0.0f, false, 0.0f, 0.5f,
@@ -3662,7 +3668,7 @@ void testFloatingWeapons() {
                     scaled && single.visible && std::abs(single.angleDeg + 45.0f) < 0.01f && droneOut &&
                     emptyAssetsSafe;
     check("未使用武器悬浮展示", ok,
-          "4 把可见=%s，前置=%s，贴屏幕四周=%s，中心留空=%s（最近 %.2fm），枪口朝外=%s，枪口在模型尖端=%s，"
+          "4 把可见=%s，前置=%s，贴屏幕四周=%s，中心留空=%s（最近 %.2fm），枪口朝视角前方=%s，枪口在模型尖端=%s，"
           "方位=四角%s，缺模型不崩=%s",
           visible ? "是" : "否", inFront ? "是" : "否", onBorder ? "是" : "否", centerClear ? "是" : "否",
           static_cast<double>(minCenterDist), muzzleOut ? "是" : "否", muzzleOnTip ? "是" : "否",
@@ -3683,6 +3689,7 @@ void testShowcaseTracer() {
     float startErr = 1.0e9f;
     float dirDot = 0.0f;
     float startDist = 0.0f;
+    float intoScene = -1.0f;
     for (int i = 0; i < 180 && !found; ++i) {
         const ShowcasePose expect = f.game->debugShowcasePose(1);
         const size_t before = f.game->tracers().size();
@@ -3694,18 +3701,81 @@ void testShowcaseTracer() {
                 found = true;
                 startErr = d;
                 startDist = glm::length(t.a - f.game->camera().position);
-                dirDot = glm::dot(glm::normalize(t.b - t.a), expect.fwd);
+                const glm::vec3 tracerDir = glm::normalize(t.b - t.a);
+                dirDot = glm::dot(tracerDir, expect.fwd);
+                intoScene = glm::dot(tracerDir, f.game->camera().forward());
                 break;
             }
         }
     }
     const bool hpDropped = f.game->enemies().empty() || f.game->enemies()[0].hp < hpBefore;
-    const bool ok = found && startErr < 0.06f && startDist > 0.7f && dirDot > 0.995f && hpDropped;
+    const bool ok = found && startErr < 0.06f && startDist > 0.7f && dirDot > 0.995f && intoScene > 0.995f &&
+                    hpDropped;
     check("悬浮枪自动开火弹道", ok,
-          "找到 slot2 弹道=%s，起点=悬浮枪口（误差 %.3fm，距眼 %.2fm），方向=枪口朝外（dot %.3f），"
+          "找到 slot2 弹道=%s，起点=悬浮枪口（误差 %.3fm，距眼 %.2fm），方向=视角前方（dot %.3f，射入场景 %.3f），"
           "索敌伤害仍生效=%s",
           found ? "是" : "否", static_cast<double>(startErr), static_cast<double>(startDist),
-          static_cast<double>(dirDot), hpDropped ? "是" : "否");
+          static_cast<double>(dirDot), static_cast<double>(intoScene), hpDropped ? "是" : "否");
+}
+
+// V1.10.2：近战挥砍曲线对齐 V1.9.0 换模型前的程序化灰盒（手位/幅度/线性回位/以手为支点）
+void testMeleeSwingCurve() {
+    Fixture f;
+    const Camera cam = f.game->camera();
+    const WeaponDef def = weaponDef(WeaponId::Blade, f.params);
+    const float len = 0.50f;          // 旧灰盒刀长
+    const float assetLen = 0.34f;     // 模型配表长度（应被抬到 0.50 以还原旧幅度）
+    const float times[5] = {0.22f, 0.165f, 0.11f, 0.055f, 0.0f};
+    const glm::vec3 fwd = cam.forward();
+    const glm::vec3 right = cam.right();
+    const glm::vec3 up = cam.up();
+
+    float yaw[5] = {0.0f};
+    glm::vec3 tips[5];
+    bool baseOk = true;
+    bool pivotOk = true;
+    bool radiusOk = true;
+    bool lengthOk = true;
+    for (int i = 0; i < 5; ++i) {
+        WeaponSlot slot;
+        slot.weaponId = static_cast<int>(WeaponId::Blade);
+        slot.swingTimer = times[i];
+        const ViewmodelPose p = planViewmodel(slot, def, cam, 0.0f, 1.0f, false, 180.0f, assetLen,
+                                              glm::vec3(1.0f), "");
+        lengthOk = lengthOk && std::abs(p.displayLength - len) < 1.0e-4f;
+        const float swing = glm::clamp(times[i] / 0.22f, 0.0f, 1.0f);
+        const float sweep = 1.0f - swing;
+        const glm::vec3 expectBase = cam.position + fwd * 0.45f + right * (0.18f - 0.12f * sweep) -
+                                     up * (0.19f + 0.10f);
+        baseOk = baseOk && glm::length(p.base - expectBase) < 1.0e-4f;
+        yaw[i] = p.swingYawDeg;
+        const glm::vec3 center = glm::vec3(p.transform[3]);
+        // 以手为支点：刀心离手 0.56×len（旧灰盒 0.28 / 0.50）
+        pivotOk = pivotOk && std::abs(glm::length(center - p.base) - 0.56f * len) < 1.0e-3f;
+        // 刀刃长轴是模型 +Y（V1.10.2 已绕 X 摆进挥砍平面）
+        tips[i] = glm::vec3(p.transform * glm::vec4(0.0f, 0.5f, 0.0f, 1.0f));
+        radiusOk = radiusOk && std::abs(glm::length(tips[i] - p.base) - 1.06f * len) < 2.0e-3f;
+    }
+
+    const float d1 = yaw[0] - yaw[1];
+    const float d2 = yaw[1] - yaw[2];
+    const float d3 = yaw[2] - yaw[3];
+    const float d4 = yaw[3] - yaw[4];
+    const bool linear = std::abs(d1 - d2) < 1.0e-3f && std::abs(d2 - d3) < 1.0e-3f &&
+                        std::abs(d3 - d4) < 1.0e-3f;
+    const bool ends = std::abs(yaw[0] - 52.0f) < 1.0e-3f && std::abs(yaw[2]) < 1.0e-3f &&
+                      std::abs(yaw[4] + 52.0f) < 1.0e-3f;
+    // 起手在右前、收尾在左前（绕手扫过 104°），中点正前方
+    const bool arc = glm::dot(tips[0] - cam.position, right) > 0.10f &&
+                     glm::dot(tips[4] - cam.position, right) < -0.10f &&
+                     glm::dot(glm::normalize(tips[2] - cam.position), fwd) > 0.8f;
+    const bool ok = baseOk && pivotOk && radiusOk && lengthOk && linear && ends && arc;
+    check("近战挥砍曲线（旧灰盒）", ok,
+          "手位一致=%s，刀长抬到旧灰盒 0.50m=%s，支点=手（刀心 %.2fm）=%s，刀尖弧半径 %.2fm=%s，"
+          "偏航 52→0→-52 线性=%s/%s，弧线右→左=%s",
+          baseOk ? "是" : "否", lengthOk ? "是" : "否", static_cast<double>(0.56f * len), pivotOk ? "是" : "否",
+          static_cast<double>(1.06f * len), radiusOk ? "是" : "否", linear ? "是" : "否", ends ? "是" : "否",
+          arc ? "是" : "否");
 }
 
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
@@ -3805,6 +3875,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testSpawnWarning();
     testFloatingWeapons();
     testShowcaseTracer();
+    testMeleeSwingCurve();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

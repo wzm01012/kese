@@ -36,9 +36,12 @@ ViewmodelPose planViewmodel(const WeaponSlot& slot, const WeaponDef& def, const 
 
     glm::vec3 base;
     if (melee) {
-        // 近战：刀握在右下方，挥砍时向屏幕中间带
-        base = camera.position + fwd * 0.46f + right * (0.18f - 0.13f * (1.0f - pose.swing)) -
+        // V1.10.2：逐字对齐 V1.9.0 换模型前的程序化灰盒轨迹（手的位置 / 幅度 / 回位都别改）：
+        // 手 = 前 0.45m、右 0.18→0.06m、下 0.19+0.10×raise；挥砍偏航 +52° → -52° 线性回位。
+        const float sweep = 1.0f - pose.swing;
+        base = camera.position + fwd * 0.45f + right * (0.18f - 0.12f * sweep) -
                up * (0.19f + 0.10f * pose.raise);
+        pose.swingYawDeg = 52.0f - 104.0f * sweep;
     } else {
         base = camera.position + fwd * (0.58f - 0.030f * pose.kick) +
                right * (0.175f + idleX) - up * (0.155f + 0.13f * pose.raise - idleY);
@@ -51,16 +54,21 @@ ViewmodelPose planViewmodel(const WeaponSlot& slot, const WeaponDef& def, const 
     basis[1] = glm::vec4(up, 0.0f);
     basis[2] = glm::vec4(fwd, 0.0f);
 
-    const float len = glm::max(displayLength, 0.05f);
+    const float len = melee ? 0.50f : glm::max(displayLength, 0.05f);   // 近战沿用旧灰盒 0.50m 刀长
+    if (melee) pose.displayLength = len;
     // 模型归一化后长度 = 1、轴心在中心：稍微前推，让枪托留在手边、枪口朝前
-    const glm::vec3 center = base + fwd * (0.10f * len) + up * (0.004f * pose.kick);
+    const glm::vec3 center = base + fwd * (melee ? 0.0f : 0.10f * len) + up * (melee ? 0.0f : 0.004f * pose.kick);
 
     glm::mat4 m = glm::translate(glm::mat4(1.0f), center);
     m = m * basis;
     if (melee) {
-        // 挥砍：绕本地 Y 轴扫过（与旧灰盒一致的观感），再叠一点抬手
-        m = glm::rotate(m, glm::radians(52.0f - 104.0f * (1.0f - pose.swing)), glm::vec3(0.0f, 1.0f, 0.0f));
-        m = glm::rotate(m, glm::radians(-18.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        // 以手为支点挥砍：先转刀身，再沿刀身方向推出 0.56×len（旧灰盒：刀心离手 0.28 / 刀长 0.50），
+        // 这样刀刃扫过的弧线和“回位”节奏与旧灰盒完全一致。
+        m = glm::rotate(m, glm::radians(pose.swingYawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+        // 振动刀模型的长轴是本地 +Y（不是枪械的 +Z）：先绕 X 转 90° 把刀刃摆到挥砍平面，
+        // 否则绕 Y 挥砍只是原地自转，看起来“僵硬”。
+        m = glm::rotate(m, glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        m = glm::translate(m, glm::vec3(0.0f, 0.56f * len, 0.0f));   // 沿模型原长轴推出去
     } else {
         m = glm::rotate(m, glm::radians(modelYawDeg + idleRollDeg), glm::vec3(0.0f, 1.0f, 0.0f));
         m = glm::rotate(m, glm::radians(-2.5f + 3.0f * pose.kick), glm::vec3(1.0f, 0.0f, 0.0f));
@@ -100,29 +108,22 @@ ShowcasePose planShowcase(int index, int count, const Camera& camera, float elap
     const glm::vec3 right = camera.right();
     const glm::vec3 up = camera.up();
     const float a = glm::radians(angleDeg);
-    // 屏幕平面内的“向外”方向（从准心指向该武器的方位）
-    const glm::vec3 outward = glm::normalize(right * std::cos(a) + up * std::sin(a));
     const float bob = showcase::kBobAmp * std::sin(elapsed * 2.1f + static_cast<float>(index) * 2.3f);
     out.pos = camera.position + fwd * showcase::kDistance + right * (std::cos(a) * showcase::kHalfWidth) +
               up * (std::sin(a) * showcase::kHalfHeight + bob);
     out.scale = std::max(displayLength, 0.05f) * showcase::kScaleMul;
-    out.fwd = outward;
+    // V1.10.2：枪口统一朝视角正前方（射进场景），不再朝屏幕外
+    out.fwd = fwd;
 
-    // 局部基：+Z → 屏幕外（枪口朝向），+Y 尽量贴相机上方，+X 由右手系补齐
-    glm::vec3 z = outward;
-    glm::vec3 x = glm::cross(up, z);
-    if (glm::dot(x, x) < 1.0e-4f) x = right;   // 正上 / 正下时退化
-    x = glm::normalize(x);
-    const glm::vec3 y = glm::cross(z, x);
-
+    // 局部基与手持武器一致：+X→右、+Y→上、+Z→前（相机前方）
     glm::mat4 basis(1.0f);
-    basis[0] = glm::vec4(x, 0.0f);
-    basis[1] = glm::vec4(y, 0.0f);
-    basis[2] = glm::vec4(z, 0.0f);
+    basis[0] = glm::vec4(right, 0.0f);
+    basis[1] = glm::vec4(up, 0.0f);
+    basis[2] = glm::vec4(fwd, 0.0f);
 
     glm::mat4 m = glm::translate(glm::mat4(1.0f), out.pos);
     m = m * basis;
-    // 模型包里枪口朝 -Z：补一次偏航让它指向局部 +Z（= 屏幕外）
+    // 模型包里枪口朝 -Z：补一次偏航让它指向局部 +Z（= 相机前方）
     const float alignDeg = std::cos(glm::radians(modelYawDeg)) < 0.0f ? modelYawDeg : (modelYawDeg + 180.0f);
     m = glm::rotate(m, glm::radians(alignDeg), glm::vec3(0.0f, 1.0f, 0.0f));
     // 绕自身枪管轴轻微侧倾：只改观感，不改变枪口朝向
@@ -132,7 +133,7 @@ ShowcasePose planShowcase(int index, int count, const Camera& camera, float elap
     out.transform = m;
 
     // 归一化模型长度 = 1、轴心在中心：枪口在局部 +Z 的 0.5 处
-    out.muzzle = out.pos + outward * (0.5f * out.scale);
+    out.muzzle = out.pos + fwd * (0.5f * out.scale);
     return out;
 }
 

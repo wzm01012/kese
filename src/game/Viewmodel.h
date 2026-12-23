@@ -22,6 +22,7 @@ struct ViewmodelPose {
     float raise = 0.0f;         // 切枪抬升 0..1
     float kick = 0.0f;          // 开火后坐 0..1
     float swing = 0.0f;         // 近战挥砍 0..1
+    float swingYawDeg = 0.0f;   // 近战刀身当前偏航（+52° → -52°，与 V1.9.0 前灰盒一致）
 };
 
 // raise：切枪抬升（0 = 收在屏幕下方，1 = 就位）；hasModel：该武器是否成功加载了模型

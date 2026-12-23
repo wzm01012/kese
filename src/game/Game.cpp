@@ -3181,11 +3181,44 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             RenderObject gun;
             gun.mesh = mAssets ? mAssets->weaponMesh(static_cast<int>(wid)) : nullptr;
             gun.color = glm::vec4(pose.tint, 1.0f);
-            gun.specular = 0.55f;
+            gun.specular = def.kind == WeaponKind::Melee ? 0.85f : 0.55f;
             gun.castShadow = false;
-            gun.emissive = def.kind == WeaponKind::Beam ? 0.35f : (wid == WeaponId::Tesla ? 0.15f : 0.0f);
+            gun.emissive = def.kind == WeaponKind::Beam ? 0.35f
+                           : (def.kind == WeaponKind::Melee ? 0.12f
+                                                            : (wid == WeaponId::Tesla ? 0.15f : 0.0f));
             gun.model = pose.transform;
             out.viewmodel.push_back(gun);
+
+            // V1.10.2：近战恢复 V1.9.0 前灰盒的手部块 + 3 道挥砍残影，
+            // 位置/角度/衰减公式与旧实现一致，只是刀身换成现在的模型。
+            if (def.kind == WeaponKind::Melee) {
+                pushBox(pose.base, glm::vec3(0.05f, 0.06f, 0.18f), glm::vec4(0.17f, 0.15f, 0.13f, 1.0f), 0.2f,
+                        false, 0.0f);
+                if (pose.swing > 0.0f) {
+                    const float len = std::max(pose.displayLength, 0.05f);
+                    glm::mat4 rb(1.0f);
+                    rb[0] = glm::vec4(pose.right, 0.0f);
+                    rb[1] = glm::vec4(pose.up, 0.0f);
+                    rb[2] = glm::vec4(pose.fwd, 0.0f);
+                    for (int k = 0; k < 3; ++k) {
+                        const float a = pose.swingYawDeg + 18.0f * static_cast<float>(k + 1);
+                        const float fade = (1.0f - pose.swing) * (0.28f - 0.06f * static_cast<float>(k));
+                        RenderObject trail;
+                        trail.mesh = &prims::cube();
+                        trail.color = glm::vec4(0.80f, 0.92f, 1.0f, fade);
+                        trail.alpha = fade;
+                        trail.emissive = 0.9f;
+                        trail.castShadow = false;
+                        glm::mat4 tm = glm::translate(glm::mat4(1.0f), pose.base);
+                        tm = tm * rb;
+                        tm = glm::rotate(tm, glm::radians(a), glm::vec3(0.0f, 1.0f, 0.0f));
+                        tm = glm::translate(tm, glm::vec3(0.0f, 0.0f, 0.56f * len));
+                        tm = glm::scale(tm, glm::vec3(0.024f * len, 0.15f * len, 0.96f * len));
+                        trail.model = tm;
+                        out.viewmodel.push_back(trail);
+                    }
+                }
+            }
         } else {
         const float kick = pose.kick;
         switch (wid) {
