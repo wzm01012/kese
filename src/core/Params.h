@@ -111,6 +111,31 @@ struct GameParams {
     float degradeCostMs    = 22.0f;
     float recoverCostMs    = 14.0f;
 
+    // —— V1.7：逐波成长 / 随机出生 / 精英数量 / 弹幕 / 射击手感 ——
+    // 逐波成长（Brotato 式压力曲线）：每推进 1 波敌人更硬更疼，Boss 血量不参与（首领是固定纪念碑）
+    float waveHpGrowth    = 0.12f;   // 每波 +12% 生命
+    float waveDmgGrowth   = 0.07f;   // 每波 +7% 伤害
+    float waveSpeedGrowth = 0.010f;  // 每波 +1% 移速
+    float waveSpeedCap    = 1.20f;   // 移速成长封顶 +20%
+    // 随机出生：边缘带 + 内部随机混合，远离玩家，固定出怪点只作兜底
+    float spawnEdgeChance    = 0.55f;   // 边缘出生的比例
+    float spawnEdgeBand      = 3.2f;    // 边缘带宽度（m）
+    float spawnMinPlayerDist = 7.0f;    // 出生点离玩家的最小距离（m）
+    int   elitePerWaveDiv    = 4;       // 每 N 波多 1 只精英（越往后越多）
+    int   eliteExtraMax      = 3;       // 额外精英数量上限
+    // 敌人弹幕（精英 / Boss 反击）
+    int   bulletCap          = 96;      // 同屏弹幕上限（性能保护）
+    float eliteVolleyCd      = 3.4f;    // 精英弹幕间隔（s）
+    float eliteVolleyCharge  = 0.60f;   // 精英蓄力前摇（s，可读）
+    float bossVolleyCd       = 2.6f;    // Boss 弹幕间隔（s）
+    float bossVolleyCharge   = 0.75f;   // Boss 蓄力前摇（s，可读）
+    float bulletSpeed        = 10.5f;   // 弹幕基础速度（m/s）
+    // 射击手感：移动散布惩罚 + 连射扩散（准心同步放大）
+    float moveSpreadMul      = 1.45f;   // 移动时散布倍率
+    float bloomPerShotDeg    = 0.16f;   // 每发累加的扩散角（度）
+    float bloomMaxDeg        = 1.10f;   // 扩散上限（度）
+    float bloomDecayPerSec   = 2.20f;   // 停火后每秒回落的扩散角
+
     // —— 音频 ——
     bool  audio           = true;    // 程序化音效（无音频设备时自动静音）
 
@@ -136,6 +161,20 @@ struct GameParams {
     float vignette        = 0.32f;
     float saturation      = 1.06f;
     float contrast        = 1.04f;
+
+    // —— V1.7 曲线求值（wave = 0 基波次号，第 1 波为 0）——
+    float waveHpMul(int wave) const { return 1.0f + waveHpGrowth * static_cast<float>(wave > 0 ? wave : 0); }
+    float waveDmgMul(int wave) const { return 1.0f + waveDmgGrowth * static_cast<float>(wave > 0 ? wave : 0); }
+    float waveSpeedMul(int wave) const {
+        const float m = 1.0f + waveSpeedGrowth * static_cast<float>(wave > 0 ? wave : 0);
+        return m < waveSpeedCap ? m : waveSpeedCap;
+    }
+    // 本波「编成内」额外精英数（不含精英房开场那只）
+    int waveEliteExtra(int wave) const {
+        const int div = elitePerWaveDiv > 0 ? elitePerWaveDiv : 1;
+        const int n = (wave > 0 ? wave : 0) / div;
+        return n > eliteExtraMax ? eliteExtraMax : n;
+    }
 };
 
 enum class PowerTier { Base, Upgraded, Extreme };

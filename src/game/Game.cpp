@@ -87,6 +87,13 @@ const char* tierLabel(int tier) {
     return kLabels[std::clamp(tier, 0, kMaxTier - 1)];
 }
 
+// 绕 Y 轴旋转（弹幕扇形 / 环形展开用）
+glm::vec3 rotateY(const glm::vec3& v, float rad) {
+    const float c = std::cos(rad);
+    const float s = std::sin(rad);
+    return glm::vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
 } // namespace
 
 Game::Game(Room& room, const GameParams& params) : mRoom(room), mParams(params) { reset(); }
@@ -115,6 +122,8 @@ void Game::reset() {
     mImpacts.clear();
     mExplosions.clear();
     mBeams.clear();
+    mBullets.clear();
+    mVolleyShots = 0;
     mStats = GameStats{};
     mHitmarkerTime = 0.0f;
     mHitmarkerKill = false;
@@ -195,7 +204,8 @@ void Game::debugPlacePlayer(const glm::vec3& pos, float yawDeg) {
 }
 
 void Game::debugSpawnEnemyOfType(EnemyType type, const glm::vec3& pos, bool reinforce) {
-    spawnEnemyAt(type, pos, reinforce);
+    // 测试用假人：只套基础档位与区域倍率，不吃 V1.7 的逐波成长，保证伤害/血量断言稳定
+    spawnEnemyAt(type, pos, reinforce, false);
 }
 
 void Game::debugClearSlots() {
@@ -284,6 +294,14 @@ WeaponId Game::activeWeaponId() const {
 
 WeaponDef Game::activeWeaponDef() const {
     return weaponDefAt(activeWeaponId(), mWeapons.slots[mWeapons.selected].tier, mParams);
+}
+
+// V1.7：准心有效散布 = 基础散布 ÷ 命中率加成 + 连射扩散，移动时再乘惩罚倍率
+float Game::crosshairSpreadDeg() const {
+    const WeaponDef def = activeWeaponDef();
+    const WeaponSlot& slot = mWeapons.slots[mWeapons.selected];
+    const float base = def.spreadDeg / std::max(mMods.accuracyMul(), 0.1f);
+    return (base + slot.bloom) * (mPlayerMoving ? mParams.moveSpreadMul : 1.0f);
 }
 
 void Game::selectSlot(int index) {
@@ -696,7 +714,10 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
     const glm::vec3 origin = mCamera.position;
     const bool explosive = (def.kind == WeaponKind::Explosive);
     const int pellets = std::max(def.pellets, 1);
-    const float spread = def.spreadDeg / std::max(mMods.accuracyMul(), 0.1f);
+    // V1.7 散布：基础散布 ÷ 命中率加成 + 连射扩散（bloom），移动中再乘惩罚倍率
+    slot.bloom = glm::min(mParams.bloomMaxDeg, slot.bloom + mParams.bloomPerShotDeg);
+    const float spread =
+        (def.spreadDeg / std::max(mMods.accuracyMul(), 0.1f) + slot.bloom) * (mPlayerMoving ? mParams.moveSpreadMul : 1.0f);
 
     bool anyHit = false;
     RayHit first;
@@ -706,9 +727,9 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
         if (p == 0) first = hit;
 
         TracerFx tracer;
-        const float muzzleFwd = explosive ? 0.52f : 0.35f;
-        tracer.a = origin + mCamera.forward() * muzzleFwd + mCamera.right() * 0.18f -
-                   mCamera.up() * (explosive ? 0.17f : 0.12f);
+        // V1.7 手感：弹道从准心正前方射出（Brotato 式），不再从枪身侧下方斜拉，视觉上「子弹从准心出去」
+        const float muzzleFwd = explosive ? 0.42f : 0.26f;
+        tracer.a = origin + mCamera.forward() * muzzleFwd;
         tracer.b = hit.hit ? hit.point : origin + dir * def.range;
         tracer.color = def.tracerColor;
         tracer.thickness = explosive ? 0.05f : (pellets > 1 ? 0.008f : 0.012f);
@@ -1028,9 +1049,12 @@ void Game::updateWeapons(float dt, const GameInput& input) {
     if (target >= 0 && target != mWeapons.selected && mWeapons.slots[target].occupied()) selectSlot(target);
 
     bool anyBeam = false;
+    mPlayerMoving = glm::length(input.move) > 0.1f;   // V1.7：移动中散布惩罚 / 准心放大
     for (int i = 0; i < kMaxSlots; ++i) {
         WeaponSlot& s = mWeapons.slots[i];
         if (!s.occupied()) continue;
+        // V1.7：连射扩散（bloom）停火后回落，准心随之收拢
+        s.bloom = glm::max(0.0f, s.bloom - mParams.bloomDecayPerSec * dt);
         const WeaponDef def = weaponDefAt(static_cast<WeaponId>(s.weaponId), s.tier, mParams);
         // 无人机多架：射速按架数累加（每架独立开火，DPS = 单架 DPS × 架数）
         const float droneMul = static_cast<float>(std::max(def.drones, 1));
@@ -1184,6 +1208,29 @@ void Game::updateEnemies(float dt) {
 
         if (e.attackCd > 0.0f) e.attackCd = glm::max(0.0f, e.attackCd - dt);
 
+        // V1.7 弹幕反击：精英 / Boss 蓄力后发射（精英瞄准扇形；Boss 瞄准扇形与环形交替）。
+        // 蓄力期间停步，配合地面警示环，让玩家能读出来并走位。
+        bool charging = false;
+        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss) {
+            if (e.volleyCharge > 0.0f) {
+                e.volleyCharge -= dt;
+                charging = true;
+                if (e.volleyCharge <= 0.0f) {
+                    e.volleyCharge = 0.0f;
+                    fireVolley(e);
+                }
+            } else {
+                e.volleyCd = glm::max(0.0f, e.volleyCd - dt);
+                if (e.volleyCd <= 0.0f && e.stunTimer <= 0.0f && distXZ <= 26.0f &&
+                    mRoom.lineOfSight(enemyEye(e), playerEye)) {
+                    e.volleyChargeMax =
+                        (e.type == EnemyType::Boss) ? mParams.bossVolleyCharge : mParams.eliteVolleyCharge;
+                    e.volleyCharge = e.volleyChargeMax;
+                    charging = true;
+                }
+            }
+        }
+
         // 电磁枪麻痹：不能移动、不能起手，但计时照常扣
         if (e.stunTimer > 0.0f) {
             e.state = Enemy::State::Chase;
@@ -1225,7 +1272,7 @@ void Game::updateEnemies(float dt) {
         }
         if (!e.alive) continue;
 
-        if (e.state == Enemy::State::Chase) {
+        if (e.state == Enemy::State::Chase && !charging) {
             const bool visible = mRoom.lineOfSight(enemyEye(e), playerEye);
             if (distXZ <= e.attackRange && e.attackCd <= 0.0f && visible && engaged < mAttackersCap) {
                 e.state = Enemy::State::Windup;
@@ -1277,7 +1324,121 @@ void Game::updateEnemies(float dt) {
         e.pos.y = 0.0f;
     }
 
+    updateEnemyBullets(dt);
     trimCorpses();
+}
+
+// V1.7：弹幕推进（直线飞行 / 撞墙消失 / 命中玩家结算）
+void Game::updateEnemyBullets(float dt) {
+    const glm::vec3 body = mPlayer.pos + glm::vec3(0.0f, 0.95f, 0.0f);
+    for (EnemyBullet& b : mBullets) {
+        if (!b.alive) continue;
+        b.age += dt;
+        if (b.age >= b.life) {
+            b.alive = false;
+            continue;
+        }
+        const float speed = glm::length(b.vel);
+        const float step = speed * dt;
+        if (step <= 1.0e-5f) continue;
+        const glm::vec3 dir = b.vel / speed;
+
+        // 撞掩体 / 墙面即消失（留一个弹着点，方向可读）
+        float tHit = 0.0f;
+        glm::vec3 normal(0.0f);
+        if (mRoom.raycast(b.pos, dir, step, tHit, normal)) {
+            ImpactFx fx;
+            fx.pos = b.pos + dir * tHit;
+            fx.normal = normal;
+            mImpacts.push_back(fx);
+            b.alive = false;
+            continue;
+        }
+        b.pos += b.vel * dt;
+
+        if (mPlayer.alive && glm::distance(b.pos, body) < 0.55f + b.radius) {
+            if (mPlayer.invulnTimer > 0.0f) {
+                mStats.dodges += 1;
+                mPlayer.dodgeFlash = 0.65f;
+            } else {
+                damagePlayer(b.damage);
+            }
+            b.alive = false;
+        }
+    }
+    mBullets.erase(std::remove_if(mBullets.begin(), mBullets.end(), [](const EnemyBullet& b) { return !b.alive; }),
+                   mBullets.end());
+}
+
+void Game::spawnBullet(const glm::vec3& pos, const glm::vec3& vel, float damage, const glm::vec3& color, bool boss,
+                       float life) {
+    if (static_cast<int>(mBullets.size()) >= std::max(mParams.bulletCap, 1)) return;
+    EnemyBullet b;
+    b.pos = pos;
+    b.vel = vel;
+    b.damage = damage;
+    b.color = color;
+    b.boss = boss;
+    b.life = life;
+    mBullets.push_back(b);
+    ++mVolleyShots;
+}
+
+// 精英：3 发瞄准扇形（远程弹幕）；Boss：瞄准 5 连扇 / 16 发环形（范围弹幕）交替，形态固定可读。
+void Game::fireVolley(Enemy& enemy) {
+    // 弹幕从「胸口高度」射出：过高会从玩家头顶飞过，过低会被地面吃掉
+    const glm::vec3 origin = enemy.pos + glm::vec3(0.0f, 1.05f, 0.0f);
+    const glm::vec3 chest = mPlayer.pos + glm::vec3(0.0f, 0.95f, 0.0f);
+    glm::vec3 toChest = chest - origin;
+    const float len = glm::length(toChest);
+    const glm::vec3 aim = len > 1.0e-3f ? toChest / len : glm::vec3(0.0f, 0.0f, -1.0f);
+    const int pattern = enemy.volleyPattern++;
+    const float speed = mParams.bulletSpeed;
+
+    if (enemy.type == EnemyType::Boss) {
+        enemy.volleyCd = mParams.bossVolleyCd;
+        if (pattern % 3 == 2) {
+            // 环形弹幕：等角 16 发，速度较慢，给走位留窗口
+            const int n = 16;
+            for (int i = 0; i < n; ++i) {
+                const float ang = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(n);
+                const glm::vec3 d(std::sin(ang), 0.0f, -std::cos(ang));
+                spawnBullet(origin + d * 1.4f, d * (speed * 0.72f), enemy.damage * 0.42f,
+                            glm::vec3(0.86f, 0.46f, 1.0f), true, 5.5f);
+            }
+            if (mAudio) mAudio->play(Sfx::Cannon, 0.45f);
+        } else {
+            // 瞄准扇形：5 发 ±18°（保留朝玩家胸口的下压角，避免从头顶飞过）
+            for (int i = -2; i <= 2; ++i) {
+                const glm::vec3 d = glm::normalize(rotateY(aim, glm::radians(9.0f * static_cast<float>(i))));
+                spawnBullet(origin + d * 0.9f, d * speed, enemy.damage * 0.5f, glm::vec3(1.0f, 0.42f, 0.30f), true,
+                            4.5f);
+            }
+            if (mAudio) mAudio->play(Sfx::Cannon, 0.35f);
+        }
+        return;
+    }
+
+    enemy.volleyCd = mParams.eliteVolleyCd;
+    for (int i = -1; i <= 1; ++i) {
+        const glm::vec3 d = glm::normalize(rotateY(aim, glm::radians(11.0f * static_cast<float>(i))));
+        spawnBullet(origin + d * 0.8f, d * (speed * 0.92f), enemy.damage * 0.55f, glm::vec3(1.0f, 0.66f, 0.24f),
+                    false, 4.2f);
+    }
+    if (mAudio) mAudio->play(Sfx::Shotgun, 0.32f);
+}
+
+float Game::debugBulletDamageSum() const {
+    float sum = 0.0f;
+    for (const EnemyBullet& b : mBullets) sum += b.damage;
+    return sum;
+}
+
+void Game::debugReadyVolley() {
+    for (Enemy& e : mEnemies) {
+        if (!e.alive) continue;
+        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss) e.volleyCd = 0.0f;
+    }
 }
 
 void Game::trimCorpses() {
@@ -1622,13 +1783,19 @@ void Game::startRoom(int index) {
     mWaveGold = 0;
     mWaveXp = 0.0f;
     mNodeKills = 0;
+    mWaveElites = 0;
     mSettleTitle.clear();
     // V1.4.7：同屏上限改为按区域（层）统一配置；只有精英房/首领房才为特殊怪预留名额，
     // 普通房的普通怪可以占满整个区域上限。
     const int zoneIndex = std::clamp(node.zone, 0, 2);
     mSpawnCap = std::max(1, mParams.zoneScreenCap[zoneIndex]);
-    const int specials = (node.elite ? 1 : 0) + (node.boss ? 1 : 0);
+    // V1.7：精英数量随波次增加（编成内额外精英，不改变本波总预算/总数）；
+    // 最终首领波是「单挑 Boss」，不追加精英。
+    const bool finalBossWave = node.boss && !node.elite;
+    const int extraElites = finalBossWave ? 0 : mParams.waveEliteExtra(mRoomIndex);
+    const int specials = (node.elite ? 1 : 0) + (node.boss ? 1 : 0) + extraElites;
     mSpecialCap = specials > 0 ? std::max(specials, mParams.zoneSpecialCap[zoneIndex]) : 0;
+    mWaveElites = (node.elite ? 1 : 0) + extraElites;
     mAttackersCap = node.atk;
     if (mParams.softwareRenderer) mSpawnCap = std::min(mSpawnCap, std::max(1, mParams.maxEnemiesSoft));
     if (mSpecialCap > mSpawnCap) mSpecialCap = mSpawnCap;
@@ -1646,8 +1813,13 @@ void Game::startRoom(int index) {
     mPlayer.shield = mMods.shieldMax;
 
     buildSpawnPlan();
+    // V1.7：额外精英占用编成最前面的名额（总数 / 预算不变，精英占比随波次上升）
+    for (int i = 0; i < extraElites && i < static_cast<int>(mSpawnPlan.size()); ++i) {
+        mSpawnPlan[static_cast<size_t>(i)] = EnemyType::Elite;
+    }
     // 精英房：精英开场即在场（不计入 budget）
     if (node.elite) spawnElite();
+    mBullets.clear();
     // 进入节点立即整批刷出第一波（进节点本身就是一次加载停顿，不必再分摊）
     spawnBatch(true);
     // 波次边界：按新节点的同屏数评估一次降级（刚进节点通常回开描边/阴影）
@@ -1659,19 +1831,71 @@ void Game::startRoom(int index) {
     setBanner(buf, mParams.spawnBannerTime);
 }
 
+// V1.7 随机出生：按「边缘带 55% / 内部随机 45%」采样，要求离玩家足够远、不与现有敌人叠模；
+// 采样失败（房间太小 / 位置被占）时回退到固定出怪点，保证刷怪永不中断。
+glm::vec3 Game::sampleSpawnPoint(EnemyType type) const {
+    const float hw = std::max(mRoom.width() * 0.5f, 6.0f);
+    const float hd = std::max(mRoom.depth() * 0.5f, 6.0f);
+    const float band = std::clamp(mParams.spawnEdgeBand, 1.0f, std::min(hw, hd) * 0.5f);
+    const bool special = (type == EnemyType::Elite || type == EnemyType::Boss);
+    const float needDist = mParams.spawnMinPlayerDist * (special ? 1.4f : 1.0f);
+
+    for (int attempt = 0; attempt < 12; ++attempt) {
+        glm::vec3 p(0.0f);
+        const bool edge = randomRange(0.0f, 1.0f) < mParams.spawnEdgeChance;
+        if (edge) {
+            // 沿四条边随机取点，再朝场内收 0.8–band 米（贴墙但不卡墙）
+            const int side = static_cast<int>(randomRange(0.0f, 4.0f)) % 4;
+            const float u = randomRange(-1.0f, 1.0f);
+            const float inset = randomRange(0.8f, band);
+            switch (side) {
+                case 0: p = glm::vec3(u * hw, 0.0f, -hd + inset); break;
+                case 1: p = glm::vec3(u * hw, 0.0f, hd - inset); break;
+                case 2: p = glm::vec3(-hw + inset, 0.0f, u * hd); break;
+                default: p = glm::vec3(hw - inset, 0.0f, u * hd); break;
+            }
+        } else {
+            p = glm::vec3(randomRange(-hw * 0.82f, hw * 0.82f), 0.0f, randomRange(-hd * 0.82f, hd * 0.82f));
+        }
+        mRoom.resolveCircle(p, 0.45f);
+        p.y = 0.0f;
+
+        const float dx = p.x - mPlayer.pos.x;
+        const float dz = p.z - mPlayer.pos.z;
+        if (dx * dx + dz * dz < needDist * needDist) continue;
+
+        bool crowded = false;
+        for (const Enemy& e : mEnemies) {
+            if (!e.alive) continue;
+            const float ex = e.pos.x - p.x;
+            const float ez = e.pos.z - p.z;
+            if (ex * ex + ez * ez < 1.44f) {   // 1.2m 内不叠怪
+                crowded = true;
+                break;
+            }
+        }
+        if (crowded) continue;
+        return p;
+    }
+
+    // 兜底：固定出怪点（实验室 4 个 / 灰盒 2 个）
+    const int spawnPoints = std::max(1, mRoom.enemySpawnCount());
+    const glm::vec3 base = mRoom.enemySpawn(mSpawnSide % spawnPoints);
+    return base + glm::vec3(0.0f, 0.0f, -1.8f);
+}
+
 void Game::spawnElite() {
-    const glm::vec3 base = mRoom.enemySpawn(0);
-    spawnEnemyAt(EnemyType::Elite, base + glm::vec3(0.0f, 0.0f, -2.4f), false);
+    const glm::vec3 pos = sampleSpawnPoint(EnemyType::Elite);
+    spawnEnemyAt(EnemyType::Elite, pos, false);
 }
 
 // V1.6：层末首领登场（预算清空 / 波次最后 1/4 / 时间到时触发）
 void Game::spawnPendingBoss() {
     if (!mBossPending) return;
     mBossPending = false;
-    const int spawnPoints = std::max(1, mRoom.enemySpawnCount());
-    const glm::vec3 base = mRoom.enemySpawn(mSpawnSide % spawnPoints);
+    const glm::vec3 pos = sampleSpawnPoint(EnemyType::Boss);
     ++mSpawnSide;
-    spawnEnemyAt(EnemyType::Boss, base + glm::vec3(0.0f, 0.0f, -2.6f), false);
+    spawnEnemyAt(EnemyType::Boss, pos, false);
     setBanner("层末首领登场", 3.0f);
     if (mAudio) mAudio->play(Sfx::Cannon, 0.7f);
 }
@@ -1719,13 +1943,9 @@ void Game::spawnBatch(bool wholeBatch) {
             ++normalAlive;
         }
         if (mSpawnPlanIndex < static_cast<int>(mSpawnPlan.size())) ++mSpawnPlanIndex;
-        // 固定出怪点（实验室 4 个 / 灰盒 2 个）+ 横向抖动，同批分散 ≥0.9m，避免叠模
-        const int spawnPoints = std::max(1, mRoom.enemySpawnCount());
-        const glm::vec3 base = mRoom.enemySpawn(mSpawnSide % spawnPoints);
+        // V1.7 随机出生：每只单独采样（场地边缘带 + 内部随机），固定出怪点只在采样失败时兜底
         ++mSpawnSide;
-        const float lateral = (spawned % 2 == 0) ? -1.0f : 1.0f;
-        const glm::vec3 pos = base + glm::vec3(lateral * (0.9f + 0.95f * static_cast<float>(spawned % 4)), 0.0f,
-                                               -1.8f + 1.2f * static_cast<float>(spawned % 3));
+        const glm::vec3 pos = sampleSpawnPoint(type);
         spawnEnemyAt(type, pos, false);
     }
     if (spawned <= 0) {
@@ -1743,22 +1963,27 @@ void Game::spawnBatch(bool wholeBatch) {
     evaluatePerformance();
 }
 
-void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce) {
+void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bool waveScale) {
     const EnemyArchetype& a = enemyArchetype(type);
     const ZoneDef& z = zoneDef(mZone);
     const bool boss = (type == EnemyType::Boss);
     const auto& nodes = roomNodes();
     const bool midBoss = boss && mRoomIndex >= 0 && mRoomIndex < static_cast<int>(nodes.size()) &&
                          nodes[static_cast<size_t>(mRoomIndex)].elite;
+    // V1.7 逐波成长：生命 / 伤害 / 移速随波次加码（Boss 血量是固定的纪念碑，不参与生命成长）
+    const float waveHp = waveScale ? mParams.waveHpMul(mRoomIndex) : 1.0f;
+    const float waveDmg = waveScale ? mParams.waveDmgMul(mRoomIndex) : 1.0f;
+    const float waveSpeed = waveScale ? mParams.waveSpeedMul(mRoomIndex) : 1.0f;
 
     Enemy e;
     e.type = type;
     e.uid = mNextEnemyUid++;
     // V1.5：层末 Boss 是「中途首领」，血量按层缩放（最终熔炉之核仍是 30000）
-    e.maxHp = midBoss ? a.hp * 0.08f * static_cast<float>(mZone + 1) : (boss ? a.hp : a.hp * z.hpMul);
+    e.maxHp = midBoss ? a.hp * 0.08f * static_cast<float>(mZone + 1)
+                      : (boss ? a.hp : a.hp * z.hpMul * waveHp);
     e.hp = e.maxHp;
-    e.damage = a.damage * z.dmgMul;
-    e.speed = a.speed;
+    e.damage = a.damage * z.dmgMul * waveDmg;
+    e.speed = a.speed * waveSpeed;
     e.radius = a.radius;
     e.attackRange = a.attackRange;
     e.ranged = a.ranged;
@@ -1797,6 +2022,7 @@ void Game::endWave(bool timeout) {
 
     mPhase = WavePhase::Settle;
     mSettleTimer = economyTuning().settleAutoSeconds;
+    mBullets.clear();   // V1.7：波末清掉残留弹幕，避免结算期间还在挨打
 
     // Brotato：波末地上材料自动回收，避免玩家被倒计时“没收”收益
     for (Pickup& p : mPickups) {
@@ -2637,6 +2863,23 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 ring.model = boxMatrix(glm::vec3(e.pos.x, 0.02f, e.pos.z), glm::vec3(radius, 0.024f, radius));
                 out.transparent.push_back(ring);
             }
+
+            // V1.7 弹幕蓄力警示：精英橙环 / Boss 瞄准橙环、环形弹幕紫环（半径按形态区分，可读）
+            if (e.volleyCharge > 0.0f && e.volleyChargeMax > 0.0f) {
+                const float t = glm::clamp(1.0f - e.volleyCharge / e.volleyChargeMax, 0.0f, 1.0f);
+                const bool bossCharge = (e.type == EnemyType::Boss);
+                const bool ringPattern = bossCharge && ((e.volleyPattern % 3) == 2);
+                RenderObject warn;
+                warn.mesh = &prims::cylinder();
+                const glm::vec3 col = ringPattern ? glm::vec3(0.78f, 0.46f, 1.0f) : glm::vec3(1.0f, 0.56f, 0.24f);
+                warn.color = glm::vec4(col, 0.14f + 0.34f * t);
+                warn.alpha = 0.14f + 0.34f * t;
+                warn.emissive = 0.9f;
+                const float radius =
+                    (ringPattern ? 6.2f : 2.4f) * std::max(e.scale, 0.8f) * (0.72f + 0.28f * t);
+                warn.model = boxMatrix(glm::vec3(e.pos.x, 0.02f, e.pos.z), glm::vec3(radius, 0.026f, radius));
+                out.transparent.push_back(warn);
+            }
         } else {
             RenderObject corpse;
             corpse.mesh = &prims::cube();
@@ -2934,6 +3177,52 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         tracer.castShadow = false;
         tracer.model = segmentMatrix(t.a, t.b, t.thickness);
         out.transparent.push_back(tracer);
+    }
+
+    // V1.7：准心枪口闪光（手动槽开火时在前方闪一下，强化「子弹从准心射出」的视觉）
+    {
+        const WeaponSlot& sel = mWeapons.slots[mWeapons.selected];
+        if (sel.occupied() && sel.muzzleTimer > 0.0f) {
+            RenderObject flash;
+            flash.mesh = &prims::cube();
+            flash.color = glm::vec4(1.0f, 0.88f, 0.55f, 0.68f);
+            flash.alpha = 0.68f;
+            flash.emissive = 1.5f;
+            flash.castShadow = false;
+            flash.model = boxMatrix(mCamera.position + mCamera.forward() * 0.30f, glm::vec3(0.06f));
+            out.transparent.push_back(flash);
+        }
+    }
+
+    // V1.7：敌人弹幕（高亮弹丸 + 两段拖尾，颜色区分精英 / Boss / 环形）
+    for (const EnemyBullet& b : mBullets) {
+        if (!b.alive) continue;
+        const float s = b.radius * 2.0f;
+        RenderObject orb;
+        orb.mesh = &prims::cube();
+        orb.color = glm::vec4(b.color, 0.95f);
+        orb.alpha = 0.95f;
+        orb.emissive = 1.4f;
+        orb.castShadow = false;
+        orb.model = boxMatrix(b.pos, glm::vec3(s));
+        out.transparent.push_back(orb);
+
+        const float speed = glm::length(b.vel);
+        if (speed > 1.0e-3f) {
+            const glm::vec3 back = b.vel / speed;
+            for (int k = 1; k <= 2; ++k) {
+                RenderObject tail;
+                tail.mesh = &prims::cube();
+                const float fade = 0.40f / static_cast<float>(k);
+                tail.color = glm::vec4(b.color, fade);
+                tail.alpha = fade;
+                tail.emissive = 1.1f;
+                tail.castShadow = false;
+                tail.model = boxMatrix(b.pos - back * (0.30f * static_cast<float>(k)),
+                                       glm::vec3(s * (1.0f - 0.28f * static_cast<float>(k))));
+                out.transparent.push_back(tail);
+            }
+        }
     }
 
     // 光束：外发光 + 高亮核心（束宽随阶数变粗：0.06 / 0.09 / 0.13）

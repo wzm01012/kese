@@ -1221,7 +1221,14 @@ void testShopBuy() {
                               f.game->player().maxHp != maxHpBefore || f.game->player().hp != hpBeforeBuy);
     }
     const bool soldOut = attrIndex >= 0 && f.game->shopItems()[attrIndex].sold;
-    const bool debited = f.game->currency() == currencyBefore - price;
+    // 有的道具买到手就「立即 +货币」（如存款芯片），扣钱要对冲这部分入账，效果判定也算它生效
+    int goldNow = 0;
+    if (attrIndex >= 0 && f.game->shopItems()[attrIndex].kind == ShopItemKind::Item &&
+        f.game->shopItems()[attrIndex].def != nullptr) {
+        goldNow = f.game->shopItems()[attrIndex].def->effect.goldNow;
+    }
+    changed = changed || (attrIndex >= 0 && goldNow > 0 && f.game->shopItems()[attrIndex].sold);
+    const bool debited = f.game->currency() == currencyBefore - price + goldNow;
     const bool cannotRebuy = attrIndex >= 0 && !f.game->buyShopItem(attrIndex);
 
     const bool ok = opened && attrIndex >= 0 && changed && soldOut && debited && cannotRebuy;
@@ -2517,8 +2524,333 @@ void testWaveTimeoutOvertime() {
           holdSpecials, holdNormals, overtimeSettled ? "是" : "否");
 }
 
-int runVerify() {
-    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
+// 60. 随机出生（V1.7）：边缘带 + 内部随机混合、远离玩家、覆盖全场，且真实刷怪不再全挤固定出怪点
+void testRandomSpawn() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 8.0f), 0.0f);
+
+    const float hw = f.room.width() * 0.5f;
+    const float hd = f.room.depth() * 0.5f;
+    const float band = f.params.spawnEdgeBand;
+    const int n = 300;
+    int edge = 0;
+    int interior = 0;
+    int outside = 0;
+    int nearPlayer = 0;
+    double sx = 0.0;
+    double sz = 0.0;
+    double sxx = 0.0;
+    double szz = 0.0;
+    for (int i = 0; i < n; ++i) {
+        const glm::vec3 p = f.game->debugSampleSpawnPoint();
+        if (std::abs(p.x) > hw - 0.2f || std::abs(p.z) > hd - 0.2f) ++outside;
+        if (glm::length(glm::vec2(p.x, p.z - 8.0f)) < f.params.spawnMinPlayerDist - 0.05f) ++nearPlayer;
+        const float wallDist = std::min(hw - std::abs(p.x), hd - std::abs(p.z));
+        if (wallDist <= band) {
+            ++edge;
+        } else {
+            ++interior;
+        }
+        sx += p.x;
+        sz += p.z;
+        sxx += static_cast<double>(p.x) * p.x;
+        szz += static_cast<double>(p.z) * p.z;
+    }
+    const double mx = sx / n;
+    const double mz = sz / n;
+    const double sdx = std::sqrt(std::max(sxx / n - mx * mx, 0.0));
+    const double sdz = std::sqrt(std::max(szz / n - mz * mz, 0.0));
+    const bool spreadOk = sdx > 3.0 && sdz > 3.0;
+    const float edgeFrac = static_cast<float>(edge) / static_cast<float>(n);
+    const bool mixOk = edgeFrac > 0.30f && edgeFrac < 0.80f;
+
+    // 集成：真实刷怪 3 秒，统计「仍贴着固定出怪点」的比例
+    Fixture g;
+    g.game->debugEnableRooms(true);
+    g.game->debugClearSlots();
+    g.game->debugStartRoom(0);
+    for (int i = 0; i < 180; ++i) {
+        g.game->debugSetHp(g.game->player().maxHp);
+        g.game->update(kDt, GameInput{});
+    }
+    int total = 0;
+    int nearFixed = 0;
+    for (const Enemy& e : g.game->enemies()) {
+        if (!e.alive) continue;
+        ++total;
+        for (int i = 0; i < g.room.enemySpawnCount(); ++i) {
+            const glm::vec3 sp = g.room.enemySpawn(i);
+            if (glm::length(glm::vec2(e.pos.x - sp.x, e.pos.z - sp.z)) < 1.2f) {
+                ++nearFixed;
+                break;
+            }
+        }
+    }
+    const bool notClustered = total > 0 && nearFixed * 2 < total;
+
+    const bool ok = outside == 0 && nearPlayer == 0 && spreadOk && mixOk && notClustered;
+    check("随机出生分布（边缘+内部）", ok,
+          "300 采样：出界 %d、贴玩家 %d；边缘 %d / 内部 %d（边缘占比 %.0f%%，要求 30–80%%）；标准差 x %.1f / z %.1f（>3）；"
+          "实测同屏 %d 只中仍在固定出怪点 1.2m 内 %d 只（<50%%）",
+          outside, nearPlayer, edge, interior, static_cast<double>(edgeFrac * 100.0f), sdx, sdz, total, nearFixed);
+}
+
+// 61. 逐波成长（V1.7）：血量 / 伤害随波次加码，最终首领血量仍是固定 30000 但伤害有成长
+void testWaveGrowth() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    float grunt0Hp = 0.0f;
+    float grunt0Dmg = 0.0f;
+    for (const Enemy& e : f.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Grunt) {
+            grunt0Hp = e.maxHp;
+            grunt0Dmg = e.damage;
+            break;
+        }
+    }
+    const float hpMul0 = f.game->waveEnemyHpMul();
+    const float dmgMul0 = f.game->waveEnemyDamageMul();
+
+    Fixture g;
+    g.game->debugEnableRooms(true);
+    g.game->debugStartRoom(8);
+    float grunt8Hp = 0.0f;
+    float grunt8Dmg = 0.0f;
+    for (const Enemy& e : g.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Grunt) {
+            grunt8Hp = e.maxHp;
+            grunt8Dmg = e.damage;
+            break;
+        }
+    }
+    const float hpMul8 = g.game->waveEnemyHpMul();
+    const float dmgMul8 = g.game->waveEnemyDamageMul();
+    const bool mulOk = std::abs(hpMul0 - 1.0f) < 0.001f && std::abs(dmgMul0 - 1.0f) < 0.001f &&
+                       std::abs(hpMul8 - 1.96f) < 0.001f && std::abs(dmgMul8 - 1.56f) < 0.001f;
+    const bool applied = grunt0Hp > 0.0f && grunt8Hp > grunt0Hp * 1.8f && grunt8Dmg > grunt0Dmg * 1.4f;
+    const float expectHp8 = enemyArchetype(EnemyType::Grunt).hp * zoneDef(2).hpMul * hpMul8;
+    const bool exact = std::abs(grunt8Hp - expectHp8) < 0.02f;
+
+    // 最终首领：血量不参与成长（仍 30000），伤害按波次成长
+    Fixture h;
+    h.game->debugEnableRooms(true);
+    h.game->debugStartRoom(9);
+    float bossHp = 0.0f;
+    float bossDmg = 0.0f;
+    for (const Enemy& e : h.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Boss) {
+            bossHp = e.maxHp;
+            bossDmg = e.damage;
+        }
+    }
+    const float expectBossDmg = enemyArchetype(EnemyType::Boss).damage * zoneDef(2).dmgMul * h.game->waveEnemyDamageMul();
+    const bool bossOk = std::abs(bossHp - 30000.0f) < 0.1f && std::abs(bossDmg - expectBossDmg) < 0.02f;
+
+    const bool ok = mulOk && applied && exact && bossOk;
+    check("逐波成长（血量 / 伤害）", ok,
+          "第 1 波 突袭体 %.1f 血 / %.2f 伤（倍率 %.2f / %.2f），第 9 波 %.1f 血 / %.2f 伤（倍率 %.2f / %.2f，"
+          "期望 %.2f 血）；最终首领 %.0f 血 / %.2f 伤",
+          static_cast<double>(grunt0Hp), static_cast<double>(grunt0Dmg), static_cast<double>(hpMul0),
+          static_cast<double>(dmgMul0), static_cast<double>(grunt8Hp), static_cast<double>(grunt8Dmg),
+          static_cast<double>(hpMul8), static_cast<double>(dmgMul8), static_cast<double>(expectHp8),
+          static_cast<double>(bossHp), static_cast<double>(bossDmg));
+}
+
+// 62. 精英数量随波次（V1.7）：每 4 波 +1 只额外精英（上限 3），叠加在精英房之上；最终首领波不加
+void testWaveEliteCount() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    int counts[10] = {0};
+    int extras[10] = {0};
+    bool consistent = true;
+    for (int i = 0; i < 10; ++i) {
+        f.game->debugStartRoom(i);
+        counts[i] = f.game->waveEliteCount();
+        extras[i] = f.params.waveEliteExtra(i);
+        const bool isEliteRoom = f.game->roomIsElite();
+        const bool finalBoss = f.game->roomIsBoss();
+        const int expect = (finalBoss ? 0 : extras[i] + (isEliteRoom ? 1 : 0));
+        consistent = consistent && counts[i] == expect && f.game->specialSpawnCap() >= counts[i];
+    }
+    bool monotone = true;
+    for (int i = 1; i < 10; ++i) monotone = monotone && extras[i] >= extras[i - 1];
+    const bool growth = counts[0] == 0 && counts[4] == 1 && counts[8] == 2 && counts[9] == 0 &&
+                        extras[8] > extras[4] && extras[4] > extras[2];
+
+    // 第 7 波（精英房 + 1 只额外精英）：开场场上有 2 只精英
+    Fixture g;
+    g.game->debugEnableRooms(true);
+    g.game->debugStartRoom(6);
+    int eliteAlive = 0;
+    for (const Enemy& e : g.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Elite) ++eliteAlive;
+    }
+    const bool spawnOk = eliteAlive == 2;
+
+    const bool ok = consistent && monotone && growth && spawnOk;
+    check("精英数量随波次", ok,
+          "10 波精英数 %d/%d/%d/%d/%d/%d/%d/%d/%d/%d（额外精英 0,0,0,0,1,1,1,1,2,0 递增）；"
+          "第 7 波开场场上精英 %d 只（精英房 1 + 额外 1）",
+          counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], counts[8],
+          counts[9], eliteAlive);
+}
+
+// 63. 精英弹幕（V1.7）：蓄力可读 → 3 发瞄准扇形，命中玩家造成伤害
+void testEliteVolley() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugClearBullets();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(0.0f, 0.0f, -2.0f));
+
+    const int shots0 = f.game->debugVolleyShots();
+    int chargeFrames = 0;
+    int maxBullets = 0;
+    float bulletDamage = 0.0f;
+    for (int i = 0; i < 60 * 3; ++i) {
+        f.game->update(kDt, GameInput{});
+        for (const Enemy& e : f.game->enemies()) {
+            if (e.alive && e.volleyCharge > 0.0f) ++chargeFrames;
+        }
+        maxBullets = std::max(maxBullets, f.game->debugBulletCount());
+        bulletDamage = std::max(bulletDamage, f.game->debugBulletDamageSum());
+    }
+    const int volleyShots = f.game->debugVolleyShots() - shots0;
+    const bool chargeReadable = chargeFrames >= 20;   // 0.6s 前摇 → ≥36 帧
+    const bool fan = volleyShots == 3 && maxBullets >= 1;
+    const bool hurts = f.game->stats().damageTaken > 0.0f && bulletDamage > 0.0f;
+
+    const bool ok = chargeReadable && fan && hurts;
+    check("精英弹幕：蓄力 + 3 发扇形", ok,
+          "蓄力帧数 %d（前摇 %.2fs，≥20 帧），3 秒内发射 %d 发（期望 3）、同屏峰值 %d，弹丸单发伤害合计 %.1f，玩家承伤 %.0f",
+          chargeFrames, static_cast<double>(f.params.eliteVolleyCharge), volleyShots, maxBullets,
+          static_cast<double>(bulletDamage), static_cast<double>(f.game->stats().damageTaken));
+}
+
+// 64. Boss 弹幕形态（V1.7）：5 发瞄准扇 ×2 → 16 发等角环形，蓄力前摇可读
+void testBossVolley() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugStartRoom(0);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugClearBullets();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 8.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Boss, glm::vec3(0.0f, 0.0f, -6.0f));
+
+    std::vector<int> deltas;
+    std::vector<float> ringAngles;
+    int prev = f.game->debugVolleyShots();
+    int chargeFrames = 0;
+    for (int i = 0; i < 60 * 12 && deltas.size() < 3; ++i) {
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(kDt, GameInput{});
+        for (const Enemy& e : f.game->enemies()) {
+            if (e.alive && e.volleyCharge > 0.0f) ++chargeFrames;
+        }
+        const int now = f.game->debugVolleyShots();
+        if (now > prev) {
+            deltas.push_back(now - prev);
+            if (now - prev == 16) {
+                ringAngles.clear();
+                for (const EnemyBullet& b : f.game->enemyBullets()) {
+                    if (!b.alive || b.age > kDt * 1.5f) continue;
+                    ringAngles.push_back(std::atan2(b.vel.x, -b.vel.z));
+                }
+            }
+            prev = now;
+        }
+    }
+    const bool patternOk = deltas.size() == 3 && deltas[0] == 5 && deltas[1] == 5 && deltas[2] == 16;
+    // 环形弹幕：16 个方向基本等角分布（最大间隔 ≤ 40°），不是扎堆乱射
+    float maxGap = 999.0f;
+    bool ringOk = ringAngles.size() == 16;
+    if (ringOk) {
+        std::sort(ringAngles.begin(), ringAngles.end());
+        maxGap = 0.0f;
+        for (size_t i = 0; i < ringAngles.size(); ++i) {
+            const float a = ringAngles[i];
+            const float b = (i + 1 < ringAngles.size()) ? ringAngles[i + 1] : ringAngles[0] + 2.0f * 3.14159265f;
+            maxGap = std::max(maxGap, b - a);
+        }
+        ringOk = maxGap <= 40.0f * 3.14159265f / 180.0f;
+    }
+    const bool chargeReadable = chargeFrames >= 40;
+    const bool ok = patternOk && ringOk && chargeReadable;
+    check("Boss 弹幕形态（扇形 / 环形）", ok,
+          "三次弹幕发数 %d/%d/%d（期望 5/5/16），环形方向数 %zu、最大角间隔 %.1f°（≤40°），蓄力帧数 %d（前摇 %.2fs）",
+          deltas.size() > 0 ? deltas[0] : 0, deltas.size() > 1 ? deltas[1] : 0, deltas.size() > 2 ? deltas[2] : 0,
+          ringAngles.size(), static_cast<double>(maxGap * 180.0f / 3.14159265f), chargeFrames,
+          static_cast<double>(f.params.bossVolleyCharge));
+}
+
+// 65. 射击手感（V1.7）：弹道从准心射出、连射扩散、移动散布惩罚，准心读数同步
+void testShootFeel() {
+    Fixture f;
+    f.soloWeapon(WeaponId::Rifle);
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 5.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(0.0f, 0.0f, -8.0f));
+    const float restSpread = f.game->crosshairSpreadDeg();
+
+    GameInput gi;
+    gi.fire = true;
+    // 弹道起点 = 相机位置 + 前向 0.26m（准心正前方），不再从枪身右下角斜拉。
+    // 拖尾寿命只有 0.055s，必须在开火当帧取样。
+    bool crosshairOrigin = false;
+    float worst = 999.0f;
+    float bloomPeak = restSpread;
+    for (int i = 0; i < 72; ++i) {
+        f.game->update(kDt, gi);
+        bloomPeak = std::max(bloomPeak, f.game->crosshairSpreadDeg());
+        if (!crosshairOrigin && !f.game->shots().empty() && !f.game->tracers().empty()) {
+            const ShotRecord& rec = f.game->shots().back();
+            const float yaw = glm::radians(rec.yawDeg);
+            const float pitch = glm::radians(rec.pitchDeg);
+            const glm::vec3 fwd(std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch));
+            const glm::vec3 expect = rec.camPos + fwd * 0.26f;
+            for (const TracerFx& t : f.game->tracers()) {
+                const float d = glm::distance(t.a, expect);
+                worst = std::min(worst, d);
+                if (d < 0.06f) crosshairOrigin = true;
+            }
+        }
+    }
+    const float bloomSpread = bloomPeak;
+
+    // 停火 1.5s：扩散回落
+    GameInput idle;
+    for (int i = 0; i < 90; ++i) f.game->update(kDt, idle);
+    const float restedSpread = f.game->crosshairSpreadDeg();
+    // 移动中散布 ×1.45
+    GameInput mv;
+    mv.move = glm::vec2(1.0f, 0.0f);
+    f.game->update(kDt, mv);
+    const float moveSpread = f.game->crosshairSpreadDeg();
+
+    const float base = f.params.spreadDeg;
+    const bool restOk = std::abs(restSpread - base) < 0.02f && std::abs(restedSpread - base) < 0.02f;
+    const bool bloomOk = bloomSpread > base + 0.10f;
+    const bool moveOk = std::abs(moveSpread - base * f.params.moveSpreadMul) < 0.05f;
+    const bool tracerOk = crosshairOrigin;
+    const bool ok = restOk && bloomOk && moveOk && tracerOk;
+    check("射击手感：准心弹道 / 扩散 / 移动散布", ok,
+          "弹道起点贴合准心（最小偏差 %.3fm，阈值 0.06）；静止 %.2f° → 连射 1.2s %.2f°（>%.2f）→ 停火 %.2f°；"
+          "移动中 %.2f°（期望 %.2f°）；射击 %d 发 / 弹道 %zu / 槽 %d",
+          static_cast<double>(worst), static_cast<double>(restSpread), static_cast<double>(bloomSpread),
+          static_cast<double>(base + 0.10f), static_cast<double>(restedSpread), static_cast<double>(moveSpread),
+          static_cast<double>(base * f.params.moveSpreadMul), f.game->stats().shots, f.game->tracers().size(),
+          f.game->activeSlot().occupied() ? f.game->activeSlot().weaponId : -1);
+}
+
+int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
     testTtk();
@@ -2590,6 +2922,12 @@ int runVerify() {
     testBlockedPurchaseNotice();
     testWaveLevelUpFlow();
     testWaveTimeoutOvertime();
+    testRandomSpawn();
+    testWaveGrowth();
+    testWaveEliteCount();
+    testEliteVolley();
+    testBossVolley();
+    testShootFeel();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

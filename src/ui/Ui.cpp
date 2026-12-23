@@ -186,6 +186,9 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             len = 13.0f;
             thick = 1.6f;
         }
+        // V1.7：准心随散布 / 后坐实时张开——移动、连射、开火后坐都有可见反馈
+        gap += std::min(12.0f, game.crosshairSpreadDeg() * 3.2f);
+        gap += std::min(10.0f, std::fabs(game.weapons().recoilPitch) * 9.0f);
         const ImU32 crossColor = IM_COL32(235, 240, 245, 235);
         dl->AddLine(ImVec2(center.x, center.y - gap - len), ImVec2(center.x, center.y - gap), crossColor, thick);
         dl->AddLine(ImVec2(center.x, center.y + gap), ImVec2(center.x, center.y + gap + len), crossColor, thick);
@@ -262,7 +265,13 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     // —— 波次 / 倒计时（V1.6：一关 10 回合，Brotato 节奏）——
     {
         char buf[224];
-        std::snprintf(buf, sizeof(buf), "第 %d / %d 波 · %s", game.roomIndex() + 1, game.roomTotal(), game.roomName());
+        if (game.waveEliteCount() > 0) {
+            std::snprintf(buf, sizeof(buf), "第 %d / %d 波 · %s · 精英 ×%d", game.roomIndex() + 1, game.roomTotal(),
+                          game.roomName(), game.waveEliteCount());
+        } else {
+            std::snprintf(buf, sizeof(buf), "第 %d / %d 波 · %s", game.roomIndex() + 1, game.roomTotal(),
+                          game.roomName());
+        }
         textCentered(dl, ImVec2(center.x, 24.0f), IM_COL32(235, 240, 245, 245), buf);
 
         const float left = std::max(game.waveTimeLeft(), 0.0f);

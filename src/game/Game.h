@@ -64,6 +64,7 @@ struct WeaponSlot {
     float swingTimer = 0.0f;
     float muzzleTimer = 0.0f;
     float sinceShot = 99.0f;
+    float bloom = 0.0f;     // V1.7：连射扩散（度），停火后回落
 
     bool occupied() const { return weaponId >= 0; }
 };
@@ -114,6 +115,11 @@ struct Enemy {
     float hpBarTimer = 0.0f;   // 普通怪：受击后 3s 显血条
     float stunTimer = 0.0f;    // 电磁枪麻痹
     float markTimer = 0.0f;    // 无人机 T3 标记弱点
+    // —— V1.7 弹幕反击（精英 / Boss）——
+    float volleyCd = 0.0f;       // 距离下次弹幕的冷却
+    float volleyCharge = 0.0f;   // >0 蓄力中（可读前摇，蓄满发射）
+    float volleyChargeMax = 0.0f;// 本次蓄力总时长（渲染进度用）
+    int volleyPattern = 0;       // 已发射次数（Boss 用来轮换弹幕形态）
 };
 
 struct ShotRecord {
@@ -147,6 +153,19 @@ struct ExplosionFx {
     float radius = 3.0f;
     float time = 0.0f;
     float life = 0.45f;
+};
+
+// V1.7：敌人弹幕（精英 / Boss 反击）。直线飞行，撞墙即消失，命中玩家按 damage 结算。
+struct EnemyBullet {
+    glm::vec3 pos{0.0f};
+    glm::vec3 vel{0.0f};
+    glm::vec3 color{1.0f, 0.62f, 0.25f};
+    float radius = 0.16f;
+    float damage = 4.0f;
+    float age = 0.0f;
+    float life = 4.5f;
+    bool boss = false;
+    bool alive = true;
 };
 
 // GDD v0.9 §2 的 6 格暂存区已移除（V1.5）：获得武器直接装备 / 同名升阶 / 满槽替换。
@@ -246,6 +265,8 @@ public:
     // 当前磁吸半径（基础值 + 拾取范围属性加成）
     float pickupMagnetRadius() const;
     const std::vector<BeamFx>& beams() const { return mBeams; }
+    const std::vector<TracerFx>& tracers() const { return mTracers; }
+    const std::vector<EnemyBullet>& enemyBullets() const { return mBullets; }
     const RunMods& mods() const { return mMods; }
 
     // —— 被动道具（GDD v0.8 §4.4：HUD 图标格 + 层数角标）——
@@ -321,6 +342,13 @@ public:
     bool waveSettling() const { return mPhase == WavePhase::Settle; }
     bool waveOvertime() const { return mOvertime; }
     int wavePhase() const { return static_cast<int>(mPhase); }
+    // V1.7：本波精英总数（精英房开场那只 + 随波次递增的编成内精英）
+    int waveEliteCount() const { return mWaveElites; }
+    // 本波敌人成长倍率（HUD / 自检可见）
+    float waveEnemyHpMul() const { return mParams.waveHpMul(mRoomIndex); }
+    float waveEnemyDamageMul() const { return mParams.waveDmgMul(mRoomIndex); }
+    // 当前准心有效散布（度）：基础散布 ÷ 命中率加成 × 移动惩罚 + 连射扩散
+    float crosshairSpreadDeg() const;
     float settleTimer() const { return mSettleTimer; }
     int pendingLevelUps() const { return mPendingCards; }
     int waveKills() const { return mNodeKills; }
@@ -399,6 +427,15 @@ public:
     // V1.6 波次验证：直接结束当前波 / 改倒计时
     void debugEndWave() { if (mPhase == WavePhase::Battle) endWave(mWaveTimer <= 0.0f); }
     void debugSetWaveTime(float seconds) { mWaveTimer = seconds; }
+    // V1.7 随机出生分布验证：按正式刷怪规则采样一个出生点（不实际生成敌人）
+    glm::vec3 debugSampleSpawnPoint() const { return sampleSpawnPoint(EnemyType::Grunt); }
+    glm::vec3 debugSampleSpawnPointOf(EnemyType type) const { return sampleSpawnPoint(type); }
+    int debugBulletCount() const { return static_cast<int>(mBullets.size()); }
+    float debugBulletDamageSum() const;
+    int debugVolleyShots() const { return mVolleyShots; }
+    // 测试用：精英 / Boss 弹幕冷却清零，下一次蓄力立即开始
+    void debugReadyVolley();
+    void debugClearBullets() { mBullets.clear(); }
     int debugDamageNumbersAlive() const;
     int debugDamageNumberCap() const { return mDamageNumberMax; }
     int debugRefundValue(int weaponId, int tier) const { return weaponRefundValue(weaponId, tier); }
@@ -435,6 +472,11 @@ private:
     void updateEnemies(float dt);
     void updateFx(float dt);
     void updateRoom(float dt);
+    // V1.7：敌人弹幕推进 / 发射
+    void updateEnemyBullets(float dt);
+    void fireVolley(Enemy& enemy);
+    void spawnBullet(const glm::vec3& pos, const glm::vec3& vel, float damage, const glm::vec3& color, bool boss,
+                     float life);
 
     // 武器
     void selectSlot(int index);
@@ -465,6 +507,8 @@ private:
     void spawnBatch(bool wholeBatch = false);
     void spawnElite();
     void spawnPendingBoss();
+    // V1.7：随机出生采样（边缘带 + 内部随机，远离玩家 / 不叠怪；失败回退固定出怪点）
+    glm::vec3 sampleSpawnPoint(EnemyType type) const;
     // 波次收尾：清普通怪 → 结算面板（Settle）→ 升级（LevelUp）→ 商店（Shop）
     void endWave(bool timeout);
     void advanceAfterSettle();
@@ -509,7 +553,7 @@ private:
     void setBanner(const char* text, float seconds);
     glm::vec3 enemyEye(const Enemy& enemy) const;
     float randomRange(float lo, float hi) const;
-    void spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce);
+    void spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bool waveScale = true);
 
     Room& mRoom;
     const GameParams& mParams;
@@ -524,6 +568,8 @@ private:
     std::vector<ImpactFx> mImpacts;
     std::vector<ExplosionFx> mExplosions;
     std::vector<BeamFx> mBeams;
+    std::vector<EnemyBullet> mBullets;   // V1.7：精英 / Boss 弹幕
+    int mVolleyShots = 0;                // 本局已发射的弹幕发数（自检用）
     std::vector<Pickup> mPickups;
     struct DelayedBlast {
         glm::vec3 pos{0.0f};
@@ -555,6 +601,7 @@ private:
     float mSettleTimer = 0.0f;             // 波末结算面板剩余展示时间
     bool mOvertime = false;                // 倒计时到点但精英/首领未死 → 加时清场
     int mNodeKills = 0;                    // 本波击杀数
+    int mWaveElites = 0;                   // 本波精英总数（含精英房开场那只）
     int mWaveGold = 0;                     // 本波入账货币（结算面板）
     float mWaveXp = 0.0f;                  // 本波入账经验（结算面板）
     std::string mSettleTitle;
@@ -623,6 +670,7 @@ private:
     int mFrameIndex = 0;
     bool mShowPoseDummy = false;
     bool mRoomsEnabled = true;
+    bool mPlayerMoving = false;   // V1.7：本帧是否在移动（散布惩罚 / 准心显示）
 
     float mHitmarkerTime = 0.0f;
     bool mHitmarkerKill = false;
