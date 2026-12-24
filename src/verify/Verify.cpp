@@ -2949,6 +2949,67 @@ void testBomberCadence() {
           spawnedFromThird ? "是" : "否", wave1Clean ? "是" : "否");
 }
 
+// 62b. 盾卫编成（V1.10.30）：第 1–4 波不刷，第 5–10 波每波都有，占比压在杂兵之下
+void testShieldCadence() {
+    const auto& nodes = roomNodes();
+    bool earlyClean = true;
+    bool fromFifth = true;
+    bool shareSane = true;
+    int perWave[10] = {0};
+    char table[256] = {0};
+    int used = 0;
+    for (int i = 0; i < 10 && i < static_cast<int>(nodes.size()); ++i) {
+        const RoomNode& node = nodes[static_cast<size_t>(i)];
+        int shield = 0;
+        int weightSum = 0;
+        int grunt = 0;
+        for (const SpawnEntry& s : node.mix) {
+            const int w = std::max(s.count, 0);
+            weightSum += w;
+            if (s.type == EnemyType::Shield) shield += w;
+            if (s.type == EnemyType::Grunt) grunt += w;
+        }
+        const float share = weightSum > 0 ? static_cast<float>(shield) / static_cast<float>(weightSum) : 0.0f;
+        perWave[i] = (weightSum > 0) ? static_cast<int>(node.budget) * shield / weightSum : 0;
+        if (i < 4) {
+            earlyClean = earlyClean && shield == 0;
+        } else {
+            // 第 5 波起每波都有，但份额 5–12% 且低于突袭体（不喧宾夺主）
+            fromFifth = fromFifth && shield > 0;
+            shareSane = shareSane && share >= 0.05f - 1.0e-4f && share <= 0.12f + 1.0e-4f && shield < grunt;
+        }
+        used += std::snprintf(table + used, sizeof(table) - static_cast<size_t>(used), "%s%d", i == 0 ? "" : "/",
+                              perWave[i]);
+    }
+
+    // 实测：第 5 波（熔渣走廊）10 秒内确实刷出盾卫；第 1 波（装卸区）一只都不刷
+    auto shieldsSeen = [](Game& game, int frames) {
+        bool seen = false;
+        for (int i = 0; i < frames; ++i) {
+            game.update(kDt, GameInput{});
+            for (const Enemy& e : game.enemies()) {
+                if (e.type == EnemyType::Shield) seen = true;
+            }
+        }
+        return seen;
+    };
+    Fixture a;
+    a.game->debugEnableRooms(true);
+    a.game->debugStartRoom(4);
+    const bool spawnedFromFifth = shieldsSeen(*a.game, 60 * 10);
+    Fixture b;
+    b.game->debugEnableRooms(true);
+    b.game->debugStartRoom(0);
+    const bool wave1Clean = !shieldsSeen(*b.game, 60 * 10);
+
+    const bool ok = nodes.size() == 10 && earlyClean && fromFifth && shareSane && spawnedFromFifth && wave1Clean;
+    check("盾卫编成（第 5 波起 / 占比）", ok,
+          "10 波盾卫只数 %s（第 1–4 波 0=%s，第 5 波起每波都有=%s，每波占比 5–12%% 且少于突袭体=%s）；"
+          "实跑第 5 波 10 s 内刷出=%s，第 1 波 10 s 内不刷=%s",
+          table, earlyClean ? "是" : "否", fromFifth ? "是" : "否", shareSane ? "是" : "否",
+          spawnedFromFifth ? "是" : "否", wave1Clean ? "是" : "否");
+}
+
 // 62c. 第一关黄昏氛围（V1.10.29）：暖主光 + 压暗环境 + 薄雾 + 光晕 + 克制的空气尘；
 //      关掉开关要能完全回到 V1.10.28 的白天配色（同机位对比截图靠这条兜底）
 void testCityAtmosphere() {
@@ -5561,6 +5622,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testWaveGrowth();
     testWaveEliteCount();
     testBomberCadence();
+    testShieldCadence();
     testCityAtmosphere();
     testEliteVolley();
     testBossVolley();
