@@ -521,7 +521,7 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
                     decoReach = std::max(decoReach, std::abs(part.center.x) + part.size.x * 0.5f);
                 }
                 hitRadius = std::max(hitRadius, decoReach * def.height * e.scale * 0.98f);
-                hitRadius = std::min(hitRadius, arch.radius * 2.2f);
+                hitRadius = std::min(hitRadius, arch.radius * 2.8f);
             }
         } else {
             const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
