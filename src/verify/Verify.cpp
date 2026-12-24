@@ -4226,12 +4226,12 @@ void testEnemyFacing() {
           stable ? "是" : "否", quadOk ? "是" : "否", static_cast<double>(worstDot));
 }
 
-// 71.3 V1.10.17：近战下载模型外挂装饰件——件数 / 面数预算 / 四关换色 / 不越出本体轮廓
-void testGruntDecorations() {
+// 71.3 V1.10.17：精英（守卫者）外挂装饰件——件数 / 面数预算 / 四关换色 / 不越出本体轮廓
+void testEliteDecorations() {
     const std::string root = assetRootForTest();
     ModelData body;
     std::string err;
-    const bool bodyOk = loadObjModel(root + "/assets/enemies/grunt.obj", body, &err);
+    const bool bodyOk = loadObjModel(root + "/assets/enemies/elite.obj", body, &err);
 
     auto meshTris = [](EnemyMeshKind kind) {
         switch (kind) {
@@ -4253,7 +4253,7 @@ void testGruntDecorations() {
     const glm::vec3 bmin = body.boundsMin;
     const glm::vec3 bmax = body.boundsMax;
     for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
-        const EnemyModel& deco = gruntDecorationOverlay(static_cast<LevelTheme>(t));
+        const EnemyModel& deco = eliteDecorationOverlay(static_cast<LevelTheme>(t));
         if (t == 0) parts = deco.count;
         if (deco.count != parts) inBounds = false;   // 四关骨架必须一致
         for (int i = 0; i < deco.count; ++i) {
@@ -4273,7 +4273,11 @@ void testGruntDecorations() {
     }
     // 四关配色必须有区分（取肩甲颜色对比）
     glm::vec3 colors[4];
-    for (int t = 0; t < 4; ++t) colors[t] = gruntDecorationOverlay(static_cast<LevelTheme>(t)).parts[0].color;
+    for (int t = 0; t < 4; ++t) {
+        // 用带强调色的部件（第 1 件 = 冠角）比色，避免深色装甲在四关都被压暗而看不出差异
+        const EnemyModel& m = eliteDecorationOverlay(static_cast<LevelTheme>(t));
+        colors[t] = m.count > 1 ? m.parts[1].color : m.parts[0].color;
+    }
     bool themed = true;
     for (int a = 0; a < 4; ++a) {
         for (int b = a + 1; b < 4; ++b) {
@@ -4281,8 +4285,8 @@ void testGruntDecorations() {
         }
     }
     const bool budget = bodyOk && decoTris > 0 && body.triangleCount + decoTris <= body.triangleCount * 2;
-    const bool ok = bodyOk && parts >= 18 && parts <= 30 && budget && weaponFree && inBounds && themed;
-    check("近战装饰件：叠加不替换 + 面数预算 + 四关换色", ok,
+    const bool ok = bodyOk && parts >= 20 && parts <= 32 && budget && weaponFree && inBounds && themed;
+    check("精英装饰件：叠加不替换 + 面数预算 + 四关换色", ok,
           "本体 %d 三角 + 装饰 %d 件约 %d 三角（≤2× 本体=%s），四关配色有差异=%s，"
           "装饰不出本体包围盒=%s（x≤%.2f z≤%.2f y≤%.2f），不含武器件=%s",
           body.triangleCount, parts, decoTris, budget ? "是" : "否", themed ? "是" : "否",
@@ -5053,7 +5057,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEnemyModelRender();
     testWeaponAssets();
     testEnemyAssets();
-    testGruntDecorations();
+    testEliteDecorations();
     testEnemyFacing();
     testEnemyCorridorFit();
     testCorpseBox();

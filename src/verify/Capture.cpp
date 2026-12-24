@@ -237,7 +237,7 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
         {EnemyType::Shield, 2.40f, 1.55f, 2.80f, 1.00f, 46.0f, "enemy_shield.png",
          "盾卫（圆盾躯体 + 覆面头盔）"},
         {EnemyType::Elite, 6.40f, 4.60f, -0.60f, 2.20f, 46.0f, "enemy_elite.png",
-         "精英 · 守卫者（宽肩巨臂，剪影压场）"},
+         "精英 · 守卫者（装饰件叠加：肩甲 / 头冠 / 面罩 / 披风 / 巨斧）"},
         {EnemyType::Boss, 10.5f, 9.20f, -5.00f, 4.40f, 50.0f, "enemy_boss.png",
          "首领 · 熔炉之核（巨型石躯）"},
     };
@@ -254,6 +254,25 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
         ok = shoot(cam, c.file) && ok;
         logInfo("[敌人截图] %s → %s", c.label, c.file);
     }
+
+    // ①a V1.10.17：精英装饰件的四关配色对比（同一机位，只换关卡主题）
+    for (int li = 0; li < levelDefCount(); ++li) {
+        mGame->chooseLevel(li);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+        mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(0.0f, 0.0f, 6.0f));
+        mGame->debugFinishSpawnAnims();
+        const Camera cam =
+            makeCam(glm::vec3(6.40f, 4.60f, -0.60f), glm::vec3(0.0f, 2.20f, 6.00f), 46.0f);
+        char name[96];
+        std::snprintf(name, sizeof(name), "enemy_elite_level%d.png", li + 1);
+        ok = shoot(cam, name) && ok;
+        logInfo("[敌人截图] 精英装饰件 · %s配色 → %s",
+                enemyThemeName(levelDefs()[static_cast<size_t>(li)].theme), name);
+    }
+    mGame->chooseLevel(0);
 
     // ①b 受击闪白下的贴图：贴图应保留（整体提亮），不能糊成纯白块
     mGame->debugClearEnemies();

@@ -120,45 +120,62 @@ void buildGrunt(Builder& b, const EnemyPalette& pal) {
     b.add(EnemyMeshKind::Cube, {0.30f, 1.31f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
 }
 
-// —— V1.10.17：近战（下载的 Quaternius 僵尸）外挂装饰件 ——
-//    叠加在 CC0 模型外面，不改本体网格 / 贴图；坐标与导入模型同一套局部单位
-//    （模型高 ≈1.19、正面 +Z、脚底 y≈0），渲染时与本体共用同一个变换矩阵。
-//    约束：所有件都落在本体包围盒内（不撑大碰撞半径 / 命中胶囊高度），按关卡主题换色。
-void buildGruntArmor(Builder& b, const EnemyPalette& pal) {
-    const glm::vec3 steel = pal.armor;
-    const glm::vec3 dark = shade(pal.plate, 0.95f);
-    const glm::vec3 accent = pal.accent;
-    const glm::vec3 glow = pal.glow;
-    // 头盔箍 + 头冠鳍 + 眉甲护目镜 + 发光视缝
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.10f, 0.02f}, {0.42f, 0.10f, 0.34f}, steel);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.135f, -0.02f}, {0.05f, 0.09f, 0.26f}, accent);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.02f, 0.30f}, {0.44f, 0.10f, 0.07f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.02f, 0.34f}, {0.32f, 0.035f, 0.02f}, glow, 0.8f);
-    // 肩甲 + 肩刺（左右各一）
-    b.add(EnemyMeshKind::Cube, {-0.33f, 0.75f, 0.0f}, {0.26f, 0.16f, 0.30f}, steel, 0.0f, false, 12.0f);
-    b.add(EnemyMeshKind::Cube, {0.33f, 0.75f, 0.0f}, {0.26f, 0.16f, 0.30f}, steel, 0.0f, false, -12.0f);
-    b.add(EnemyMeshKind::Cone, {-0.36f, 0.88f, 0.0f}, {0.11f, 0.16f, 0.11f}, accent);
-    b.add(EnemyMeshKind::Cone, {0.36f, 0.88f, 0.0f}, {0.11f, 0.16f, 0.11f}, accent);
-    // 护胸 + 中脊 + 腹甲片
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.60f, 0.30f}, {0.36f, 0.30f, 0.08f}, steel);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.60f, 0.345f}, {0.06f, 0.28f, 0.03f}, accent);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.43f, 0.28f}, {0.30f, 0.13f, 0.06f}, dark);
-    // 皮带 + 带扣 + 斜挎绑带
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.37f, 0.0f}, {0.52f, 0.08f, 0.42f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.37f, 0.24f}, {0.10f, 0.08f, 0.03f}, accent);
-    b.add(EnemyMeshKind::Cube, {0.02f, 0.62f, 0.335f}, {0.08f, 0.44f, 0.025f}, dark, 0.0f, false, 22.0f);
-    // 背部燃料罐 + 罐口发光
-    b.add(EnemyMeshKind::Cylinder, {-0.13f, 0.60f, -0.235f}, {0.13f, 0.34f, 0.13f}, steel);
-    b.add(EnemyMeshKind::Cylinder, {0.13f, 0.60f, -0.235f}, {0.13f, 0.34f, 0.13f}, steel);
-    b.add(EnemyMeshKind::Cube, {-0.13f, 0.79f, -0.235f}, {0.06f, 0.04f, 0.06f}, glow, 0.9f);
-    b.add(EnemyMeshKind::Cube, {0.13f, 0.79f, -0.235f}, {0.06f, 0.04f, 0.06f}, glow, 0.9f);
-    // 臂甲 + 护膝 + 膝刺
-    b.add(EnemyMeshKind::Cube, {-0.40f, 0.44f, 0.0f}, {0.17f, 0.20f, 0.19f}, steel);
-    b.add(EnemyMeshKind::Cube, {0.40f, 0.44f, 0.0f}, {0.17f, 0.20f, 0.19f}, steel);
-    b.add(EnemyMeshKind::Cube, {-0.16f, 0.21f, 0.08f}, {0.18f, 0.14f, 0.20f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.16f, 0.21f, 0.08f}, {0.18f, 0.14f, 0.20f}, dark);
-    b.add(EnemyMeshKind::Cone, {-0.16f, 0.125f, 0.17f}, {0.07f, 0.10f, 0.07f}, accent);
-    b.add(EnemyMeshKind::Cone, {0.16f, 0.125f, 0.17f}, {0.07f, 0.10f, 0.07f}, accent);
+// —— V1.10.17：精英 · 守卫者（导入的 CC0 巨躯模型）外挂装饰件 ——
+//    叠加在原模型外面，不改本体网格 / 贴图；坐标与导入模型同一套局部单位
+//    （模型高 ≈3.44、正面 +Z、脚底 y=0），渲染时与本体共用同一个变换矩阵。
+//    约束：所有件都落在本体包围盒内（碰撞半径 0.84 m 与命中胶囊的包围盒口径不变），
+//    按关卡主题换色；面数预算：装饰 ≈690 三角，本体 ≈816，合计 ≤2× 本体。
+void buildEliteArmor(Builder& b, LevelTheme theme) {
+    // 直接取关卡主题色（不用 enemyPalette 的精英暗红压暗），四关一眼能分：
+    // 街区钢灰 + 危险橙 / 实验室冷钢蓝 + 毒绿 / 庭院砂岩 + 暖金 / 雾沼苔绿 + 荧光青
+    const ThemeColors c = themeColors(theme);
+    const glm::vec3 steel = mix3(c.armor, glm::vec3(0.72f, 0.75f, 0.80f), 0.35f);
+    const glm::vec3 dark = c.plate;
+    const glm::vec3 accent = c.accent;
+    const glm::vec3 glow = c.glow;
+    // 头冠：环形冠带 + 三根短角（不超出本体包围盒顶部）
+    b.add(EnemyMeshKind::Cube, {0.0f, 3.30f, 0.0f}, {0.92f, 0.14f, 0.82f}, steel);
+    b.add(EnemyMeshKind::Cone, {-0.30f, 3.37f, 0.0f}, {0.16f, 0.14f, 0.16f}, accent);
+    b.add(EnemyMeshKind::Cone, {0.0f, 3.38f, 0.0f}, {0.18f, 0.12f, 0.18f}, accent);
+    b.add(EnemyMeshKind::Cone, {0.30f, 3.37f, 0.0f}, {0.16f, 0.14f, 0.16f}, accent);
+    // 眉甲面罩 + 发光视缝
+    b.add(EnemyMeshKind::Cube, {0.0f, 2.70f, 0.66f}, {1.52f, 0.22f, 0.14f}, dark);
+    b.add(EnemyMeshKind::Cube, {0.0f, 2.70f, 0.735f}, {1.10f, 0.06f, 0.03f}, glow, 0.9f);
+    // 肩甲 + 肩刺（左右）
+    b.add(EnemyMeshKind::Cube, {-1.32f, 2.16f, 0.0f}, {0.72f, 0.44f, 1.00f}, steel);
+    b.add(EnemyMeshKind::Cube, {1.32f, 2.16f, 0.0f}, {0.72f, 0.44f, 1.00f}, steel);
+    b.add(EnemyMeshKind::Cone, {-1.46f, 2.44f, 0.0f}, {0.24f, 0.30f, 0.24f}, accent);
+    b.add(EnemyMeshKind::Cone, {1.46f, 2.44f, 0.0f}, {0.24f, 0.30f, 0.24f}, accent);
+    // 护胸甲片 + 胸口能量核心
+    b.add(EnemyMeshKind::Cube, {0.0f, 2.02f, 0.64f}, {1.14f, 0.82f, 0.16f}, steel);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.98f, 0.70f}, {0.30f, 0.30f, 0.08f}, glow, 1.0f);
+    // 腰带 + 带扣
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.56f, 0.0f}, {1.92f, 0.16f, 1.02f}, dark);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.56f, 0.54f}, {0.32f, 0.18f, 0.05f}, accent);
+    // 披风（背部整片，宽度仍窄于双臂）
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.92f, -0.77f}, {1.64f, 2.42f, 0.05f}, dark);
+    // 上臂环甲 + 前臂护甲
+    b.add(EnemyMeshKind::Cube, {-1.84f, 2.00f, 0.0f}, {0.30f, 0.40f, 0.62f}, dark);
+    b.add(EnemyMeshKind::Cube, {1.84f, 2.00f, 0.0f}, {0.30f, 0.40f, 0.62f}, dark);
+    b.add(EnemyMeshKind::Cube, {-1.74f, 1.52f, 0.0f}, {0.46f, 0.60f, 0.72f}, steel);
+    b.add(EnemyMeshKind::Cube, {1.74f, 1.52f, 0.0f}, {0.46f, 0.60f, 0.72f}, steel);
+    // 巨型战斧（右手）：竖柄 + 前伸斧刃 + 刃口强调色（刃面朝前，正面看得到）
+    b.add(EnemyMeshKind::Cube, {1.88f, 1.60f, 0.06f}, {0.10f, 1.74f, 0.10f}, dark);
+    b.add(EnemyMeshKind::Cube, {1.88f, 2.26f, 0.34f}, {0.12f, 0.94f, 0.66f}, steel);
+    b.add(EnemyMeshKind::Cube, {1.88f, 2.26f, 0.685f}, {0.13f, 0.84f, 0.03f}, accent);
+    // 护膝
+    b.add(EnemyMeshKind::Cube, {-0.62f, 0.56f, 0.36f}, {0.52f, 0.42f, 0.52f}, steel);
+    b.add(EnemyMeshKind::Cube, {0.62f, 0.56f, 0.36f}, {0.52f, 0.42f, 0.52f}, steel);
+    // 胸甲铆钉 + 护膝强调条（细节件，方块 12 三角/件）
+    b.add(EnemyMeshKind::Cube, {-0.36f, 2.24f, 0.725f}, {0.08f, 0.08f, 0.02f}, accent);
+    b.add(EnemyMeshKind::Cube, {0.36f, 2.24f, 0.725f}, {0.08f, 0.08f, 0.02f}, accent);
+    b.add(EnemyMeshKind::Cube, {-0.36f, 1.84f, 0.725f}, {0.08f, 0.08f, 0.02f}, accent);
+    b.add(EnemyMeshKind::Cube, {0.36f, 1.84f, 0.725f}, {0.08f, 0.08f, 0.02f}, accent);
+    b.add(EnemyMeshKind::Cube, {-0.62f, 0.56f, 0.635f}, {0.38f, 0.10f, 0.03f}, accent);
+    b.add(EnemyMeshKind::Cube, {0.62f, 0.56f, 0.635f}, {0.38f, 0.10f, 0.03f}, accent);
+    // 背刺（方块尖刺，控制面数）
+    b.add(EnemyMeshKind::Cube, {-0.48f, 2.64f, -0.66f}, {0.22f, 0.30f, 0.22f}, accent);
+    b.add(EnemyMeshKind::Cube, {0.48f, 2.64f, -0.66f}, {0.22f, 0.30f, 0.22f}, accent);
 }
 
 // —— 远程 · 狙击体：轻装束带 + 护目镜 + 背包 + 长枪 ——
@@ -379,14 +396,14 @@ const EnemyModel& enemyModelTemplate(EnemyType type, LevelTheme theme) {
     return kModels[idx];
 }
 
-const EnemyModel& gruntDecorationOverlay(LevelTheme theme) {
+const EnemyModel& eliteDecorationOverlay(LevelTheme theme) {
     static const std::vector<EnemyModel> kOverlays = [] {
         std::vector<EnemyModel> v;
         v.reserve(static_cast<size_t>(LevelTheme::Count));
         for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
             const LevelTheme th = static_cast<LevelTheme>(t);
-            Builder b(EnemyType::Grunt, th);
-            buildGruntArmor(b, enemyPalette(EnemyType::Grunt, th));
+            Builder b(EnemyType::Elite, th);
+            buildEliteArmor(b, th);
             b.finish();
             v.push_back(b.model);
         }

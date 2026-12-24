@@ -3566,10 +3566,10 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 body.model = m;
                 out.opaque.push_back(body);
 
-                // V1.10.17：近战在下载模型外叠加引擎低模装饰件——共用本体的变换矩阵（含身高缩放 / 朝向），
+                // V1.10.17：精英在导入模型外叠加引擎低模装饰件——共用本体的变换矩阵（含身高缩放 / 朝向），
                 // 只换装饰件的平色，贴图仍用素材原图；按关卡主题换色，四关同一只怪有辨识度。
-                if (e.type == EnemyType::Grunt) {
-                    const EnemyModel& deco = gruntDecorationOverlay(currentLevel().theme);
+                if (e.type == EnemyType::Elite) {
+                    const EnemyModel& deco = eliteDecorationOverlay(currentLevel().theme);
                     for (int pi = 0; pi < deco.count; ++pi) {
                         const EnemyModelPart& part = deco.parts[pi];
                         glm::vec3 partColor = part.color;
