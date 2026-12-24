@@ -324,9 +324,47 @@ bool App::exportVolleyShots(const std::string& outDir, int width, int height) {
     return ok;
 }
 
+// V1.10.6：把场景 + ImGui 合成后写成 PNG。
+// 顺序：场景渲染进离屏 FBO → present 到默认帧缓冲 → 叠 UI → 读后缓冲。
+// 这样截图里才有 HUD / 卡片，和玩家实际看到的一致（窗口必须等于截图分辨率）。
+bool App::captureUiFrame(const std::string& path, int width, int height, std::vector<unsigned char>* rgbaOut) {
+    SceneView scene;
+    mGame->buildScene(scene, true);   // 带手持武器：和玩家实际看到的一致（枪口火光也在这一层）
+    mPipeline.render(scene, width, height, mParams);
+    mPipeline.present(width, height);
+
+    UiContext ctx;
+    ctx.width = width;
+    ctx.height = height;
+    ctx.fps = 60.0f;
+    ctx.frameMs = 16.0f;
+    ctx.mouseCaptured = true;
+    mUi.beginFrame();
+    mUi.drawHud(*mGame, mParams, ctx, true);
+    mUi.endFrame();
+    mUi.clearOverlayRequests();
+    glFinish();
+
+    std::vector<unsigned char> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0u);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+    std::vector<unsigned char> flipped(pixels.size());
+    const size_t stride = static_cast<size_t>(width) * 4u;
+    for (int y = 0; y < height; ++y) {
+        std::memcpy(&flipped[static_cast<size_t>(y) * stride],
+                    &pixels[static_cast<size_t>(height - 1 - y) * stride], stride);
+    }
+    const bool wrote = stbi_write_png(path.c_str(), width, height, 4, flipped.data(), static_cast<int>(stride)) != 0;
+    logInfo("截图已保存：%s (%dx%d)%s", path.c_str(), width, height, wrote ? "" : "【写入失败】");
+    if (rgbaOut) *rgbaOut = std::move(flipped);
+    return wrote;
+}
+
 // V1.10.6：交付截图——商店锁定前后 + 战斗 HUD。
-// 与其它 --shot-* 不同，这里必须把 ImGui（卡片 / HUD）也画进图里：
-// 场景先渲染进离屏 FBO，present 到默认帧缓冲，再叠 UI，最后直接读后缓冲存 PNG。
 bool App::exportShopShots(const std::string& outDir, int width, int height) {
     std::filesystem::create_directories(outDir);
     int fbW = 0;
@@ -339,40 +377,8 @@ bool App::exportShopShots(const std::string& outDir, int width, int height) {
     }
 
     auto shoot = [&](const std::string& file, bool drawBattleHud) {
-        SceneView scene;
-        mGame->buildScene(scene, false);
-        mPipeline.render(scene, width, height, mParams);
-        mPipeline.present(width, height);
-
-        UiContext ctx;
-        ctx.width = width;
-        ctx.height = height;
-        ctx.fps = 60.0f;
-        ctx.frameMs = 16.0f;
-        ctx.mouseCaptured = true;
-        mUi.beginFrame();
-        mUi.drawHud(*mGame, mParams, ctx, drawBattleHud);
-        mUi.endFrame();
-        mUi.clearOverlayRequests();
-        glFinish();
-
-        std::vector<unsigned char> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0u);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-        glReadBuffer(GL_BACK);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-
-        std::vector<unsigned char> flipped(pixels.size());
-        const size_t stride = static_cast<size_t>(width) * 4u;
-        for (int y = 0; y < height; ++y) {
-            std::memcpy(&flipped[static_cast<size_t>(y) * stride],
-                        &pixels[static_cast<size_t>(height - 1 - y) * stride], stride);
-        }
-        const std::string path = outDir + "/" + file;
-        const bool wrote = stbi_write_png(path.c_str(), width, height, 4, flipped.data(), static_cast<int>(stride)) != 0;
-        logInfo("截图已保存：%s (%dx%d)%s", path.c_str(), width, height, wrote ? "" : "【写入失败】");
-        return wrote;
+        (void)drawBattleHud;   // 商店页也要战斗 HUD 全开，统一走 captureUiFrame
+        return captureUiFrame(outDir + "/" + file, width, height);
     };
 
     const int savedLevel = mGame->levelIndex();
@@ -427,6 +433,128 @@ bool App::exportShopShots(const std::string& outDir, int width, int height) {
 
     mGame->chooseLevel(savedLevel);
     logInfo("商店 / HUD 截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
+    return ok;
+}
+
+// V1.10.7：开火瞬间截图——验证枪口闪光（用户反馈「每次发射出现一个白色方块」）。
+// 固定机位、固定步长：先空转稳定画面，再按住开火，取枪口火光最强的一帧；
+// 顺带对步枪 / 霰弹枪 / 轻机枪各截一张，并对准心区做「近白像素」像素断言。
+bool App::exportFireShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    if (fbW < width || fbH < height) {
+        logWarn("开火截图需要窗口不小于截图分辨率（窗口 %dx%d，要求 %dx%d），请用 --shot-res 指定", fbW, fbH, width,
+                height);
+        return false;
+    }
+
+    const int savedLevel = mGame->levelIndex();
+    mGame->chooseLevel(0);
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugClearBullets();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+
+    // 准心区（中心 18% 见方）近白像素统计：V1.10.7 之前那块贴在相机前的白方块能占满 99% 以上
+    auto nearWhiteRatio = [&](const std::vector<unsigned char>& px) {
+        int nearWhite = 0;
+        int sampled = 0;
+        if (px.empty()) return 1.0f;
+        const int cx = width / 2;
+        const int cy = height / 2;
+        const int half = std::max(8, static_cast<int>(static_cast<float>(height) * 0.09f));
+        for (int y = std::max(0, cy - half); y < std::min(height, cy + half); ++y) {
+            for (int x = std::max(0, cx - half); x < std::min(width, cx + half); ++x) {
+                const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
+                const int r = px[i + 0];
+                const int g = px[i + 1];
+                const int b = px[i + 2];
+                const int mx = std::max(r, std::max(g, b));
+                const int mn = std::min(r, std::min(g, b));
+                const float luma = (0.299f * static_cast<float>(r) + 0.587f * static_cast<float>(g) +
+                                    0.114f * static_cast<float>(b)) / 255.0f;
+                if (luma > 0.82f && (mx - mn) <= 26) ++nearWhite;
+                ++sampled;
+            }
+        }
+        return sampled > 0 ? static_cast<float>(nearWhite) / static_cast<float>(sampled) : 1.0f;
+    };
+
+    struct Case {
+        WeaponId id;
+        const char* file;
+        const char* name;
+    };
+    const Case cases[3] = {{WeaponId::Rifle, "fire_flash_rifle.png", "步枪"},
+                           {WeaponId::Shotgun, "fire_flash_shotgun.png", "霰弹枪"},
+                           {WeaponId::Grenade, "fire_flash_grenade.png", "榴弹枪"}};
+
+    bool ok = true;
+    float worstRatio = 0.0f;
+    for (int c = 0; c < 3; ++c) {
+        mGame->debugClearSlots();
+        mGame->debugEquipWeapon(0, cases[c].id, 0);
+        mGame->debugSwitchWeapon(0);
+        for (int i = 0; i < 30; ++i) mGame->update(1.0f / 60.0f, GameInput{});   // 等相机 / 后坐力归位
+
+        if (c == 0) ok = captureUiFrame(outDir + "/fire_idle.png", width, height) && ok;   // 对照：未开火
+
+        GameInput fire;
+        fire.fire = true;
+        mGame->update(1.0f / 60.0f, fire);
+
+        // 场景图断言（顺便保证没有「贴脸透明件」这类白方块）：
+        // 1) 透明队列里不能有离眼睛 < 0.45m 的物件（旧版白方块在 0.30m）；
+        // 2) 手持队列里要有暖色 + 低自发光的枪口火光，且没有会被压成纯白的高自发光暖色块。
+        {
+            SceneView probe;
+            mGame->buildScene(probe, true);
+            const glm::vec3 eye = mGame->debugEyePosition();
+            float minDist = 1.0e9f;
+            int tooClose = 0;
+            for (const RenderObject& o : probe.transparent) {
+                const float d = glm::length(glm::vec3(o.model[3]) - eye);
+                minDist = std::min(minDist, d);
+                if (d < 0.45f) ++tooClose;
+            }
+            int glow = 0;
+            int whiteHot = 0;
+            for (const RenderObject& o : probe.viewmodel) {
+                const bool warm = o.color.r >= 0.9f && o.color.g <= 0.92f && o.color.b <= 0.62f;
+                if (!warm) continue;
+                if (o.emissive <= 0.75f) ++glow;
+                else ++whiteHot;
+            }
+            const bool graphOk = tooClose == 0 && glow >= 1 && whiteHot == 0;
+            logInfo("[开火截图] %s 场景图：贴脸透明件 %d 个（最近 %.2fm），枪口火光 %d 件，高自发光暖色块 %d 件 → %s",
+                    cases[c].name, tooClose, static_cast<double>(minDist), glow, whiteHot,
+                    graphOk ? "正常" : "异常");
+            if (!graphOk) ok = false;
+        }
+
+        std::vector<unsigned char> px;
+        ok = captureUiFrame(outDir + "/" + cases[c].file, width, height, &px) && ok;
+
+        // 步枪再补一张连发中段（按住 30 帧），确认连发时也不会每帧糊一块
+        if (c == 0) {
+            for (int i = 0; i < 30; ++i) mGame->update(1.0f / 60.0f, fire);
+            ok = captureUiFrame(outDir + "/fire_autoburst_rifle.png", width, height) && ok;
+        }
+
+        const float ratio = nearWhiteRatio(px);
+        worstRatio = std::max(worstRatio, ratio);
+        const bool pass = ratio <= 0.02f;
+        logInfo("[开火截图] %s 准心区近白像素 %.2f%%（阈值 ≤2%%）→ %s", cases[c].name,
+                static_cast<double>(ratio * 100.0f), pass ? "无白方块" : "仍有白方块");
+        if (!pass) ok = false;
+    }
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("开火瞬间截图%s：%s（%dx%d，准心区近白像素最大 %.2f%%）", ok ? "完成" : "部分失败", outDir.c_str(), width,
+            height, static_cast<double>(worstRatio * 100.0f));
     return ok;
 }
 

@@ -3425,6 +3425,23 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             out.viewmodel.push_back(obj);
         };
 
+        // V1.10.7：枪口火光用「圆球 + 低自发光」而不是方块——
+        // 手持队列是关混合的不透明绘制，方块会变成实心色块、emissive 一高就被压成白方块。
+        auto pushGlow = [&](const glm::vec3& pos, float diameter, const glm::vec4& color, float emissive) {
+            RenderObject glow;
+            glow.mesh = &prims::sphere();
+            glow.color = color;
+            glow.alpha = color.a;
+            glow.emissive = emissive;
+            glow.specular = 0.0f;
+            glow.castShadow = false;
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), pos);
+            m = m * basis;
+            m = glm::scale(m, glm::vec3(diameter));
+            glow.model = m;
+            out.viewmodel.push_back(glow);
+        };
+
         if (pose.useModel) {
             RenderObject gun;
             gun.mesh = mAssets ? mAssets->weaponMesh(static_cast<int>(wid)) : nullptr;
@@ -3476,8 +3493,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 pushBox(base + up * 0.06f - fwd * 0.05f, glm::vec3(0.05f, 0.045f, 0.36f),
                         glm::vec4(0.33f, 0.34f, 0.37f, 1.0f), 0.7f, false, 0.0f);
                 if (slot.muzzleTimer > 0.0f) {
-                    pushBox(base + fwd * 0.32f, glm::vec3(0.055f, 0.055f, 0.11f),
-                            glm::vec4(1.0f, 0.78f, 0.32f, 0.85f), 0.0f, true, 1.2f);
+                    pushGlow(base + fwd * 0.34f, 0.072f, glm::vec4(1.0f, 0.76f, 0.34f, 1.0f), 0.55f);
                 }
                 break;
             case WeaponId::Pistol:
@@ -3486,8 +3502,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 pushBox(base - up * 0.07f, glm::vec3(0.045f, 0.10f, 0.06f), glm::vec4(0.18f, 0.18f, 0.20f, 1.0f),
                         0.3f, false, 0.0f);
                 if (slot.muzzleTimer > 0.0f) {
-                    pushBox(base + fwd * 0.14f, glm::vec3(0.05f, 0.05f, 0.08f),
-                            glm::vec4(1.0f, 0.85f, 0.45f, 0.8f), 0.0f, true, 1.1f);
+                    pushGlow(base + fwd * 0.16f, 0.06f, glm::vec4(1.0f, 0.84f, 0.44f, 1.0f), 0.5f);
                 }
                 break;
             case WeaponId::Shotgun:
@@ -3496,8 +3511,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 pushBox(base + fwd * 0.12f - up * 0.02f, glm::vec3(0.075f, 0.055f, 0.30f),
                         glm::vec4(0.20f, 0.15f, 0.12f, 1.0f), 0.5f, false, 0.0f);
                 if (slot.muzzleTimer > 0.0f) {
-                    pushBox(base + fwd * 0.36f, glm::vec3(0.14f, 0.12f, 0.14f),
-                            glm::vec4(1.0f, 0.70f, 0.35f, 0.85f), 0.0f, true, 1.2f);
+                    pushGlow(base + fwd * 0.38f, 0.14f, glm::vec4(1.0f, 0.68f, 0.32f, 1.0f), 0.6f);
                 }
                 break;
             case WeaponId::Laser:
@@ -3563,8 +3577,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 pushBox(base + fwd * 0.26f, glm::vec3(0.12f, 0.13f, 0.20f),
                         glm::vec4(0.34f, 0.38f, 0.33f, 1.0f), 0.5f, false, 0.0f);
                 if (slot.muzzleTimer > 0.0f) {
-                    pushBox(base + fwd * 0.44f, glm::vec3(0.22f, 0.22f, 0.22f),
-                            glm::vec4(1.0f, 0.66f, 0.24f, 0.9f), 0.0f, true, 1.1f);
+                    pushGlow(base + fwd * 0.46f, 0.16f, glm::vec4(1.0f, 0.64f, 0.26f, 1.0f), 0.6f);
                 }
                 break;
             case WeaponId::Drone: {
@@ -3583,8 +3596,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
 
         // 用加载模型时：统一在模型枪口位置补一层火光（回退分支各自有火光）
         if (pose.useModel && slot.muzzleTimer > 0.0f) {
-            pushBox(pose.muzzle, glm::vec3(0.075f, 0.075f, 0.10f), glm::vec4(1.0f, 0.80f, 0.38f, 0.85f), 0.0f,
-                    true, 1.3f);
+            pushGlow(pose.muzzle, 0.09f, glm::vec4(1.0f, 0.78f, 0.38f, 1.0f), 0.6f);
         }
 
         // —— 三阶视觉分层（GDD v0.9 §3）——
@@ -3599,8 +3611,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 pushBox(base - right * 0.045f + fwd * 0.02f - up * 0.01f, glm::vec3(0.006f, 0.014f, 0.26f),
                         strip, 0.0f, true, 1.1f);
                 if (slot.muzzleTimer > 0.0f) {
-                    pushBox(base + fwd * 0.34f, glm::vec3(0.085f, 0.085f, 0.16f),
-                            glm::vec4(1.0f, 0.80f, 0.42f, 0.58f), 0.0f, true, 1.3f);
+                    pushGlow(base + fwd * 0.36f, 0.11f, glm::vec4(1.0f, 0.78f, 0.40f, 1.0f), 0.6f);
                 }
             }
             if (vtier >= 2) {
@@ -3708,20 +3719,9 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         out.transparent.push_back(tracer);
     }
 
-    // V1.7：准心枪口闪光（手动槽开火时在前方闪一下，强化「子弹从准心射出」的视觉）
-    {
-        const WeaponSlot& sel = mWeapons.slots[mWeapons.selected];
-        if (sel.occupied() && sel.muzzleTimer > 0.0f) {
-            RenderObject flash;
-            flash.mesh = &prims::cube();
-            flash.color = glm::vec4(1.0f, 0.88f, 0.55f, 0.68f);
-            flash.alpha = 0.68f;
-            flash.emissive = 1.5f;
-            flash.castShadow = false;
-            flash.model = boxMatrix(mCamera.position + mCamera.forward() * 0.30f, glm::vec3(0.06f));
-            out.transparent.push_back(flash);
-        }
-    }
+    // V1.10.7：删掉 V1.7 的「准心枪口闪光」——那是一个贴在相机前方 0.30m 的 0.06m 立方体，
+    // 投射到屏幕上就是准心里一块十几厘米见方的实心方块（emissive 1.5 还会被压成纯白），
+    // 玩家反馈的「每次发射出现白色方块」就是它。枪口火光已经由手持武器队列里的 pushGlow 负责。
 
     // V1.7：敌人弹幕（高亮弹丸 + 拖尾，颜色区分精英 / Boss / 环形）
     // V1.10.4：统一弹体——「外发光球 + 白热核心 + 双段拖尾」，不再用单个小方块；

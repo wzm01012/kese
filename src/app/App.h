@@ -1,6 +1,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include <vector>
 #include "core/Audio.h"
 #include "core/Input.h"
 #include "core/Params.h"
@@ -51,6 +52,8 @@ public:
     bool exportVolleyShots(const std::string& outDir, int width, int height);
     // V1.10.6：商店锁定 / 战斗 HUD 交付截图（场景 + ImGui 合成，窗口必须等于截图分辨率）
     bool exportShopShots(const std::string& outDir, int width, int height);
+    // V1.10.7：开火瞬间截图（枪口闪光回归验证；窗口必须等于截图分辨率）
+    bool exportFireShots(const std::string& outDir, int width, int height);
     bool dumpDebugTextures(const std::string& outDir);
     void rebuildRoomIfNeeded();
 
@@ -60,6 +63,9 @@ public:
 private:
     void updateFps(float dt);
     void handleGlobalKeys(const Input& input);
+    // V1.10.6：把场景 + ImGui（HUD / 面板）合成后写成 PNG（截图模式共用）；
+    // rgbaOut 非空时顺带返回 RGBA 像素（y 轴翻转后的最终图，便于做像素断言）
+    bool captureUiFrame(const std::string& path, int width, int height, std::vector<unsigned char>* rgbaOut = nullptr);
     // V1.4.3：启动预热（字体图集/驱动管线变体/渲染目标创建）与卡顿日志
     void warmup();
     void logHitchIfNeeded(double totalMs, double cpuMs, const UiContext& ctx);
