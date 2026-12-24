@@ -107,6 +107,10 @@ private:
     void buildOpenLots();
     void addBoundaryWall(const glm::vec3& center, const glm::vec3& size);
     void addFenceRun(const glm::vec3& center, float length, bool alongX, float height);
+    // V1.10.10：地图外圈实体边界（四个路口尽端的地界墙 + 铁门 + 警示板）
+    void buildPerimeter();
+    void addPerimeterWall(const glm::vec3& center, float length, bool alongX, float height);
+    void addGatePanel(const glm::vec3& center, bool alongX);
     void buildStreetFurniture();
     void buildCars();
     void buildSkyline();

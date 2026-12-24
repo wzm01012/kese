@@ -3665,6 +3665,28 @@ void testCityScene() {
     f.room.resolveCircle(edge, 0.35f);
     const bool edgeEnclosed = edge.x > -23.7f;
 
+    // V1.10.10：四个路口尽端都被实体地界墙堵住（从场外往里推，仍在场内）
+    bool mouthsClosed = true;
+    const glm::vec3 mouths[] = {{0.0f, 0.0f, 17.2f}, {0.0f, 0.0f, -17.2f}, {-24.2f, 0.0f, 0.0f}, {24.2f, 0.0f, 0.0f}};
+    for (const glm::vec3& p : mouths) {
+        glm::vec3 q = p;
+        f.room.resolveCircle(q, 0.35f);
+        if (q.z > 16.70f || q.z < -16.70f || q.x > 23.70f || q.x < -23.70f) mouthsClosed = false;
+    }
+    // 外圈连续：沿四条边每 1 m 取点，全部要被碰撞体挡住（堵掉细缝）
+    bool perimeterSeam = true;
+    for (float x = -23.9f; x <= 23.9f; x += 1.0f) {
+        if (!blocked(glm::vec3(x, 0.0f, 16.94f)) || !blocked(glm::vec3(x, 0.0f, -16.94f))) perimeterSeam = false;
+    }
+    for (float z = -16.9f; z <= 16.9f; z += 1.0f) {
+        if (!blocked(glm::vec3(-23.92f, 0.0f, z)) || !blocked(glm::vec3(23.92f, 0.0f, z))) perimeterSeam = false;
+    }
+    // 广场东西向通道（z≈12，从扩建区西端到小广场东端）整条畅通
+    bool plazaLaneClear = true;
+    for (float x = -18.4f; x <= -9.9f; x += 0.4f) {
+        if (blocked(glm::vec3(x, 0.0f, 12.0f))) plazaLaneClear = false;
+    }
+
     // 实跑 2 秒：玩家沿街能跑动（不卡住）且不出界；敌人正常刷出、不穿墙、不跑出场外
     f.game->debugStartRoom(0);
     GameInput sim;
@@ -3706,19 +3728,21 @@ void testCityScene() {
                     shops >= 2 && zebra == 4 && lamps >= 12 && cars >= 6 && trees >= 6 && bins >= 4 && themeOk &&
                     daylight && spawnWalkable && spawnsOk && clamped && pushedOut && shopPathClear &&
                     shopInnerOpen && shopRearSolid && lots == 4 && openArea >= 170.0f && lotsWalkable &&
-                    edgeEnclosed && runOk && enemiesOk && bannerOk && backToLab;
+                    edgeEnclosed && mouthsClosed && perimeterSeam && plazaLaneClear && runOk && enemiesOk &&
+                    bannerOk && backToLab;
     check("第一关：城市街区场景", ok,
           "静态件 %d / 碰撞盒 %d / 楼体 %d / 窗 %d / 可进入店铺 %d / 斑马线 %d / 路灯 %d / 车辆 %d / 行道树 %d / "
           "垃圾箱 %d；空地 %d 块 / 原楼体占地 %.1f ㎡；尺寸 %.0fx%.0f，出怪点 %d；天空亮度 %.2f 白天=%s；"
           "出生点可走=%s，出怪点均在马路=%s；越界夹回=%s，墙内推出=%s；店铺跑道畅通=%s，室内可站=%s，后墙实心=%s；"
-          "空地可走=%s，边缘围合=%s；2s 跑动 %.1fm 不出界=%s；敌人 %d 只均在界内且不穿墙=%s；"
-          "入口横幅含章名+难度=%s；切回第二关=%s",
+          "空地可走=%s，边缘围合=%s，四路口封口=%s，外圈无缝=%s，广场东西通道=%s；2s 跑动 %.1fm 不出界=%s；"
+          "敌人 %d 只均在界内且不穿墙=%s；入口横幅含章名+难度=%s；切回第二关=%s",
           pieces, solids, buildings, windows, shops, zebra, lamps, cars, trees, bins, lots,
           static_cast<double>(openArea), static_cast<double>(w), static_cast<double>(d), spawns,
           static_cast<double>(skyLum), daylight ? "是" : "否", spawnWalkable ? "是" : "否",
           spawnsOk ? "是" : "否", clamped ? "是" : "否", pushedOut ? "是" : "否", shopPathClear ? "是" : "否",
           shopInnerOpen ? "是" : "否", shopRearSolid ? "是" : "否", lotsWalkable ? "是" : "否",
-          edgeEnclosed ? "是" : "否", static_cast<double>(moved), runOk ? "是" : "否", aliveEnemies,
+          edgeEnclosed ? "是" : "否", mouthsClosed ? "是" : "否", perimeterSeam ? "是" : "否",
+          plazaLaneClear ? "是" : "否", static_cast<double>(moved), runOk ? "是" : "否", aliveEnemies,
           enemiesOk ? "是" : "否", bannerOk ? "是" : "否", backToLab ? "是" : "否");
 }
 

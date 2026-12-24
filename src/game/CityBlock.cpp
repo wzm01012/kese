@@ -142,6 +142,9 @@ void CityBlock::build(const GameParams& params) {
         addBox(glm::vec3((ax0 + ax1) * 0.5f, 1.9f, -15.9f), glm::vec3(ax1 - ax0, 3.8f, 0.45f), kWalkDark, true, 0.15f);
         addSolidBox(glm::vec3((ax0 + ax1) * 0.5f, 2.0f, -16.1f), glm::vec3(ax1 - ax0, 4.0f, 0.8f));
         addBox(glm::vec3((ax0 + ax1) * 0.5f, 3.9f, -12.4f), glm::vec3(ax1 - ax0, 0.25f, 8.6f), kMetalDark, false, 0.2f);
+        // V1.10.10：把巷底与地图北边界之间的细缝补实（视觉与碰撞都不留缝）
+        addBox(glm::vec3((ax0 + ax1) * 0.5f, 1.9f, -16.84f), glm::vec3(ax1 - ax0, 3.8f, 0.32f), kWalkDark, true, 0.15f);
+        addSolidBox(glm::vec3((ax0 + ax1) * 0.5f, 2.0f, -16.84f), glm::vec3(ax1 - ax0, 4.0f, 0.34f));
         // 巷子里的垃圾箱与管道
         addBox(glm::vec3(-15.5f, 0.75f, -14.6f), glm::vec3(1.15f, 1.0f, 1.7f), kMetal, true, 0.35f);
         addSolidBox(glm::vec3(-15.5f, 0.75f, -14.6f), glm::vec3(1.2f, 1.5f, 1.75f));
@@ -182,6 +185,7 @@ void CityBlock::build(const GameParams& params) {
     buildStreetFurniture();
     buildCars();
     buildSkyline();
+    buildPerimeter();
 }
 
 glm::vec3 CityBlock::spawn(int index) const {
@@ -771,19 +775,18 @@ void CityBlock::buildPlaza() {
         const float bx = x0 + 0.9f + static_cast<float>(i) * (x1 - x0 - 1.8f) / 3.0f;
         addCylinder(glm::vec3(bx, kWalkY + 0.30f, z0 + 0.22f), 0.26f, 0.60f, kStoneTrim, true, 0.2f);
     }
-    // 花池（可绕行掩体）
-    addBox(glm::vec3(x0 + 1.35f, kWalkY + 0.36f, cz + 1.1f), glm::vec3(2.0f, 0.72f, 1.15f), kStoneTrim, true, 0.2f);
-    addSolidBox(glm::vec3(x0 + 1.35f, kWalkY + 0.36f, cz + 1.1f), glm::vec3(2.0f, 0.72f, 1.15f));
-    addBox(glm::vec3(x0 + 1.35f, kWalkY + 0.80f, cz + 1.1f), glm::vec3(1.82f, 0.26f, 0.98f), kHedge, true, 0.1f);
+    // 花池（V1.10.10：从广场中央移到临街北缘，让东西向通行不再绕）
+    addBox(glm::vec3(x0 + 1.45f, kWalkY + 0.36f, z0 + 0.85f), glm::vec3(2.0f, 0.72f, 0.90f), kStoneTrim, true, 0.2f);
+    addSolidBox(glm::vec3(x0 + 1.45f, kWalkY + 0.36f, z0 + 0.85f), glm::vec3(2.0f, 0.72f, 0.90f));
+    addBox(glm::vec3(x0 + 1.45f, kWalkY + 0.80f, z0 + 0.85f), glm::vec3(1.82f, 0.26f, 0.76f), kHedge, true, 0.1f);
     for (int i = 0; i < 3; ++i) {
-        addSphere(glm::vec3(x0 + 0.85f + static_cast<float>(i) * 0.5f, kWalkY + 1.02f, cz + 1.1f),
+        addSphere(glm::vec3(x0 + 0.95f + static_cast<float>(i) * 0.5f, kWalkY + 1.02f, z0 + 0.85f),
                   glm::vec3(0.44f, 0.36f, 0.40f), glm::mix(kLeaf, kLeafLight, hash01(i, 7, 307)), false, 0.1f);
     }
-    // 广场树
-    addTree(glm::vec3(x1 - 1.1f, kWalkY, z1 - 2.0f), 131);
-    // 长椅 ×2
-    addBench(glm::vec3(x0 + 2.6f, kWalkY, z1 - 1.4f), 0.0f);
-    addBench(glm::vec3(x1 - 1.4f, kWalkY, cz - 1.7f), 90.0f);
+    // 广场树（靠东南角，避开中间通道）
+    addTree(glm::vec3(x1 - 0.9f, kWalkY, z1 - 1.0f), 131);
+    // 长椅 ×1（贴南侧楼墙；原来 2 张都挪走，中央通道留空）
+    addBench(glm::vec3(x0 + 1.0f, kWalkY, z1 - 0.8f), 0.0f);
     // 街角小型喷泉（水盘半透明 → 走透明队列）
     const glm::vec3 fc(x0 + 2.9f, kWalkY, z0 + 2.1f);
     addCylinder(glm::vec3(fc.x, fc.y + 0.21f, fc.z), 2.10f, 0.42f, kStoneTrim, true, 0.2f);
@@ -837,7 +840,7 @@ void CityBlock::buildOpenLots() {
         addBox(glm::vec3(-22.9f, 1.57f, -15.9f), glm::vec3(1.36f, 0.10f, 1.90f), kMetalDark, false, 0.3f);
         // 围墙（西 + 北），把地图边缘补齐
         addBoundaryWall(glm::vec3(x0 + 0.18f, 1.30f, -12.5f), glm::vec3(0.36f, 2.6f, 9.0f));
-        addBoundaryWall(glm::vec3((x0 + x1) * 0.5f - 0.2f, 1.30f, z0 + 0.18f), glm::vec3(4.4f, 2.6f, 0.36f));
+        addBoundaryWall(glm::vec3((x0 + x1) * 0.5f, 1.30f, z0 + 0.18f), glm::vec3(4.6f, 2.6f, 0.36f));
         // 停车场标识（蓝底白 P 牌）
         addBeam(glm::vec3(x1 - 0.45f, 0.10f, z1 - 0.55f), glm::vec3(x1 - 0.45f, 2.55f, z1 - 0.55f), 0.10f,
                 kMetalDark, false, 0.3f);
@@ -934,12 +937,13 @@ void CityBlock::buildOpenLots() {
         addFenceRun(glm::vec3((x0 + x1) * 0.5f, 0.0f, z1 - 0.06f), x1 - x0, true, 1.35f);
         addBox(glm::vec3((x0 + x1) * 0.5f, 0.62f, z1 - 0.24f), glm::vec3(x1 - x0 - 0.5f, 0.72f, 0.34f), kHedge,
                false, 0.08f);
-        addTree(glm::vec3(-17.4f, kWalkY, 10.2f), 223);
-        addTree(glm::vec3(-14.6f, kWalkY, 15.4f), 227);
-        addBench(glm::vec3(-15.0f, kWalkY, 9.4f), 180.0f);
-        addBench(glm::vec3(-18.0f, kWalkY, 14.0f), 90.0f);
-        // 广场小卖亭（实心小体块，绕得过去）
-        const glm::vec3 kio(-17.8f, kWalkY, 12.4f);
+        // V1.10.10：树 / 长椅 / 小卖亭全部靠边，中央留出东西向通道
+        addTree(glm::vec3(-18.2f, kWalkY, 9.6f), 223);
+        addTree(glm::vec3(-14.6f, kWalkY, 15.6f), 227);
+        addBench(glm::vec3(-13.9f, kWalkY, 9.0f), 180.0f);
+        addBench(glm::vec3(-18.3f, kWalkY, 16.1f), 180.0f);
+        // 广场小卖亭（实心小体块，挪到西南角贴围栏，不挡通道）
+        const glm::vec3 kio(-17.6f, kWalkY, 15.6f);
         addBox(glm::vec3(kio.x, kio.y + 1.20f, kio.z), glm::vec3(1.95f, 2.40f, 1.95f),
                glm::vec4(0.300f, 0.440f, 0.390f, 1.0f), true, 0.2f);
         addSolidBox(glm::vec3(kio.x, kio.y + 1.20f, kio.z), glm::vec3(2.0f, 2.4f, 2.0f));
@@ -993,6 +997,90 @@ void CityBlock::addFenceRun(const glm::vec3& center, float length, bool alongX, 
     }
     addSolidBox(glm::vec3(center.x, center.y + height * 0.5f, center.z),
                 alongX ? glm::vec3(length, height, 0.12f) : glm::vec3(0.12f, height, length));
+}
+
+// ============================================================================
+//  V1.10.10：地图外圈明显边界——四个路口尽端各一道地界墙（2.6 m 混凝土板墙 +
+//  砖砌墙垛 + 顶部连续橙色警示带 + 中央铁门 + 两侧警示牌），与东西/南北两侧的
+//  楼体、停车场围墙、广场铁栏首尾相接，整张图没有可钻的细缝
+// ============================================================================
+void CityBlock::buildPerimeter() {
+    // 南北尽端（南北大道 13.2 m + 两侧人行道各 2.7 m = 18.6 m）
+    addPerimeterWall(glm::vec3(0.0f, 1.30f, 16.82f), 18.6f, true, 2.6f);
+    addPerimeterWall(glm::vec3(0.0f, 1.30f, -16.82f), 18.6f, true, 2.6f);
+    // 东西尽端（东西街道 10.6 m + 两侧人行道各 2.7 m = 16.0 m）
+    addPerimeterWall(glm::vec3(-23.82f, 1.30f, 0.0f), 16.0f, false, 2.6f);
+    addPerimeterWall(glm::vec3(23.82f, 1.30f, 0.0f), 16.0f, false, 2.6f);
+    // 中央铁门（装饰，墙本身已是实心；用来一眼认出“此路不通”）
+    addGatePanel(glm::vec3(0.0f, 1.22f, 16.58f), true);
+    addGatePanel(glm::vec3(0.0f, 1.22f, -16.58f), true);
+    addGatePanel(glm::vec3(-23.58f, 1.22f, 0.0f), false);
+    addGatePanel(glm::vec3(23.58f, 1.22f, 0.0f), false);
+}
+
+void CityBlock::addPerimeterWall(const glm::vec3& center, float length, bool alongX, float height) {
+    const glm::vec4 conc(0.655f, 0.660f, 0.645f, 1.0f);
+    const glm::vec4 concDark(0.520f, 0.525f, 0.510f, 1.0f);
+    const glm::vec4 brick(0.455f, 0.345f, 0.300f, 1.0f);
+    const glm::vec4 warn(0.830f, 0.440f, 0.130f, 1.0f);
+    const glm::vec3 body = alongX ? glm::vec3(length, height, 0.34f) : glm::vec3(0.34f, height, length);
+    addBox(center, body, conc, true, 0.14f);
+    // 踢脚 / 压顶
+    addBox(glm::vec3(center.x, 0.26f, center.z),
+           alongX ? glm::vec3(length, 0.52f, 0.44f) : glm::vec3(0.44f, 0.52f, length), concDark, false, 0.12f);
+    addBox(glm::vec3(center.x, height + 0.07f, center.z),
+           alongX ? glm::vec3(length + 0.16f, 0.14f, 0.46f) : glm::vec3(0.46f, 0.14f, length + 0.16f), concDark,
+           false, 0.18f);
+    // 顶部连续橙色警示带：远看就是一条“到此为止”的线
+    addBox(glm::vec3(center.x, height - 0.26f, center.z),
+           alongX ? glm::vec3(length, 0.24f, 0.40f) : glm::vec3(0.40f, 0.24f, length), warn, false, 0.2f, 0.12f);
+    // 砖砌墙垛（含两端，间距约 3 m）
+    const int piers = std::max(1, static_cast<int>(length / 3.0f + 0.5f));
+    for (int i = 0; i <= piers; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(piers);
+        const float off = (t - 0.5f) * (length - 0.24f);
+        const glm::vec3 p = alongX ? glm::vec3(center.x + off, center.y, center.z)
+                                   : glm::vec3(center.x, center.y, center.z + off);
+        addBox(p, alongX ? glm::vec3(0.46f, height + 0.22f, 0.52f) : glm::vec3(0.52f, height + 0.22f, 0.46f), brick,
+               true, 0.14f);
+        addBox(glm::vec3(p.x, height + 0.24f, p.z),
+               alongX ? glm::vec3(0.54f, 0.10f, 0.60f) : glm::vec3(0.60f, 0.10f, 0.54f), concDark, false, 0.18f);
+    }
+    addSolidBox(center, body);
+}
+
+void CityBlock::addGatePanel(const glm::vec3& center, bool alongX) {
+    const glm::vec4 steel(0.235f, 0.255f, 0.275f, 1.0f);
+    const glm::vec4 steelDark(0.165f, 0.180f, 0.195f, 1.0f);
+    const glm::vec4 warn(0.870f, 0.480f, 0.135f, 1.0f);
+    const glm::vec4 plate(0.930f, 0.925f, 0.890f, 1.0f);
+    const float w = 3.60f;
+    const float h = 2.36f;
+    // 门扇 + 竖肋
+    addBox(center, alongX ? glm::vec3(w, h, 0.08f) : glm::vec3(0.08f, h, w), steel, false, 0.30f);
+    for (int i = -2; i <= 2; ++i) {
+        const float off = static_cast<float>(i) * 0.70f;
+        const glm::vec3 p = alongX ? glm::vec3(center.x + off, center.y, center.z)
+                                   : glm::vec3(center.x, center.y, center.z + off);
+        addBox(p, alongX ? glm::vec3(0.10f, h - 0.14f, 0.12f) : glm::vec3(0.12f, h - 0.14f, 0.10f), steelDark,
+               false, 0.30f);
+    }
+    // 两道橙色横带（昼夜都醒目）
+    for (int k = 0; k < 2; ++k) {
+        const float y = center.y + (k == 0 ? 0.42f : -0.16f);
+        addBox(glm::vec3(center.x, y, center.z),
+               alongX ? glm::vec3(w, 0.20f, 0.11f) : glm::vec3(0.11f, 0.20f, w), warn, false, 0.22f, 0.10f);
+    }
+    // 两侧警示牌
+    for (int s = -1; s <= 1; s += 2) {
+        const float off = static_cast<float>(s) * 2.55f;
+        const glm::vec3 p = alongX ? glm::vec3(center.x + off, center.y + 0.66f, center.z)
+                                   : glm::vec3(center.x, center.y + 0.66f, center.z + off);
+        addBox(p, alongX ? glm::vec3(0.66f, 0.66f, 0.10f) : glm::vec3(0.10f, 0.66f, 0.66f), warn, false, 0.22f,
+               0.12f);
+        addBox(alongX ? glm::vec3(p.x, p.y, p.z + 0.045f) : glm::vec3(p.x - 0.045f, p.y, p.z),
+               alongX ? glm::vec3(0.44f, 0.44f, 0.04f) : glm::vec3(0.04f, 0.44f, 0.44f), plate, false, 0.20f, 0.18f);
+    }
 }
 
 // ============================================================================

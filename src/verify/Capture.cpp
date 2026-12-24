@@ -158,7 +158,7 @@ bool App::exportMapShots(const std::string& outDir, int width, int height) {
 
     bool ok = true;
     // 俯瞰 / 布局图：整块街区 + 十字路口 + 四排楼体的相对位置
-    ok = shoot(makeCam(glm::vec3(0.5f, 46.0f, 3.0f), glm::vec3(0.0f, 0.0f, -0.5f), 64.0f), "city_top.png") && ok;
+    ok = shoot(makeCam(glm::vec3(0.5f, 53.0f, 3.0f), glm::vec3(0.0f, 0.0f, -0.5f), 64.0f), "city_top.png") && ok;
     // 街道实景：玩家出生点平视北望，能看到大道、斑马线、路灯与两侧楼体
     ok = shoot(makeCam(glm::vec3(0.0f, 1.62f, 15.2f), glm::vec3(0.4f, 3.4f, -14.0f), 62.0f), "city_ground.png") &&
          ok;
