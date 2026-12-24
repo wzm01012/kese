@@ -3581,6 +3581,92 @@ void testMarshScene() {
 //  72. 第一关场景（V1.10.8）：城市街区——路网 / 人行道与路缘 / 成排砖楼店铺 /
 //      路口斑马线 / 街灯车辆垃圾箱行道树 / 可走进去的店铺内部
 // ============================================================================
+// V1.10.11：第一关第十波 BOSS——无时间限制 / 冲撞前摇与伤害 / 远程 / 击杀即通关
+void testCityBoss() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugSetSpawning(false);
+    f.game->chooseLevel(0);
+    f.game->debugStartRoom(9);   // 第十波（最终 BOSS 波）
+    f.game->debugForceRoomEnd(); // 预算清零：本用例自己放 BOSS，不等刷怪计划
+
+    const bool bossWave = f.game->roomIsBoss();
+    const bool noLimit = f.game->waveNoTimeLimit() && f.game->waveTimeLimit() <= 0.0f;
+    const bool banner = std::strstr(f.game->bannerText(), "BOSS") != nullptr;
+
+    // —— ① 冲撞：立即进入前摇 → 冲撞位移 → 玩家掉血 → 硬直 ——
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 3.0f), 0.0f);
+    f.game->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, -4.0f), true);
+    const float bossMax = f.game->debugBossMaxHp();
+    const int bossCount = f.game->debugBossCount();
+    const float hp0 = f.game->player().hp;
+    const bool windSeen = f.game->debugBossWindingUp();
+    float bossZ0 = 0.0f;
+    for (const Enemy& e : f.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Boss) bossZ0 = e.pos.z;
+    }
+
+    GameInput gi;
+    bool dashSeen = false;
+    bool recoverSeen = false;
+    for (int i = 0; i < 150; ++i) {   // 2.5s：0.95s 前摇 + 0.42s 冲撞 + 0.85s 硬直
+        f.game->update(kDt, gi);
+        dashSeen = dashSeen || f.game->debugBossDashing();
+        recoverSeen = recoverSeen || f.game->debugBossRecovering();
+    }
+    float bossZ1 = 0.0f;
+    for (const Enemy& e : f.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Boss) bossZ1 = e.pos.z;
+    }
+    const float dashDist = std::abs(bossZ1 - bossZ0);
+    const bool hurt = f.game->player().hp < hp0;
+    const float hpAfterSlam = f.game->player().hp;
+
+    // —— ② 远程：玩家拉远，冷却清零后应能发出弹幕，且频率低于冲撞 ——
+    f.clearAndPlace(glm::vec3(0.0f, 0.0f, 10.0f), 0.0f);
+    f.game->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, -10.0f), false);
+    f.game->debugReadyVolley();
+    int maxBullets = 0;
+    for (int i = 0; i < 240; ++i) {   // 4s
+        f.game->update(kDt, gi);
+        maxBullets = std::max(maxBullets, f.game->debugBulletCount());
+    }
+
+    // —— ③ 无时间限制：BOSS 不死就一直在战斗态，不会加时/清场/判负 ——
+    for (int i = 0; i < 1800; ++i) {   // 30s
+        f.game->update(kDt, gi);
+    }
+    const bool stillBattle = f.game->wavePhase() == 0 && !f.game->waveOvertime() && !f.game->victory() &&
+                             f.game->debugBossCount() >= 1 && f.game->player().alive;
+    const bool overtimeAt30 = f.game->waveOvertime();
+    const bool victoryAt30 = f.game->victory();
+
+    // —— ④ 预期击杀时长：按 4 把 T1 武器的基准 DPS 折算（70% 有效输出，含走位 / 换弹）——
+    GameParams wp;
+    const float dpsSum = weaponDefAt(WeaponId::Rifle, 0, wp).baseDps + weaponDefAt(WeaponId::Pistol, 0, wp).baseDps +
+                         weaponDefAt(WeaponId::Shotgun, 0, wp).baseDps + weaponDefAt(WeaponId::Tesla, 0, wp).baseDps;
+    const float ttkSec = bossMax / std::max(dpsSum * 0.70f, 1.0f);
+    const bool ttkOk = ttkSec >= 30.0f && ttkSec <= 120.0f;
+
+    // —— ⑤ BOSS 死亡 → 立即通关结算 ——
+    f.game->debugKillBoss();
+    f.game->update(kDt, gi);
+    const bool winNow = f.game->victory();
+
+    const bool ok = bossWave && noLimit && banner && bossCount == 1 && bossMax > 8000.0f && windSeen && dashSeen &&
+                    recoverSeen && dashDist > 3.0f && hurt && maxBullets > 0 && stillBattle && ttkOk && winNow;
+    check("第一关 BOSS：无时限 / 冲撞 / 远程 / 击杀通关", ok,
+          "BOSS 波=%s，无时间限制=%s，登场横幅=%s；BOSS 数量 %d，血量 %.0f；前摇=%s，冲撞=%s（位移 %.1f m），"
+          "硬直=%s，撞伤掉血 %.0f→%.0f；远程弹幕峰值 %d 发；30s 后仍在战斗=%s（加时=%s，通关=%s）；"
+          "4×T1 基准 DPS %.0f → 预期击杀 %.0fs；击杀后立即通关=%s",
+          bossWave ? "是" : "否", noLimit ? "是" : "否", banner ? "是" : "否", bossCount,
+          static_cast<double>(bossMax), windSeen ? "是" : "否", dashSeen ? "是" : "否",
+          static_cast<double>(dashDist), recoverSeen ? "是" : "否", static_cast<double>(hp0),
+          static_cast<double>(hpAfterSlam), maxBullets, stillBattle ? "是" : "否",
+          overtimeAt30 ? "是" : "否", victoryAt30 ? "是" : "否", static_cast<double>(dpsSum * 0.70f),
+          static_cast<double>(ttkSec), winNow ? "是" : "否");
+}
+
 void testCityScene() {
     Fixture f;
     f.game->debugEnableRooms(true);
@@ -3651,7 +3737,7 @@ void testCityScene() {
     const bool shopInnerOpen = !blocked(glm::vec3(-11.75f, 0.0f, -9.6f));
     const bool shopRearSolid = blocked(glm::vec3(-11.75f, 0.0f, -13.0f));
 
-    // V1.10.9：拆楼腾出的 4 块空地必须真的能走（原楼体中心点不再被碰撞体占住），
+        // V1.10.9：拆楼腾出的 4 块空地必须真的能走（原楼体中心点不再被碰撞体占住），
     // 并且地图边缘用砖墙 / 铁栏补上，不会走出场地
     const int lots = c.openLotCount();
     const float openArea = c.openArea();
@@ -4498,6 +4584,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testCourtyardScene();
     testMarshScene();
     testCityScene();
+    testCityBoss();
     testWeaponAssets();
     testWeaponAssetMapping();
     testViewmodelPlan();

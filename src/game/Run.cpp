@@ -26,7 +26,7 @@ const EnemyArchetype& enemyArchetype(EnemyType type) {
 const std::vector<LevelDef>& levelDefs() {
     static const std::vector<LevelDef> kLevels = {
         {"第一关 · 街区十字路口", "简单难度 · 10 波 · 城市街区（大道 / 街道十字口，砖楼店铺与路灯车辆，敌人最弱、刷怪最慢）",
-         "简单", LevelTheme::City, 0.78f, 0.72f, 1.10f, 0.70f, 1.50f, 0.60f, 1.15f, 1, 0},
+         "简单", LevelTheme::City, 0.78f, 0.72f, 1.10f, 0.70f, 1.50f, 0.60f, 1.15f, 1, 0, "街区碾压者", 9000.0f, true},
         {"第二关 · 废弃实验区", "标准难度 · 10 波 · 暗色炼金实验室", "标准", LevelTheme::Lab, 1.00f, 1.00f, 1.00f,
          1.00f, 1.00f, 1.00f, 1.00f, 1, 0},
         {"第三关 · 阳光庭院", "高压难度 · 10 波 · 石砌庭院废墟（暖阳与藤蔓，敌人更硬、掉落更多）", "高压",

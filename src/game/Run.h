@@ -61,6 +61,10 @@ struct LevelDef {
     float timeMul = 1.0f;       // 每波限时倍率
     int startLevel = 1;         // 开局等级
     int startGoldBonus = 0;     // 开局额外货币
+    // V1.10.11：第十波 BOSS 的专属设定（bossHp<=0 时沿用敌人表默认血量）
+    const char* bossName = "熔炉之核";
+    float bossHp = 0.0f;        // 绝对血量（已按本关难度配平，不再叠 hpMul）
+    bool bossCharge = false;    // 是否会冲撞（带前摇 / 位移 / 硬直）
 };
 
 const std::vector<LevelDef>& levelDefs();

@@ -1312,6 +1312,60 @@ void Game::updateEnemies(float dt) {
 
         if (e.attackCd > 0.0f) e.attackCd = glm::max(0.0f, e.attackCd - dt);
 
+        // V1.10.11：第一关 BOSS 的冲撞状态机（前摇 → 冲撞 → 硬直）。
+        // 前摇期间原地不动并锁定方向（地面画出危险走廊，玩家可以侧移躲开）；
+        // 冲撞有位移与一次性撞击伤害（带击退）；撞完短暂硬直再恢复追击。
+        if (e.charger && e.stunTimer <= 0.0f) {
+            if (e.slamWind > 0.0f) {
+                e.slamWind = glm::max(0.0f, e.slamWind - dt);
+                e.pos.y = 0.0f;
+                if (e.slamWind <= 0.0f) {
+                    e.slamDash = 0.42f;
+                    e.slamHit = false;
+                    if (mAudio) mAudio->play(Sfx::Cannon, 0.55f);
+                }
+                continue;
+            }
+            if (e.slamDash > 0.0f) {
+                e.slamDash -= dt;
+                const float step = 15.5f * dt;
+                const glm::vec3 before = e.pos;
+                e.pos += e.slamDir * step;
+                mRoom.resolveCircle(e.pos, e.radius);
+                if (glm::length(e.pos - before) < step * 0.4f) e.slamDash = 0.0f;   // 撞墙提前结束
+                e.pos.y = 0.0f;
+                glm::vec3 d2p = mPlayer.pos - e.pos;
+                d2p.y = 0.0f;
+                if (!e.slamHit && glm::length(d2p) < e.radius + 0.95f) {
+                    e.slamHit = true;
+                    damagePlayer(e.damage * 2.0f);
+                    mPlayer.pos += e.slamDir * 2.0f;   // 撞飞位移
+                    mRoom.resolveCircle(mPlayer.pos, 0.35f);
+                    setNotice("被 BOSS 撞飞！", 1.2f);
+                }
+                if (e.slamDash <= 0.0f) {
+                    e.slamRecover = 0.85f;
+                    e.slamCd = 5.2f;
+                }
+                continue;
+            }
+            if (e.slamRecover > 0.0f) {
+                e.slamRecover = glm::max(0.0f, e.slamRecover - dt);
+                e.pos.y = 0.0f;
+                if (e.slamRecover <= 0.0f) e.slamCd = glm::max(e.slamCd, 1.6f);
+                continue;
+            }
+            e.slamCd = glm::max(0.0f, e.slamCd - dt);
+            // 起手条件：冷却好、不在放弹、距离适中、有视线
+            if (e.slamCd <= 0.0f && e.volleyCharge <= 0.0f && distXZ >= 2.2f && distXZ <= 18.0f &&
+                mRoom.lineOfSight(enemyEye(e), playerEye)) {
+                e.slamWind = 0.95f;
+                e.slamWindMax = 0.95f;
+                e.slamDir = dir;   // 前摇开始即锁定方向（预警走廊 = 实际冲撞路线）
+                continue;
+            }
+        }
+
         // V1.7 弹幕反击：精英 / Boss 蓄力后发射（精英瞄准扇形；Boss 瞄准扇形与环形交替）。
         // 蓄力期间停步，配合地面警示环，让玩家能读出来并走位。
         // V1.10.5：黄色普通远程怪（狙击体）也走同一套「蓄力 → 发射可见弹丸」。
@@ -1343,6 +1397,11 @@ void Game::updateEnemies(float dt) {
                         }
                     }
                     canStart = chargingSnipers < mAttackersCap;
+                }
+                if (canStart && e.charger) {
+                    // V1.10.11：冲撞优先——冲撞前摇 / 冲撞 / 硬直中，或 1.2s 内要冲撞时不放远程，
+                    // 两种攻击不叠在一起压死玩家
+                    canStart = e.slamCd > 1.2f;
                 }
                 if (canStart) {
                     e.volleyChargeMax = sniper
@@ -1534,7 +1593,7 @@ void Game::fireVolley(Enemy& enemy) {
     }
 
     if (enemy.type == EnemyType::Boss) {
-        enemy.volleyCd = mParams.bossVolleyCd;
+        enemy.volleyCd = enemy.charger ? mParams.bossVolleyCd * 3.2f : mParams.bossVolleyCd;
         if (pattern % 3 == 2) {
             // 环形弹幕：等角 16 发，速度较慢，给走位留窗口
             // 环半径至少覆盖自身身体，否则一圈弹丸会卡在躯体里看不见
@@ -1953,8 +2012,10 @@ void Game::startRoom(int index) {
     mSpawnTimer = 0.0f;
     mBatchRemaining = 0;
     // V1.6：每波独立倒计时；精英 / 首领波在数据表里给更长的 duration
+    // V1.10.11：第十波（最终 BOSS）取消时间限制——界面不显示剩余时间，击杀 BOSS 即通关
     mPhase = WavePhase::Battle;
-    mWaveLimit = std::max(node.duration, 1.0f);
+    const bool finalBoss = node.boss && !node.elite;
+    mWaveLimit = finalBoss ? 0.0f : std::max(node.duration, 1.0f);
     mWaveTimer = mWaveLimit;
     mSettleTimer = 0.0f;
     mOvertime = false;
@@ -2005,9 +2066,15 @@ void Game::startRoom(int index) {
 
     char buf[220];
     // V1.10.8：波次横幅带上章名 + 难度，进关第一眼就能看清自己在哪一关、什么难度
-    std::snprintf(buf, sizeof(buf), "%s · %s难度 · 第 %d/%d 波 · %s · 限时 %d 秒", levelName(),
-                  currentLevel().difficulty, mRoomIndex + 1, roomNodeCount(), node.name,
-                  static_cast<int>(mWaveLimit));
+    // V1.10.11：第十波 BOSS 战写明「无时间限制 · 击败 BOSS 通关」
+    if (finalBoss) {
+        std::snprintf(buf, sizeof(buf), "%s · %s难度 · 第 %d/%d 波 · %s · BOSS 战 · 无时间限制", levelName(),
+                      currentLevel().difficulty, mRoomIndex + 1, roomNodeCount(), node.name);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%s · %s难度 · 第 %d/%d 波 · %s · 限时 %d 秒", levelName(),
+                      currentLevel().difficulty, mRoomIndex + 1, roomNodeCount(), node.name,
+                      static_cast<int>(mWaveLimit));
+    }
     setBanner(buf, mParams.spawnBannerTime);
 }
 
@@ -2083,8 +2150,83 @@ void Game::spawnPendingBoss() {
     if (mAudio) mAudio->play(Sfx::Cannon, 0.7f);
 }
 
-void Game::spawnBatch(bool wholeBatch) {
-    if (!mSpawningEnabled) return;
+// V1.10.11：本关 BOSS 名称（血条 / 横幅），关卡没配就用默认名
+const char* Game::bossDisplayName() const {
+    const LevelDef& lv = currentLevel();
+    if (lv.bossName != nullptr && lv.bossName[0] != '\0') return lv.bossName;
+    return "熔炉之核";
+}
+
+// V1.10.11：验证 / 截图用——在指定位置刷一只 BOSS（可选立即进入冲撞前摇）
+void Game::debugSpawnBossAt(const glm::vec3& pos, bool windup) {
+    spawnEnemyAt(EnemyType::Boss, pos, false, false);
+    for (Enemy& e : mEnemies) {
+        if (!e.alive || e.type != EnemyType::Boss) continue;
+        if (!windup) break;
+        glm::vec3 d = mPlayer.pos - e.pos;
+        d.y = 0.0f;
+        const float len = glm::length(d);
+        e.slamDir = (len > 1.0e-4f) ? d / len : glm::vec3(0.0f, 0.0f, -1.0f);
+        e.slamWind = 0.45f;   // 直接停在“预警已过半”的可读状态（验证 / 截图用）
+        e.slamWindMax = 0.95f;
+        break;
+    }
+}
+
+void Game::debugKillBoss() {
+    for (Enemy& e : mEnemies) {
+        if (!e.alive || e.type != EnemyType::Boss) continue;
+        e.hp = 0.0f;
+        e.alive = false;
+        e.state = Enemy::State::Dead;
+        e.deathTime = mElapsed;
+    }
+}
+
+int Game::debugBossCount() const {
+    int n = 0;
+    for (const Enemy& e : mEnemies) {
+        if (e.alive && e.type == EnemyType::Boss) ++n;
+    }
+    return n;
+}
+
+float Game::debugBossHp() const {
+    for (const Enemy& e : mEnemies) {
+        if (e.alive && e.type == EnemyType::Boss) return e.hp;
+    }
+    return 0.0f;
+}
+
+float Game::debugBossMaxHp() const {
+    for (const Enemy& e : mEnemies) {
+        if (e.alive && e.type == EnemyType::Boss) return e.maxHp;
+    }
+    return 0.0f;
+}
+
+bool Game::debugBossWindingUp() const {
+    for (const Enemy& e : mEnemies) {
+        if (e.alive && e.type == EnemyType::Boss && e.slamWind > 0.0f) return true;
+    }
+    return false;
+}
+
+bool Game::debugBossDashing() const {
+    for (const Enemy& e : mEnemies) {
+        if (e.alive && e.type == EnemyType::Boss && e.slamDash > 0.0f) return true;
+    }
+    return false;
+}
+
+bool Game::debugBossRecovering() const {
+    for (const Enemy& e : mEnemies) {
+        if (e.alive && e.type == EnemyType::Boss && e.slamRecover > 0.0f) return true;
+    }
+    return false;
+}
+
+void Game::spawnBatch(bool wholeBatch) {    if (!mSpawningEnabled) return;
     // V1.10.8：批次 / 间隔 / 预算都读按关卡难度缩放后的副本
     const RoomNode& node = mNodeScaled;
     if (mSpawnBudget <= 0) return;
@@ -2163,9 +2305,15 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     // V1.8 关卡倍率：第二关（阳光庭院）敌人更硬更疼、掉落更多；第一关全部 ×1
     const LevelDef& level = currentLevel();
     // V1.5：层末 Boss 是「中途首领」，血量按层缩放（最终熔炉之核仍是 30000）
-    e.maxHp = midBoss ? a.hp * 0.08f * static_cast<float>(mZone + 1)
-                      : (boss ? a.hp : a.hp * z.hpMul * waveHp);
-    e.maxHp *= level.hpMul;
+    // V1.10.11：关卡可给最终 BOSS 单独配血（第一关简单档 = 9000，绝对血量，不再叠 hpMul）
+    const bool hasCustomBossHp = boss && !midBoss && level.bossHp > 0.0f;
+    if (hasCustomBossHp) {
+        e.maxHp = level.bossHp;
+    } else {
+        e.maxHp = midBoss ? a.hp * 0.08f * static_cast<float>(mZone + 1)
+                          : (boss ? a.hp : a.hp * z.hpMul * waveHp);
+        e.maxHp *= level.hpMul;
+    }
     e.hp = e.maxHp;
     e.damage = a.damage * z.dmgMul * waveDmg * level.dmgMul;
     e.speed = a.speed * waveSpeed;
@@ -2182,8 +2330,20 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     // V1.10.0：正式刷怪先进预警期（地面红叉），预警结束才动起来；调试假人立即在场
     e.spawnAnim = waveScale ? -spawnWarnSeconds() : 0.0f;
     e.slot = static_cast<int>(mEnemies.size());
+    // V1.10.11：本关 BOSS 的冲撞行为开关
+    e.charger = boss && !midBoss && level.bossCharge;
+    e.slamCd = 3.2f;
     mRoom.resolveCircle(e.pos, e.radius);
     mEnemies.push_back(e);
+
+    // V1.10.11：BOSS 登场提醒（横幅 + 音效），第十波进场第一眼就能看到
+    if (boss && !midBoss) {
+        char bossBuf[160];
+        std::snprintf(bossBuf, sizeof(bossBuf), "BOSS 登场：%s · 击败即通关", bossDisplayName());
+        setBanner(bossBuf, 4.5f);
+        setNotice("BOSS 战：不定期冲撞（看地面预警）· 偶尔远程", 4.0f);
+        if (mAudio) mAudio->play(Sfx::Cannon, 0.9f);
+    }
 }
 
 // V1.6 波次收尾（Brotato 节奏）：
@@ -2825,16 +2985,19 @@ void Game::updateRoom(float dt) {
     }
 
     // V1.6：波次倒计时。到点先清普通怪；精英/首领没死就进入加时（HUD 显示“加时”）
-    mWaveTimer = std::max(0.0f, mWaveTimer - dt);
-    if (mWaveTimer <= 0.0f && !mOvertime) {
-        mOvertime = true;
-        if (mBossPending) spawnPendingBoss();
-        mSpawnBudget = 0;
-        mBatchRemaining = 0;
-        wipeNormalEnemies();
-        if (specialEnemiesAlive() > 0) {
-            setNotice("时间到：击败精英/首领后结算", 2.6f);
-            if (mAudio) mAudio->play(Sfx::Cannon, 0.5f);
+    // V1.10.11：第十波 BOSS 战没有时间限制（mWaveLimit<=0），这里整段跳过，不会判负/清怪
+    if (mWaveLimit > 0.0f) {
+        mWaveTimer = std::max(0.0f, mWaveTimer - dt);
+        if (mWaveTimer <= 0.0f && !mOvertime) {
+            mOvertime = true;
+            if (mBossPending) spawnPendingBoss();
+            mSpawnBudget = 0;
+            mBatchRemaining = 0;
+            wipeNormalEnemies();
+            if (specialEnemiesAlive() > 0) {
+                setNotice("时间到：击败精英/首领后结算", 2.6f);
+                if (mAudio) mAudio->play(Sfx::Cannon, 0.5f);
+            }
         }
     }
 
@@ -2861,7 +3024,7 @@ void Game::updateRoom(float dt) {
         return;
     }
 
-    endWave(mWaveTimer <= 0.0f);
+    endWave(mWaveLimit > 0.0f && mWaveTimer <= 0.0f);
 }
 
 // ============================================================================
@@ -3244,6 +3407,45 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                     out.transparent.push_back(mark);
                 }
                 continue;
+            }
+            // V1.10.11：冲撞前摇预警——脚下光圈 + 前方危险走廊，越接近起冲越亮
+            if (e.charger && e.slamWind > 0.0f) {
+                const float prog = 1.0f - e.slamWind / glm::max(e.slamWindMax, 0.01f);
+                const float pulse = 0.65f + 0.35f * std::sin(mElapsed * 22.0f);
+                RenderObject zone;
+                zone.mesh = &prims::cylinder();
+                zone.color = glm::vec4(1.0f, 0.30f, 0.14f, 0.18f + 0.14f * prog);
+                zone.alpha = zone.color.a;
+                zone.emissive = 1.0f;
+                zone.castShadow = false;
+                const float r = 2.2f + 1.2f * prog;
+                zone.model =
+                    boxMatrix(glm::vec3(e.pos.x, 0.26f, e.pos.z), glm::vec3(r * 2.0f, 0.02f, r * 2.0f));
+                out.transparent.push_back(zone);
+
+                RenderObject lane;
+                lane.mesh = &prims::cube();
+                lane.color = glm::vec4(1.0f, 0.42f, 0.12f, 0.16f + 0.22f * prog * pulse);
+                lane.alpha = lane.color.a;
+                lane.emissive = 1.1f;
+                lane.castShadow = false;
+                const float len = 9.0f;
+                glm::mat4 lm = glm::translate(glm::mat4(1.0f),
+                                              e.pos + e.slamDir * (len * 0.5f) + glm::vec3(0.0f, 0.26f, 0.0f));
+                lm = glm::rotate(lm, std::atan2(e.slamDir.x, e.slamDir.z), glm::vec3(0.0f, 1.0f, 0.0f));
+                lm = glm::scale(lm, glm::vec3(2.6f, 0.02f, len));
+                lane.model = lm;
+                out.transparent.push_back(lane);
+
+                // 前摇边缘：BOSS 脚下亮环（一眼看出“它要冲了”）
+                RenderObject ring;
+                ring.mesh = &prims::torus();
+                ring.color = glm::vec4(1.0f, 0.52f, 0.16f, 0.55f + 0.30f * prog * pulse);
+                ring.alpha = ring.color.a;
+                ring.emissive = 1.4f;
+                ring.castShadow = false;
+                ring.model = boxMatrix(glm::vec3(e.pos.x, 0.27f, e.pos.z), glm::vec3(r * 2.0f, 1.6f, r * 2.0f));
+                out.transparent.push_back(ring);
             }
             const float windupT = (e.state == Enemy::State::Windup)
                                       ? glm::clamp(e.stateTime / glm::max(mParams.enemyWindup, 0.01f), 0.0f, 1.0f)

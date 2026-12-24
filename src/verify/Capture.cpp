@@ -177,6 +177,16 @@ bool App::exportMapShots(const std::string& outDir, int width, int height) {
     mGame->beginStartupSelect();
     ok = captureUiFrame(outDir + "/city_select.png", uiW, uiH) && ok;
 
+    // V1.10.11：第十波 BOSS 战——顶部独立血条 + 冲撞前摇（地面危险走廊）
+    mGame->closeLevelSelect();
+    mGame->chooseLevel(0);
+    mGame->debugStartRoom(9);
+    mGame->debugForceRoomEnd();
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 8.0f), 0.0f);
+    mGame->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, -2.0f), true);
+    ok = captureUiFrame(outDir + "/city_boss.png", uiW, uiH) && ok;
+
     mGame->chooseLevel(savedLevel);   // 恢复原关卡，避免影响后续逻辑
     logInfo("地图跑图截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
     return ok;

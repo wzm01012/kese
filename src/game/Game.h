@@ -123,6 +123,15 @@ struct Enemy {
     float volleyCharge = 0.0f;   // >0 蓄力中（可读前摇，蓄满发射）
     float volleyChargeMax = 0.0f;// 本次蓄力总时长（渲染进度用）
     int volleyPattern = 0;       // 已发射次数（Boss 用来轮换弹幕形态）
+    // —— V1.10.11 第一关 BOSS 冲撞（前摇 → 冲撞 → 硬直）——
+    bool charger = false;        // 本关 BOSS 是否带冲撞
+    float slamCd = 0.0f;         // 距离下次冲撞
+    float slamWind = 0.0f;       // >0 前摇倒计时（地面预警）
+    float slamWindMax = 0.0f;    // 本次前摇总时长（渲染进度）
+    float slamDash = 0.0f;       // >0 冲撞剩余时间
+    float slamRecover = 0.0f;    // >0 撞完硬直
+    glm::vec3 slamDir{0.0f, 0.0f, -1.0f};  // 冲撞方向（前摇结束时锁定）
+    bool slamHit = false;        // 本次冲撞是否已撞到玩家
 };
 
 struct ShotRecord {
@@ -351,6 +360,9 @@ public:
     bool roomIsElite() const;
     bool roomIsBoss() const;    // 最终首领房（非精英房 + boss）
     bool roomHasBoss() const;   // 本波是否会出现 Boss（含层末 Boss）
+    // V1.10.11：本关 BOSS 名称（首领血条 / 登场横幅）与「本波无时间限制」
+    const char* bossDisplayName() const;
+    bool waveNoTimeLimit() const { return mWaveLimit <= 0.0f; }
     int enemiesAlive() const;
     // 本波刷怪预算（含精英/首领）；spawnRemaining = 还没刷出来的
     int enemiesTotal() const { return mWaveTotal; }
@@ -482,6 +494,15 @@ public:
     int debugVolleyShots() const { return mVolleyShots; }
     // 测试用：精英 / Boss 弹幕冷却清零，下一次蓄力立即开始
     void debugReadyVolley();
+    // —— V1.10.11 第一关 BOSS 验证 / 截图 ——
+    void debugSpawnBossAt(const glm::vec3& pos, bool windup);
+    void debugKillBoss();
+    int debugBossCount() const;
+    float debugBossHp() const;
+    float debugBossMaxHp() const;
+    bool debugBossWindingUp() const;
+    bool debugBossDashing() const;
+    bool debugBossRecovering() const;
     void debugClearBullets() { mBullets.clear(); }
     int debugDamageNumbersAlive() const;
     int debugDamageNumberCap() const { return mDamageNumberMax; }

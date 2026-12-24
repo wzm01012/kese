@@ -396,6 +396,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         textCentered(dl, ImVec2(center.x, 24.0f), IM_COL32(235, 240, 245, 245), buf);
 
         const float limit = std::max(game.waveTimeLimit(), 1.0f);
+        const bool noTime = game.waveNoTimeLimit();
         const int alive = game.enemiesAlive();
         const int limitSec = static_cast<int>(limit);
         if (game.wavePhase() != 0) {
@@ -403,6 +404,12 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                           game.waveXpEarned(), game.waveGoldEarned());
         } else if (game.waveOvertime()) {
             std::snprintf(buf, sizeof(buf), "加时 · 击败精英/首领后结算 · 同屏 %d", alive);
+        } else if (noTime && game.pendingLevelUps() > 0) {
+            std::snprintf(buf, sizeof(buf), "击杀 %d · 同屏 %d/%d · BOSS 战无时间限制 · 待升级 ×%d", game.waveKills(),
+                          alive, game.spawnCap(), game.pendingLevelUps());
+        } else if (noTime) {
+            std::snprintf(buf, sizeof(buf), "击杀 %d · 同屏 %d/%d · BOSS 战无时间限制 · 击杀 BOSS 通关",
+                          game.waveKills(), alive, game.spawnCap());
         } else if (game.pendingLevelUps() > 0) {
             std::snprintf(buf, sizeof(buf), "击杀 %d · 同屏 %d/%d · 限时 %02d:%02d · 待升级 ×%d", game.waveKills(), alive,
                           game.spawnCap(), limitSec / 60, limitSec % 60, game.pendingLevelUps());
@@ -432,7 +439,8 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.70f, ImVec2(ca.x + 43.0f, ca.y + 13.0f),
                     IM_COL32(255, 228, 142, 255), gold);
 
-        // 本波剩余时间
+        // 本波剩余时间（V1.10.11：第十波 BOSS 战无时间限制，整块不显示）
+        if (game.waveTimeLimit() > 0.0f) {
         const ImVec2 ta(lay.timerPill.x, lay.timerPill.y);
         const ImVec2 tb(lay.timerPill.right(), lay.timerPill.bottom());
         const float left = std::max(game.waveTimeLeft(), 0.0f);
@@ -472,6 +480,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                               overtime ? IM_COL32(255, 170, 90, 240)
                                        : (urgent ? IM_COL32(255, 92, 80, 240) : IM_COL32(120, 205, 245, 235)),
                               2.0f);
+        }
         }
     }
 
@@ -1558,7 +1567,7 @@ void Ui::drawBossBar(Game& game, const ImVec2& screen) {
     char label[96];
     const int bossStage = std::clamp(static_cast<int>(std::ceil(ratio * 3.0f)), 1, 3);
     std::snprintf(label, sizeof(label), "%s · 阶段 %d/3 · %.0f%%",
-                  game.roomIsBoss() ? "熔炉之核" : "层末首领", bossStage,
+                  game.roomIsBoss() ? game.bossDisplayName() : "层末首领", bossStage,
                   static_cast<double>(ratio * 100.0f));
     const ImVec2 sz = ImGui::CalcTextSize(label);
     textWithShadow(dl, ImVec2(screen.x * 0.5f - sz.x * 0.5f, y0 - 24.0f), IM_COL32(250, 220, 180, 240), label);
