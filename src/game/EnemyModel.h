@@ -50,8 +50,8 @@ struct EnemyPalette {
 const EnemyModel& enemyModelTemplate(EnemyType type, LevelTheme theme);
 
 // V1.10.17：精英 · 守卫者（导入的 CC0 巨躯模型）外挂装饰件——与导入模型同一套局部单位
-// （高 ≈3.44、正面 +Z），渲染时共用本体的变换矩阵；按关卡主题换色，全部落在本体包围盒内
-// （碰撞半径与命中胶囊口径不变）。
+// （V1.10.19 起本体是 Quaternius 巨人，归一化身高 1.0、正面 +Z），渲染时共用本体的变换矩阵；
+// 按关卡主题换色，非武器件全部落在本体包围盒内（命中胶囊按本体半宽 + 装饰外缘重算）。
 const EnemyModel& eliteDecorationOverlay(LevelTheme theme);
 
 EnemyPalette enemyPalette(EnemyType type, LevelTheme theme);

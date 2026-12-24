@@ -1,24 +1,32 @@
 精英「守卫者」本体模型 —— elite.obj / elite_texture.png
 
-来源：OpenGameArt.org 条目 “Cartoon Medieval Knight”
-  条目页：https://opengameart.org/content/cartoon-medieval-knight
-  作者：Lucian Pavel（OpenGameArt 用户名，2017-09-01 发布）
+来源：Poly Pizza 模型页 “Giant”（Quaternius 出品）
+  模型页：https://poly.pizza/m/BldaiPtyJa
+  直链（页面内 modelviewer 的 src）：https://static.poly.pizza/260aff73-1409-4a45-9746-b078229d8cf3.glb
+  作者：Quaternius（https://quaternius.com）
   许可证：CC0 1.0 Universal（Public Domain Dedication）
-    条目页 “License(s): CC0”；版权说明原文：
-    “Not Neccesary, but if you want to credit, credit with my opengameart name”
+    页面标注结构化字段 “Licence”: “CC0 1.0”；条目页标题 “Giant - Free Model By Quaternius”
     许可全文：https://creativecommons.org/publicdomain/zero/1.0/
-  下载文件：https://opengameart.org/sites/default/files/Cartoon%20Medieval%20Knight.zip
-    （2,071,874 字节；内含 Knight.fbx 189,900 B / Knight.png 887,268 B / Knight.blend）
-  原始格式：二进制 FBX 7.4（Blender 2.78 导出，Z 轴向上）
+  格式：原始 FBX（页面 “Type”: “FBX”），Poly Pizza 提供 GLB 下载；本次下载 .glb（2026-12-24）
+  原始文件：260aff73-1409-4a45-9746-b078229d8cf3.glb（245,620 字节，含 7 段动画：
+    EnemyArmature|Attack / Death / HitRecieve / Idle / Jump / Run / Walk，1 个蒙皮）
+  贴图：GLB 内 images[0] “Atlas.png”（32×32 PNG，3,567 字节，Quaternius 整包共用的调色板图集）
+
+为什么换这只：玩家要求精英与近战僵尸（同为 Quaternius 的低模怪物）同系列，且要「高大、厚重、
+有压迫感」。Quaternius 在 Poly Pizza 上的 CC0 角色里，带原生贴图的高大只只：巨人（本文件）、
+带甲骷髅（细长骨架）、拿斧骷髅（双臂横张、包围盒比身高还宽）；只有巨人在体型与体重上撑得起
+「守卫者」的 4.60 m 设定，甲片/头冠/披风等由引擎内 31 件装饰叠加补足（见 docs/ASSETS.md 1.4）。
 
 本仓库内的改动（CC0 允许任意修改，此处如实记录）：
-  1. 用 tools/import_fbx.py 解析 FBX 的 Geometry（1348 顶点 / 5408 多边形顶点 / 1143 UV），
-     三角化后导出为 OBJ（1910 顶点 / 2536 三角），Z-up 转 Y-up：(x,y,z) → (x,z,-y)，不镜像。
-  2. 原模型是 T 姿，导出的手臂绕肩关节整体下压 62°（--bend-arms 62），让站姿自然；
-     肩部接缝由精英装饰件的肩甲盖住。
-  3. 归一化到身高 1.0、脚底 y=0、x/z 居中（--height 1.0），运行时按敌人定义放大到 4.60 m。
-  4. 贴图 Knight.png 原样复制为 elite_texture.png（1024×1024 RGBA），未改色、未缩放、未重压缩。
+  1. 用 tools/import_glb.py 离线解析 GLB：把 “Idle” 动画第 0 帧烘焙到顶点（静态姿势，
+     不做运行时骨骼动画），导出为 OBJ（3,158 顶点 / 3,812 三角）。
+  2. 归一化到身高 1.0、脚底 y=0、x/z 居中（`--height 1.0`），运行时按敌人定义放大到 4.60 m。
+  3. UV **不翻转**（`--no-uv-flip`）：这只模型由 FBX 转出，UV 已是左下原点（与工程 GL 采样一致）；
+     按默认翻 V 会采到图集里的空白像素，整只变白 —— 实测后改用原样导入。
+  4. 贴图 images[0] 原样导出为 elite_texture.png（32×32，3,567 字节），未改色、未缩放、
+     未重压缩，也没有替换成引擎调色板。
   5. 未重拓扑，未修改原作者的授权说明。
 
-渲染约定：模型本地正面 +Z（导出后实测），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180；
+渲染约定：模型本地正面 +Z（导入后实测），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180；
 朝向玩家由 Enemy::yawDeg 的平滑转向（限速 + 4° 死区）负责。
+贴图 32×32 ≤ 64 px，沿用贴图上传的最近邻过滤（避免相邻色块糊在一起）。

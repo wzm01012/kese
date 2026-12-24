@@ -30,13 +30,13 @@ bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCou
 // 精英宽肩、首领最巨型；四关只换配色，模型本身共用。
 // V1.10.16：突袭体换成网上下载、自带贴图的 Quaternius 僵尸（CC0，GLB 由 tools/import_glb.py 转 OBJ），
 // 贴图是全彩图集（512×512），其余五类仍是 OGA 包的 3–6×1 调色板贴图。
-// V1.10.18：精英「守卫者」也换成下载的 CC0 全彩贴图骑士（OpenGameArt，FBX 由 tools/import_fbx.py 转 OBJ）。
+// V1.10.19：精英「守卫者」换成同系列的 Quaternius 巨人（Poly Pizza，CC0，原生 32×32 图集，GLB 由 tools/import_glb.py 转 OBJ）。
 const EnemyAssetDef kEnemyAssets[6] = {
     {"grunt", "grunt.obj", "grunt_texture.png", 2.05f, 180.0f},     // 突袭体（近战，大头僵尸）
     {"shooter", "shooter.obj", "shooter_palette.png", 2.80f, 180.0f}, // 狙击体（远程）
     {"bomber", "bomber.obj", "bomber_palette.png", 1.65f, 180.0f},   // 自爆体
     {"shield", "shield.obj", "shield_palette.png", 2.03f, 180.0f},   // 盾卫
-    {"elite", "elite.obj", "elite_texture.png", 2.30f, 180.0f},     // 守卫者（精英，重甲骑士）
+    {"elite", "elite.obj", "elite_texture.png", 2.30f, 180.0f},     // 守卫者（精英，Quaternius 巨人）
     {"boss", "boss.obj", "boss_palette.png", 2.16f, 180.0f},       // 熔炉之核（首领）
 };
 

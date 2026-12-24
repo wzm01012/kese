@@ -4086,8 +4086,8 @@ void testEnemyAssets() {
         if (!loadObjModel(root + "/assets/enemies/" + def.model, model, &err)) continue;
         ++loaded;
         triangles += model.triangleCount;
-        // V1.10.16：突袭体换成网上下载的高模（≈7.8k 三角）；V1.10.18：精英换成下载的重甲骑士（≈2.5k）
-        const int triLimit = (i == 0) ? 8000 : ((i == 4) ? 3200 : 2600);
+        // V1.10.16：突袭体换成网上下载的高模（≈7.8k 三角）；V1.10.19：精英换成 Quaternius 巨人（≈3.8k）
+        const int triLimit = (i == 0) ? 8000 : ((i == 4) ? 4800 : 2600);
         if (model.triangleCount < 100 || model.triangleCount > triLimit) budgetOk = false;
         const glm::vec3 sz = model.size();
         // 站立模型：高度 1–8 个源单位，水平尺寸不超过身高的 2 倍（排除横躺 / 畸形资产）
@@ -4113,23 +4113,41 @@ void testEnemyAssets() {
         }
         std::sort(uvKeys.begin(), uvKeys.end());
         const int uniqueUv = static_cast<int>(std::unique(uvKeys.begin(), uvKeys.end()) - uvKeys.begin());
-        const bool fullColor = (i == 0 || i == 4);
+        const bool inUnitUv = uMin >= -0.01f && uMax <= 1.01f && vMin >= -0.01f && vMax <= 1.01f;
+        const bool fullColor = (i == 0);
         if (totalVerts <= 0) {
             uvOk = false;
         } else if (i == 4) {
-            if (uniqueUv < 200 || uMax - uMin < 0.5f || vMax - vMin < 0.5f) uvOk = false;
+            // V1.10.19：精英是 Quaternius「Giant」，UV 落在它原生的 32×32 调色板图集上
+            //（整包共用一张图集）。只查「UV 在图集内 + 至少取到 3 个不同纹素」，不要求铺满。
+            if (uniqueUv < 3 || !inUnitUv) uvOk = false;
         } else if (uvVerts * 100 < totalVerts * 95) {
             uvOk = false;
         }
         // 敌人贴图必须存在且能被 stb_image 解码：
-        // OGA 四类是 3–16×1 调色板；V1.10.16 / V1.10.18 的突袭体、精英是整张全彩图集（≥256²，颜色数 > 64）
+        // OGA 四类是 3–16×1 调色板；突袭体是整张 512² 全彩图集（≥256²，颜色数 > 64）；
+        // V1.10.19 的精英沿用 Quaternius 原生 32×32 调色板图集（不缩放、不换色）
         ImageData pal;
         std::string perr;
         if (!loadImageFile(root + "/assets/enemies/" + def.palette, pal, &perr)) {
             paletteOk = false;
         } else {
             ++palettes;
-            if (fullColor) {
+            if (i == 4) {
+                if (pal.width < 32 || pal.height < 32) textureOk = false;
+                std::vector<unsigned char> seen(1u << 15, 0);
+                int colorCount = 0;
+                for (size_t p = 0; p + 3 < pal.pixels.size(); p += 4) {
+                    const unsigned key = (static_cast<unsigned>(pal.pixels[p]) >> 3) << 10 |
+                                         (static_cast<unsigned>(pal.pixels[p + 1]) >> 3) << 5 |
+                                         (static_cast<unsigned>(pal.pixels[p + 2]) >> 3);
+                    if (!seen[key]) {
+                        seen[key] = 1;
+                        ++colorCount;
+                    }
+                }
+                if (colorCount < 24) textureOk = false;
+            } else if (fullColor) {
                 if (pal.width < 256 || pal.height < 256) textureOk = false;
                 // 15 位色桶统计：全彩图集应有几十种以上颜色，纯色/单像素贴图会被判失败
                 std::vector<unsigned char> seen(1u << 15, 0);
@@ -4174,7 +4192,7 @@ void testEnemyAssets() {
     const bool ok = loaded == enemyAssetCount() && loaded == 6 && triangles < 15000 && budgetOk && shapesOk &&
                     namesOk && license && tiersOk && fallback && uvOk && paletteOk && textureOk && palettes == 6;
     check("敌人模型资产：CC0 + 贴图 + 许可记录", ok,
-          "模型 %d/6（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/6（调色板规格=%s，近战/精英全彩图集=%s），"
+          "模型 %d/6（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/6（调色板规格=%s，近战全彩 / 精英原生图集=%s），"
           "许可文件含 CC0=%s，体型阶梯=%s，缺失时回退=%s",
           loaded, triangles, budgetOk ? "是" : "否", shapesOk ? "是" : "否", namesOk ? "是" : "否",
           uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", textureOk ? "是" : "否", license ? "是" : "否",
@@ -4308,26 +4326,31 @@ void testEliteDecorations() {
         }
     }
     const bool budget = bodyOk && decoTris > 0 && body.triangleCount + decoTris <= body.triangleCount * 2;
-    // V1.10.18：装饰件外缘 → 命中胶囊必须罩住（castShot 对精英按这个半径取 max），
-    // 且不能宽到离谱（碰撞半径 1.60 倍以内），巨斧必须标 weapon 不进胶囊
+    // V1.10.19：胶囊按新本体包围盒 + 装饰件外缘重算，与 Game::castShot 同一口径
+    //（本体水平半宽 ×0.98，与装饰外缘取大，上限放宽到碰撞半径 2.2 倍），巨斧必须标 weapon 不进胶囊
     const EnemyAssetDef& def = enemyAssetDef(static_cast<int>(EnemyType::Elite));
     const EnemyArchetype& arch = enemyArchetype(EnemyType::Elite);
     const float worldH = def.height * arch.scale;
     const float decoWorld = maxX * worldH;
-    const float capsule = std::max(decoWorld * 0.98f, std::max(0.44f * arch.scale, arch.radius));
-    const bool capsuleOk = capsule >= decoWorld * 0.95f && decoWorld <= arch.radius * 1.60f &&
-                           capsule <= arch.radius * 1.75f;
+    const glm::vec3 bodySize = body.size();
+    const float halfWidth = std::max(std::abs(bodySize.x), std::abs(bodySize.z)) * 0.5f *
+                            (def.height / std::max(bodySize.y, 1.0e-3f)) * arch.scale;
+    float capsule = std::max(std::max(0.44f * arch.scale, arch.radius), halfWidth * 0.98f);
+    capsule = std::max(capsule, decoWorld * 0.98f);
+    capsule = std::min(capsule, arch.radius * 2.2f);
+    const bool capsuleOk = capsule >= decoWorld * 0.95f && capsule >= halfWidth * 0.95f &&
+                           decoWorld <= capsule * 1.02f;
     const bool weaponOk = weaponParts == 3;
     const bool ok = bodyOk && parts >= 20 && parts <= 32 && budget && weaponOk && inBounds && themed && capsuleOk;
     check("精英装饰件：叠加不替换 + 面数预算 + 四关换色", ok,
           "本体 %d 三角 + 装饰 %d 件约 %d 三角（≤2× 本体=%s），四关配色有差异=%s，"
           "装饰不出本体包围盒=%s（x≤%.2f z≤%.2f y≤%.2f），武器件 %d 件（巨斧不进胶囊=%s），"
-          "装饰外缘 %.2f m → 命中胶囊 %.2f m（碰撞 %.2f m，覆盖=%s）",
+          "本体半宽 %.2f m / 装饰外缘 %.2f m → 命中胶囊 %.2f m（碰撞 %.2f m，覆盖=%s）",
           body.triangleCount, parts, decoTris, budget ? "是" : "否", themed ? "是" : "否",
           inBounds ? "是" : "否", static_cast<double>(maxX), static_cast<double>(maxZ),
           static_cast<double>(maxY), weaponParts, weaponOk ? "是" : "否",
-          static_cast<double>(decoWorld), static_cast<double>(capsule), static_cast<double>(arch.radius),
-          capsuleOk ? "是" : "否");
+          static_cast<double>(halfWidth), static_cast<double>(decoWorld), static_cast<double>(capsule),
+          static_cast<double>(arch.radius), capsuleOk ? "是" : "否");
 }
 
 // 71.3 V1.10.15：非 Boss 体型放大后仍能通过窄通道（后巷净宽 1.8 m）

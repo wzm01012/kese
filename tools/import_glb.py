@@ -13,6 +13,8 @@
     --yaw DEG     绕 Y 轴旋转模型，用来把「模型正前轴」校正到本工程约定的 +Z
     --tex PATH    贴图输出路径（从 GLB 的 images[0] 原样取出，不重新压缩）
     --scale F     额外缩放（默认 1，保持原始比例，身高由运行时按敌人定义缩放）
+    --height F    归一化到指定身高（脚底 y=0、x/z 居中），敌人按「身高 × 体型」缩放时用
+    --no-uv-flip  不翻转 V（少数 FBX 转出的 GLB 已是 OpenGL 约定，翻了会采到空白像素）
 
 依赖：numpy（只用于离线转换，游戏运行时不依赖）。
 """
@@ -172,6 +174,8 @@ def main():
     ap.add_argument("--anim", default="")
     ap.add_argument("--yaw", type=float, default=0.0)
     ap.add_argument("--scale", type=float, default=1.0)
+    ap.add_argument("--height", type=float, default=0.0)
+    ap.add_argument("--no-uv-flip", action="store_true")
     args = ap.parse_args()
 
     js, binary = load_glb(args.glb)
@@ -260,8 +264,10 @@ def main():
             if nrm is not None:
                 normals.extend(nrm.tolist())
             if uv is not None:
-                # glTF 的 UV 原点在左上，OBJ/GL 在左下 → V 翻转
-                uvs.extend(np.concatenate([uv[:, :1], 1.0 - uv[:, 1:2]], axis=1).tolist())
+                # glTF 的 UV 原点在左上，OBJ/GL 在左下 → 默认翻转 V；
+                # 个别 FBX 转出的 GLB 已经是左下原点（如 Quaternius Giant），用 --no-uv-flip 保持原样
+                v_axis = uv[:, 1:2] if args.no_uv_flip else 1.0 - uv[:, 1:2]
+                uvs.extend(np.concatenate([uv[:, :1], v_axis], axis=1).tolist())
             for t in range(0, len(idx) - 2, 3):
                 faces.append((vbase + int(idx[t]), vbase + int(idx[t + 1]), vbase + int(idx[t + 2])))
             tri_total += len(idx) // 3
@@ -272,6 +278,25 @@ def main():
 
     arr_pos = np.array(positions)
     print("包围盒：min=%s max=%s" % (np.round(arr_pos.min(axis=0), 3), np.round(arr_pos.max(axis=0), 3)))
+
+    # V1.10.19：归一化到指定身高（脚底 y=0、x/z 居中）。敌人运行时按「敌人定义身高 × 体型」
+    # 缩放，模型本身先归一到身高 1.0 才能保证 4.60 m 的设定值准确。
+    if args.height > 0.0:
+        src_min = arr_pos.min(axis=0)
+        src_max = arr_pos.max(axis=0)
+        src_h = float(src_max[1] - src_min[1])
+        if src_h <= 1.0e-6:
+            raise SystemExit("模型高度为 0，无法归一化")
+        k = args.height / src_h
+        cx = float(src_min[0] + src_max[0]) * 0.5
+        cz = float(src_min[2] + src_max[2]) * 0.5
+        shift = np.array([cx, float(src_min[1]), cz])
+        for i in range(len(positions)):
+            p = (np.array(positions[i]) - shift) * k
+            positions[i] = [float(p[0]), float(p[1]), float(p[2])]
+        arr_pos = np.array(positions)
+        print("归一化：身高 %.3f → %.3f（缩放 %.4f），脚底 y=0，x/z 居中" % (src_h, args.height, k))
+        print("包围盒：min=%s max=%s" % (np.round(arr_pos.min(axis=0), 3), np.round(arr_pos.max(axis=0), 3)))
 
     has_n = len(normals) == len(positions)
     has_uv = len(uvs) == len(positions)
