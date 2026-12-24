@@ -2317,15 +2317,20 @@ void testZoneScreenCap() {
             peakNormal = std::max(peakNormal, f.game->normalEnemiesAlive());
         }
         const int budgetAtCap = f.game->spawnRemaining();
+        // 顶到上限以 15s 内的峰值为准（自爆体自爆后会瞬时腾出一个名额，瞬时值可能短暂低于上限）
         const bool capped = peak <= f.game->spawnCap() && peakNormal <= f.game->normalSpawnCap() &&
-                            f.game->enemiesAlive() == f.game->spawnCap();
+                            peak == f.game->spawnCap();
 
-        // 到上限后再跑 3s（没有任何死亡）：预算不允许继续减少 = 真的暂停生成
+        // 到上限后再跑 3s：V1.10.27 起这些波次含自爆体，它贴近玩家会自爆（算一次击杀、
+        // 腾出一个名额）。因此判据改为「补进来的只数 ≤ 期间的死亡数」——没有死亡时预算必须原地不动。
+        const int killsBefore = f.game->stats().kills;
         for (int i = 0; i < 60 * 3; ++i) {
             f.game->debugSetHp(f.game->player().maxHp);
             f.game->update(kDt, GameInput{});
         }
-        const bool paused = f.game->spawnRemaining() == budgetAtCap && f.game->enemiesAlive() <= f.game->spawnCap();
+        const int deaths = f.game->stats().kills - killsBefore;
+        const int respawned = budgetAtCap - f.game->spawnRemaining();
+        const bool paused = f.game->enemiesAlive() <= f.game->spawnCap() && respawned <= deaths;
 
         // 清场后 2s：腾出名额应立即继续补怪
         f.game->debugKillAll();
@@ -2879,6 +2884,69 @@ void testWaveEliteCount() {
           "第 9 波开场场上精英 %d 只（精英房 1 + 额外 1）",
           counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], counts[8],
           counts[9], extras[4], extras[8], eliteAlive);
+}
+
+// 62b. 自爆体编成（V1.10.27）：第 1/2 波不刷，第 3 波起纳入，之后各波按编成照常铺满预算，
+//      单波占比 15%–20%（比改动前「只有第 3 波」明显变多，但不至于堆成自杀潮）
+void testBomberCadence() {
+    const auto& nodes = roomNodes();
+    bool earlyClean = true;
+    bool fromThird = true;
+    bool shareSane = true;
+    int perWave[10] = {0};
+    int bomberTotal = 0;
+    int budgetTotal = 0;
+    char table[256] = {0};
+    int used = 0;
+    for (int i = 0; i < 10 && i < static_cast<int>(nodes.size()); ++i) {
+        const RoomNode& node = nodes[static_cast<size_t>(i)];
+        int bomber = 0;
+        int weightSum = 0;
+        for (const SpawnEntry& s : node.mix) {
+            const int w = std::max(s.count, 0);
+            weightSum += w;
+            if (s.type == EnemyType::Bomber) bomber += w;
+        }
+        const float share = weightSum > 0 ? static_cast<float>(bomber) / static_cast<float>(weightSum) : 0.0f;
+        perWave[i] = (weightSum > 0) ? static_cast<int>(node.budget) * bomber / weightSum : 0;
+        bomberTotal += perWave[i];
+        budgetTotal += node.budget;
+        if (i < 2) {
+            earlyClean = earlyClean && bomber == 0;
+        } else {
+            fromThird = fromThird && bomber > 0;
+            shareSane = shareSane && share >= 0.15f - 1.0e-4f && share <= 0.20f + 1.0e-4f;
+        }
+        used += std::snprintf(table + used, sizeof(table) - static_cast<size_t>(used), "%s%d", i == 0 ? "" : "/",
+                              perWave[i]);
+    }
+
+    // 实测：第 3 波（控制室）8 秒内确实刷出自爆体；第 1 波（装卸区）一只都不刷
+    auto bombersSeen = [](Game& game, int frames) {
+        bool seen = false;
+        for (int i = 0; i < frames; ++i) {
+            game.update(kDt, GameInput{});
+            for (const Enemy& e : game.enemies()) {
+                if (e.type == EnemyType::Bomber) seen = true;
+            }
+        }
+        return seen;
+    };
+    Fixture a;
+    a.game->debugEnableRooms(true);
+    a.game->debugStartRoom(2);
+    const bool spawnedFromThird = bombersSeen(*a.game, 60 * 8);
+    Fixture b;
+    b.game->debugEnableRooms(true);
+    b.game->debugStartRoom(0);
+    const bool wave1Clean = !bombersSeen(*b.game, 60 * 8);
+
+    const bool ok = nodes.size() == 10 && earlyClean && fromThird && shareSane && spawnedFromThird && wave1Clean;
+    check("自爆体编成（第 3 波起 / 占比）", ok,
+          "10 波自爆体只数 %s（第 1/2 波 0=%s，第 3 波起每波都有=%s，每波占比 15–20%%=%s）；"
+          "本关全局 %d/%d 只；实测第 3 波 8s 内刷出=%s，第 1 波 8s 内一只不刷=%s",
+          table, earlyClean ? "是" : "否", fromThird ? "是" : "否", shareSane ? "是" : "否", bomberTotal, budgetTotal,
+          spawnedFromThird ? "是" : "否", wave1Clean ? "是" : "否");
 }
 
 // 63. 精英弹幕（V1.7）：蓄力可读 → 3 发瞄准扇形，命中玩家造成伤害
@@ -5410,6 +5478,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testRandomSpawn();
     testWaveGrowth();
     testWaveEliteCount();
+    testBomberCadence();
     testEliteVolley();
     testBossVolley();
     testBulletRenderObjects();
