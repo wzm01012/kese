@@ -3573,7 +3573,48 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     out.lightIntensity = mRoom.lightIntensity();
     out.clearColor = mRoom.clearColor();
 
+    // V1.10.29：第一关（街区）黄昏氛围——压暗并偏暖的半球环境光 + 距离薄雾（远处淡、近处轻）。
+    // 只动颜色与少量透明件，不加雨 / bloom / 战斗粒子；其它关卡雾密度保持 0，参数回到 GameParams。
+    const bool cityDusk = mRoom.theme() == RoomTheme::CityStreet && mParams.cityAtmosphere;
+    if (cityDusk) {
+        out.ambientSky = glm::vec3(0.31f, 0.27f, 0.31f);
+        out.ambientGround = glm::vec3(0.13f, 0.11f, 0.12f);
+        out.fogColor = glm::vec3(0.60f, 0.47f, 0.44f);
+        out.fogDensity = cityFogDensity();
+        out.fogStart = cityFogStart();
+    } else {
+        out.ambientSky = mParams.ambientSky;
+        out.ambientGround = mParams.ambientGround;
+    }
+
     mRoom.buildRenderObjects(out.opaque, out.transparent, mElapsed, mCamera.position);
+
+    // V1.10.29：空气里缓慢飘动的灰尘 / 纸屑（28 颗尘 + 4 片纸屑，围绕镜头轻轻漂浮）。
+    // 量克制：32 个透明小方块，不进阴影、不吃光照，只有轻微位移。
+    if (cityDusk) {
+        auto hash01 = [](int i, int salt) {
+            const float v = std::sin(static_cast<float>(i) * 12.9898f + static_cast<float>(salt) * 78.233f) * 43758.5453f;
+            return v - std::floor(v);
+        };
+        RenderObject mote;
+        mote.castShadow = false;
+        mote.specular = 0.0f;
+        for (int i = 0; i < cityDustCount(); ++i) {
+            const bool paper = i >= cityDustCount() - 4;   // 最后 4 片是纸屑（更大、更亮）
+            const float phase = hash01(i, 11) * 6.2831853f;
+            const float driftX = std::sin(mElapsed * 0.23f + phase) * 0.85f;
+            const float driftZ = std::cos(mElapsed * 0.19f + phase * 1.3f) * 0.75f;
+            const float driftY = std::sin(mElapsed * 0.31f + phase * 0.7f) * 0.28f;
+            const glm::vec3 pos{mCamera.position.x + (hash01(i, 3) - 0.5f) * 21.0f + driftX,
+                                0.35f + hash01(i, 5) * 3.1f + driftY,
+                                mCamera.position.z + (hash01(i, 7) - 0.5f) * 21.0f + driftZ};
+            mote.model = boxMatrix(pos, paper ? glm::vec3(0.17f, 0.014f, 0.11f) : glm::vec3(0.055f));
+            mote.color = paper ? glm::vec4(0.90f, 0.84f, 0.70f, 0.50f) : glm::vec4(0.88f, 0.81f, 0.68f, 0.38f);
+            mote.alpha = mote.color.a;
+            mote.emissive = paper ? 0.55f : 0.35f;
+            out.transparent.push_back(mote);
+        }
+    }
 
     // 出生点 / 出怪点标记（透明）
     {

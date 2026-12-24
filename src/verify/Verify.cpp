@@ -2949,6 +2949,56 @@ void testBomberCadence() {
           spawnedFromThird ? "是" : "否", wave1Clean ? "是" : "否");
 }
 
+// 62c. 第一关黄昏氛围（V1.10.29）：暖主光 + 压暗环境 + 薄雾 + 光晕 + 克制的空气尘；
+//      关掉开关要能完全回到 V1.10.28 的白天配色（同机位对比截图靠这条兜底）
+void testCityAtmosphere() {
+    GameParams p;
+    Room city;
+    city.setTheme(RoomTheme::CityStreet);
+    city.rebuild(p);
+
+    const glm::vec3 light = city.lightColor();
+    const float intensity = city.lightIntensity();
+    const glm::vec3 sky = city.clearColor();
+    const bool warm = light.r > light.g && light.g > light.b && light.r - light.b >= 0.25f;
+    const bool dimmer = intensity >= 1.00f && intensity <= 1.20f;
+    const bool duskSky = sky.r > sky.b && glm::max(sky.r, glm::max(sky.g, sky.b)) <= 0.55f;
+    const int glows = city.cityGlowCount();
+    const bool glowBudget = glows >= 20 && glows <= 60;
+    const bool fog = Game::cityFogDensity() > 0.0f && Game::cityFogDensity() <= 0.030f && Game::cityFogStart() >= 5.0f &&
+                     Game::cityFogStart() <= 15.0f;
+    const int dust = Game::cityDustCount();
+    const bool dustBudget = dust >= 16 && dust <= 48;
+
+    // 关掉氛围 = 回 V1.10.28 白天（自检 / 对比截图用）
+    GameParams off;
+    off.cityAtmosphere = false;
+    Room day;
+    day.setTheme(RoomTheme::CityStreet);
+    day.rebuild(off);
+    const bool backToDay = day.lightIntensity() > 1.25f && day.clearColor().b > day.clearColor().r &&
+                           day.cityGlowCount() == 0;
+    // 其它关卡不受影响（实验室仍是冷色暗场）
+    GameParams labP;
+    Room lab;
+    lab.setTheme(RoomTheme::LabDark);
+    lab.rebuild(labP);
+    const bool othersUntouched = lab.clearColor().b >= lab.clearColor().r && lab.cityGlowCount() == 0;
+
+    const bool ok = GameParams{}.cityAtmosphere && warm && dimmer && duskSky && glowBudget && fog && dustBudget &&
+                    backToDay && othersUntouched;
+    check("第一关黄昏氛围（光/雾/尘）", ok,
+          "主光 %.2f/%.2f/%.2f 强度 %.2f（暖=%s，比白天暗=%s），天空 %.2f/%.2f/%.2f（黄昏=%s）；"
+          "光晕 %d 个（预算内=%s），雾 密度 %.3f/m 自 %.0f m 起=%s，空气尘 %d 颗（克制=%s）；"
+          "关开关回到白天=%s，其它关卡不受影响=%s",
+          static_cast<double>(light.r), static_cast<double>(light.g), static_cast<double>(light.b),
+          static_cast<double>(intensity), warm ? "是" : "否", dimmer ? "是" : "否", static_cast<double>(sky.r),
+          static_cast<double>(sky.g), static_cast<double>(sky.b), duskSky ? "是" : "否", glows,
+          glowBudget ? "是" : "否", static_cast<double>(Game::cityFogDensity()),
+          static_cast<double>(Game::cityFogStart()), fog ? "是" : "否", dust, dustBudget ? "是" : "否",
+          backToDay ? "是" : "否", othersUntouched ? "是" : "否");
+}
+
 // 63. 精英弹幕（V1.7）：蓄力可读 → 3 发瞄准扇形，命中玩家造成伤害
 void testEliteVolley() {
     Fixture f;
@@ -3892,7 +3942,9 @@ void testCityScene() {
     const float intensity = f.room.lightIntensity();
     const glm::vec3 sky = f.room.clearColor();
     const float skyLum = sky.r + sky.g + sky.b;
-    const bool daylight = skyLum > 1.8f && intensity > 1.2f && light.r >= light.b;
+    // V1.10.29：第一关默认是黄昏（暖主光 + 压暗天空），白天配色只作为关氛围时的回退，
+    // 所以这里只断言「暖光 + 天空比 V1.10.12 之前的冷蓝天空更暖更暗」。
+    const bool duskTone = light.r > light.b && intensity >= 1.0f && skyLum < 1.8f && sky.r > sky.b;
 
     // 出生点在南侧马路中央；4 个出怪点全部落在马路上（不被碰撞推开）
     glm::vec3 ps = f.room.playerSpawn();
@@ -4045,7 +4097,7 @@ void testCityScene() {
                     std::abs(d - 34.0f) < 0.1f && spawns == 4 && buildings >= 8 && windows >= 85 &&
                     shops >= 2 && zebra == 4 && lamps >= 12 && cars >= 3 && cars <= 8 && trees >= 6 && bins >= 4 &&
                     themeOk && carsApart && carsOffAlley && carsClearSpawns &&
-                    daylight && spawnWalkable && spawnsOk && clamped && pushedOut && shopPathClear &&
+                    duskTone && spawnWalkable && spawnsOk && clamped && pushedOut && shopPathClear &&
                     shopInnerOpen && shopRearSolid && lots == 4 && openArea >= 170.0f && lotsWalkable &&
                     edgeEnclosed && mouthsClosed && perimeterSeam && plazaLaneClear && runOk && enemiesOk &&
                     bannerOk && backToLab;
@@ -4058,7 +4110,7 @@ void testCityScene() {
           "敌人 %d 只均在界内且不穿墙=%s；入口横幅含章名+难度=%s；切回第二关=%s",
           pieces, solids, buildings, windows, shops, zebra, lamps, cars, trees, bins, lots,
           static_cast<double>(openArea), static_cast<double>(w), static_cast<double>(d), spawns,
-          static_cast<double>(skyLum), daylight ? "是" : "否", spawnWalkable ? "是" : "否",
+          static_cast<double>(skyLum), duskTone ? "是" : "否", spawnWalkable ? "是" : "否",
           spawnsOk ? "是" : "否", clamped ? "是" : "否", pushedOut ? "是" : "否", shopPathClear ? "是" : "否",
           shopInnerOpen ? "是" : "否", shopRearSolid ? "是" : "否", lotsWalkable ? "是" : "否",
           edgeEnclosed ? "是" : "否", mouthsClosed ? "是" : "否", perimeterSeam ? "是" : "否",
@@ -5509,6 +5561,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testWaveGrowth();
     testWaveEliteCount();
     testBomberCadence();
+    testCityAtmosphere();
     testEliteVolley();
     testBossVolley();
     testBulletRenderObjects();

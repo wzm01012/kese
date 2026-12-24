@@ -96,11 +96,20 @@ void Room::rebuild(const GameParams& params) {
             mEnemySpawns.reserve(static_cast<size_t>(mCity.spawnCount()));
             for (int i = 0; i < mCity.spawnCount(); ++i) mEnemySpawns.push_back(mCity.spawn(i));
             mCompareSubject = mCity.compareSubject();
-            // 参考图的氛围光：午后偏西的暖白日光 + 偏蓝的天空（城市街谷）
-            mLightDir = glm::normalize(glm::vec3(-0.52f, -0.74f, 0.42f));
-            mLightColor = glm::vec3(1.0f, 0.94f, 0.84f);
-            mLightIntensity = 1.30f;
-            mClearColor = glm::vec3(0.55f, 0.71f, 0.88f);
+            if (params.cityAtmosphere) {
+                // V1.10.29：黄昏——低角度暖橙主光（太阳贴近街谷尽头）+ 压暗偏暖的天空，
+                // 配合薄雾把远处楼体压灰，近处保留暖色高光；环境光由 Game::buildScene 调暗。
+                mLightDir = glm::normalize(glm::vec3(-0.66f, -0.42f, 0.50f));
+                mLightColor = glm::vec3(1.0f, 0.69f, 0.45f);
+                mLightIntensity = 1.10f;
+                mClearColor = glm::vec3(0.44f, 0.31f, 0.34f);
+            } else {
+                // 参考图的氛围光：午后偏西的暖白日光 + 偏蓝的天空（城市街谷）
+                mLightDir = glm::normalize(glm::vec3(-0.52f, -0.74f, 0.42f));
+                mLightColor = glm::vec3(1.0f, 0.94f, 0.84f);
+                mLightIntensity = 1.30f;
+                mClearColor = glm::vec3(0.55f, 0.71f, 0.88f);
+            }
             return;
         }
         if (mTheme == RoomTheme::MarshWild) {
@@ -226,6 +235,11 @@ void Room::rebuild(const GameParams& params) {
         glm::vec3(W * 0.5f - 2.6f, 0.0f, -D * 0.5f + 2.6f),
     };
     mCompareSubject = glm::vec3(0.0f, 1.1f, -D * 0.12f);
+}
+
+int Room::cityGlowCount() const {
+    if (!mLabScene || mTheme != RoomTheme::CityStreet) return 0;
+    return mCity.glowCount();
 }
 
 glm::vec3 Room::enemySpawn(int index) const {

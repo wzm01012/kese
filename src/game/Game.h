@@ -468,6 +468,10 @@ public:
     static glm::vec3 corpseBoxSize(float enemyScale);
     static int corpseCrateParts() { return 4; }
     static float corpseLifetime() { return 4.0f; }
+    // V1.10.29：第一关黄昏氛围常量（渲染与自检共用；薄雾从 9 m 起、密度 0.012/m，空气尘 32 颗）
+    static float cityFogDensity() { return 0.016f; }
+    static float cityFogStart() { return 7.0f; }
+    static int cityDustCount() { return 32; }
 
     // V1.10.14：截图用——直接给场上敌人设置受击闪白，验证贴图在闪白时仍正常
     void debugFlashEnemies(float v) {

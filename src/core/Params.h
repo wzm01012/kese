@@ -15,6 +15,11 @@ struct GameParams {
     float roomWidth      = 48.0f;   // 房间宽（m）：默认 = 炼金实验室原生 48 m
     float roomDepth      = 34.0f;   // 房间深（m）：默认 = 炼金实验室原生 34 m
 
+    // —— V1.10.29：第一关（城市街区）黄昏氛围 ——
+    // 暖主光 + 薄雾 + 空气尘埃 + 路灯/招牌光晕；关掉即回到 V1.10.28 的白天配色
+    // （自检与对比截图用），其它关卡不受影响。
+    bool cityAtmosphere = true;
+
     // —— 规格固定项（面板只读显示）——
     int   magSize        = 24;
     float reloadTime     = 1.1f;

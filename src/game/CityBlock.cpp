@@ -92,6 +92,7 @@ glm::mat4 alignYMat(const glm::vec3& a, const glm::vec3& b, float diameter) {
 //  构建入口
 // ============================================================================
 void CityBlock::build(const GameParams& params) {
+    mAtmosphere = params.cityAtmosphere;   // V1.10.29：黄昏氛围开关
     mPieces.clear();
     mSolids.clear();
     mSpawns.clear();
@@ -209,6 +210,11 @@ void CityBlock::collectSolids(std::vector<Aabb>& out) const {
     }
 }
 
+void CityBlock::addGlow(const glm::vec3& pos, float size, const glm::vec4& color) {
+    if (!mAtmosphere) return;   // V1.10.29：关氛围时不生成光晕
+    mGlows.push_back({pos, size, color});
+}
+
 void CityBlock::buildRenderObjects(std::vector<RenderObject>& opaque, std::vector<RenderObject>& transparent,
                                    float time, const glm::vec3& cameraPos) const {
     (void)time;
@@ -231,6 +237,19 @@ void CityBlock::buildRenderObjects(std::vector<RenderObject>& opaque, std::vecto
         } else {
             transparent.push_back(obj);
         }
+    }
+
+    // V1.10.29：灯光 / 招牌的光晕（低 alpha 自发光球，只走透明队列，不进阴影）
+    for (const Glow& glow : mGlows) {
+        RenderObject halo;
+        halo.mesh = &prims::sphere();
+        halo.color = glm::vec4(glm::vec3(glow.color), 0.055f);
+        halo.alpha = 0.055f;
+        halo.emissive = 0.85f;
+        halo.specular = 0.0f;
+        halo.castShadow = false;
+        halo.model = glm::translate(glm::mat4(1.0f), glow.pos) * glm::scale(glm::mat4(1.0f), glm::vec3(glow.size));
+        transparent.push_back(halo);
     }
 
     for (size_t i = opaqueBegin; i < opaque.size(); ++i) opaque[i].model = mScaleMat * opaque[i].model;
@@ -635,13 +654,19 @@ void CityBlock::addShopFront(const BuildingSpec& spec, float zFront, int dir, fl
     for (int k = 0; k < 4; ++k) {
         const float lx = cx - (w - 0.60f) * 0.33f + static_cast<float>(k) * (w - 0.60f) * 0.22f;
         addBox(glm::vec3(lx, 3.58f, zFront + static_cast<float>(dir) * 0.21f), glm::vec3(0.36f, 0.30f, 0.05f),
-               glm::vec4(0.96f, 0.93f, 0.78f, 1.0f), false, 0.1f, 0.40f);
+               glm::vec4(0.96f, 0.93f, 0.78f, 1.0f), false, 0.1f,
+               mAtmosphere ? 0.62f : 0.40f);   // V1.10.29：招牌霓虹更亮
     }
+    // V1.10.29：招牌外的一层柔光（暖白偏店铺色）
+    addGlow(glm::vec3(cx, 3.58f, zFront + static_cast<float>(dir) * 0.42f), 1.85f,
+            glm::mix(spec.awning, glm::vec4(1.0f, 0.92f, 0.74f, 1.0f), 0.60f));
     // 侧挂灯箱
     if (hash01(spec.seed, 3, 277) > 0.45f) {
         addBox(glm::vec3(spec.xa + 0.28f, 3.30f, zFront + static_cast<float>(dir) * 0.72f),
                glm::vec3(0.10f, 0.66f, 1.05f), glm::mix(spec.awning, glm::vec4(1.0f, 1.0f, 1.0f, 1.0f), 0.35f), false,
-               0.2f, 0.30f);
+               0.2f, mAtmosphere ? 0.70f : 0.30f);
+        addGlow(glm::vec3(spec.xa + 0.22f, 3.30f, zFront + static_cast<float>(dir) * 0.74f), 1.00f,
+                glm::mix(spec.awning, glm::vec4(1.0f, 0.95f, 0.82f, 1.0f), 0.55f));
     }
 }
 
@@ -663,7 +688,11 @@ void CityBlock::addUpperFloors(const BuildingSpec& spec, float zFront, int dir, 
         for (int k = 0; k < n; ++k) {
             const float t = (static_cast<float>(k) + 0.5f) / static_cast<float>(n);
             const float wx = spec.xa + w * t;
-            addBox(glm::vec3(wx, y, zWin), glm::vec3(0.62f, 1.18f, 0.10f), kGlass, false, 0.80f, 0.02f);
+            // V1.10.29：黄昏时约 1/3 的住户窗亮灯（暖色自发光），不额外增加几何
+            const bool lit = mAtmosphere && hash01(spec.seed, k + f * 7, 613) > 0.66f;
+            const glm::vec4 winColor = lit ? glm::vec4(1.0f, 0.86f, 0.62f, 1.0f) : glm::vec4(kGlass);
+            addBox(glm::vec3(wx, y, zWin), glm::vec3(0.62f, 1.18f, 0.10f), winColor, false, 0.80f,
+                   lit ? 0.55f : 0.02f);
             addBox(glm::vec3(wx, y - 0.66f, zWin + static_cast<float>(dir) * 0.03f), glm::vec3(0.80f, 0.09f, 0.18f),
                    frame, false, 0.22f);
             addBox(glm::vec3(wx, y + 0.66f, zWin + static_cast<float>(dir) * 0.02f), glm::vec3(0.78f, 0.09f, 0.16f),
@@ -1159,7 +1188,9 @@ void CityBlock::addLamp(const glm::vec3& base, const glm::vec3& armDir) {
             0.3f);
     addBox(glm::vec3(ax, base.y + 4.80f, az), glm::vec3(0.78f, 0.16f, 0.34f), kMetalDark, false, 0.3f);
     addBox(glm::vec3(ax, base.y + 4.70f, az), glm::vec3(0.62f, 0.08f, 0.26f),
-           glm::vec4(1.0f, 0.94f, 0.78f, 1.0f), false, 0.25f, 0.42f);
+           glm::vec4(1.0f, 0.90f, 0.66f, 1.0f), false, 0.25f,
+           mAtmosphere ? 0.95f : 0.42f);   // V1.10.29：黄昏灯泡更亮
+    addGlow(glm::vec3(ax, base.y + 4.62f, az), 1.30f, glm::vec4(1.0f, 0.78f, 0.46f, 1.0f));
     addSolidBox(glm::vec3(base.x, base.y + 2.4f, base.z), glm::vec3(0.34f, 4.8f, 0.34f));
     ++mLampCount;
 }

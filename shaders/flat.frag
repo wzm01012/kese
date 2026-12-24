@@ -23,6 +23,7 @@ void main() {
     vec3 albedo = uBaseColor.rgb * texture(uAlbedo, vUv).rgb;
     vec3 color = albedo * (hemisphereAmbient(n) + ndl * uLightColor.rgb * uLightDir.w);
     color += albedo * uMatParams.x;
+    color = applyFog(color, vViewDepth);
 
     oColor = vec4(color, 1.0);
     oNormal = vec4(normalize(vNormalView), 1.0);

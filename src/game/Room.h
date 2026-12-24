@@ -71,6 +71,8 @@ public:
     glm::vec3 lightColor() const { return mLightColor; }
     float lightIntensity() const { return mLightIntensity; }
     glm::vec3 clearColor() const { return mClearColor; }
+    // V1.10.29：第一关灯光 / 招牌光晕数量（自检用）
+    int cityGlowCount() const;
 
 private:
     std::vector<Aabb> mSolids;

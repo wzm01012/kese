@@ -23,6 +23,16 @@ layout(std140, binding = 1) uniform MaterialBlock {
 uniform vec3 uAmbientSky;      // 半球环境光·天空色（C++ 侧可配）
 uniform vec3 uAmbientGround;   // 半球环境光·地面色（C++ 侧可配）
 
+// V1.10.29：距离雾（x = 密度 1/m，y = 起始距离 m），只改颜色
+uniform vec3 uFogColor;
+uniform vec4 uFogParams;
+
+vec3 applyFog(vec3 color, float dist) {
+    if (uFogParams.x <= 0.0) return color;
+    float f = 1.0 - exp(-uFogParams.x * max(dist - uFogParams.y, 0.0));
+    return mix(color, uFogColor, clamp(f, 0.0, 0.85));
+}
+
 vec3 hemisphereAmbient(vec3 n) {
     return mix(uAmbientGround, uAmbientSky, n.y * 0.5 + 0.5);
 }

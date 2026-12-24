@@ -39,6 +39,8 @@ public:
     int enterableCount() const { return mEnterableCount; }
     int crosswalkCount() const { return mCrosswalkCount; }
     int lampCount() const { return mLampCount; }
+    // V1.10.29：灯光 / 招牌的光晕（透明球，只做氛围，不进碰撞与阴影）
+    int glowCount() const { return static_cast<int>(mGlows.size()); }
     int carCount() const { return mCarCount; }
     // V1.10.13：每辆车的水平占地矩形（x0, z0, x1, z1，未缩放），自检用来断言不重叠 / 不进巷子
     const std::vector<glm::vec4>& carFootprints() const { return mCarRects; }
@@ -124,6 +126,18 @@ private:
     void addBench(const glm::vec3& base, float yawDeg);
     void addBin(const glm::vec3& base, int seed);
     void addCar(const glm::vec3& base, float yawDeg, const glm::vec4& body);
+
+    // V1.10.29：光晕（灯泡 / 招牌 / 灯箱外的一层柔光）
+    struct Glow {
+        glm::vec3 pos{0.0f};
+        float size = 1.0f;
+        glm::vec4 color{1.0f, 0.85f, 0.6f, 1.0f};
+    };
+    std::vector<Glow> mGlows;
+    // V1.10.29：黄昏氛围开关（= GameParams::cityAtmosphere）。关掉时光晕 / 亮灯窗 /
+    // 加强的自发光全部不生效，用于「同机位前后对比」截图。
+    bool mAtmosphere = true;
+    void addGlow(const glm::vec3& pos, float size, const glm::vec4& color);
 
     std::vector<Piece> mPieces;
     std::vector<Aabb> mSolids;

@@ -356,6 +356,60 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
 }
 
 
+// V1.10.29：第一关（城市街区）黄昏氛围对比截图
+//   固定两处机位（街口全景 / 店面近景），每个机位各拍「关氛围（V1.10.28 白天）」与
+//   「开氛围（V1.10.29 黄昏：暖主光 + 薄雾 + 灰尘纸屑 + 路灯招牌光晕）」，便于同机位对比。
+bool App::exportAtmosphereShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    const bool savedAtmosphere = mParams.cityAtmosphere;
+    bool ok = true;
+
+    auto makeCam = [](const glm::vec3& eye, const glm::vec3& target, float fovDeg) {
+        Camera cam;
+        cam.position = eye;
+        const glm::vec3 dir = glm::normalize(target - eye);
+        cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+        cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+        cam.fovYDeg = fovDeg;
+        return cam;
+    };
+    auto shoot = [&](const Camera& cam, const std::string& file) {
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        scene.camera = cam;
+        mPipeline.render(scene, width, height, mParams);
+        return mPipeline.savePng(outDir + "/" + file);
+    };
+    auto setupCity = [&](bool atmosphere) {
+        mParams.cityAtmosphere = atmosphere;
+        mGame->chooseLevel(0);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugClearSlots();
+        mGame->debugClearPickups();
+    };
+
+    // 机位 A：街口全景（南侧路口往北看，能看到路灯 / 招牌 / 远处楼体与薄雾）
+    const Camera camA = makeCam(glm::vec3(7.2f, 1.62f, 13.4f), glm::vec3(-2.4f, 1.15f, 1.0f), 62.0f);
+    // 机位 B：店面近景（贴近东侧店铺立面，看招牌光晕与橱窗）
+    const Camera camB = makeCam(glm::vec3(4.6f, 1.55f, 5.2f), glm::vec3(12.0f, 2.6f, 2.2f), 58.0f);
+
+    setupCity(false);
+    ok = shoot(camA, "atmosphere_before_street.png") && ok;
+    ok = shoot(camB, "atmosphere_before_shop.png") && ok;
+
+    setupCity(true);
+    ok = shoot(camA, "atmosphere_after_street.png") && ok;
+    ok = shoot(camB, "atmosphere_after_shop.png") && ok;
+
+    mParams.cityAtmosphere = savedAtmosphere;
+    mGame->chooseLevel(0);
+    logInfo("黄昏氛围对比截图%s：%s（%dx%d，含 before / after 各 2 张）", ok ? "完成" : "部分失败", outDir.c_str(),
+            width, height);
+    return ok;
+}
+
 // V1.10.28：尸体箱体同机位截图
 //   ① corpse_closeup.png：四类小怪各留一具尸体（不同体型档位）+ 左侧一只活体僵尸做尺寸参照，
 //      用来核对「木箱更小更矮、不挡视线」，以及 4 s 内收缩下沉的形态；

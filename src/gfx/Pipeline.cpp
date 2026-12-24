@@ -134,8 +134,10 @@ void Pipeline::drawViewmodel(const SceneView& scene, Shader& surface, const Game
     // 手持模型双面绘制：不同来源的 OBJ 绕序不一定一致，关剔除保证一定看得见
     glDisable(GL_CULL_FACE);
     surface.use();
-    surface.setVec3("uAmbientSky", params.ambientSky);
-    surface.setVec3("uAmbientGround", params.ambientGround);
+    surface.setVec3("uAmbientSky", scene.ambientSky);
+    surface.setVec3("uAmbientGround", scene.ambientGround);
+    surface.setVec3("uFogColor", scene.fogColor);
+    surface.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mShadow.texture());
     glActiveTexture(GL_TEXTURE0);
@@ -262,8 +264,10 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
 
     Shader& surface = params.toonShading ? mToon : mFlat;
     surface.use();
-    surface.setVec3("uAmbientSky", params.ambientSky);
-    surface.setVec3("uAmbientGround", params.ambientGround);
+    surface.setVec3("uAmbientSky", scene.ambientSky);
+    surface.setVec3("uAmbientGround", scene.ambientGround);
+    surface.setVec3("uFogColor", scene.fogColor);
+    surface.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mShadow.texture());
     drawObjects(scene.opaque);
@@ -278,6 +282,8 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_CULL_FACE);
     mTransparent.use();
+    mTransparent.setVec3("uFogColor", scene.fogColor);
+    mTransparent.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
     drawObjects(scene.transparent);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
@@ -393,8 +399,10 @@ void Pipeline::renderSafe(const SceneView& scene, int width, int height, const G
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     mToon.use();
-    mToon.setVec3("uAmbientSky", params.ambientSky);
-    mToon.setVec3("uAmbientGround", params.ambientGround);
+    mToon.setVec3("uAmbientSky", scene.ambientSky);
+    mToon.setVec3("uAmbientGround", scene.ambientGround);
+    mToon.setVec3("uFogColor", scene.fogColor);
+    mToon.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);   // uCamParams.w = 0 → 着色器不采样阴影图
     drawObjects(scene.opaque);
@@ -405,6 +413,8 @@ void Pipeline::renderSafe(const SceneView& scene, int width, int height, const G
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_CULL_FACE);
     mTransparent.use();
+    mTransparent.setVec3("uFogColor", scene.fogColor);
+    mTransparent.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
     drawObjects(scene.transparent);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);

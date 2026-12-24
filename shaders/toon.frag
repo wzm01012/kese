@@ -36,6 +36,7 @@ void main() {
 
     // 自发光
     lit += base * uMatParams.x;
+    lit = applyFog(lit, vViewDepth);   // V1.10.29：距离雾
 
     oColor = vec4(lit, 1.0);
     oNormal = vec4(normalize(vNormalView), 1.0);
