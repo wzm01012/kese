@@ -47,6 +47,8 @@ public:
     bool exportCompareSequence(const std::string& outDir, int width, int height);
     // V1.10.3：新地图跑图截图（俯视 / 地面 / 木桥三个机位），用于交付验收
     bool exportMapShots(const std::string& outDir, int width, int height);
+    // V1.10.4：弹幕可见性验证——固定机位 + 固定步长，同一场景渲染「有弹幕 / 无弹幕」两张图做像素差分
+    bool exportVolleyShots(const std::string& outDir, int width, int height);
     bool dumpDebugTextures(const std::string& outDir);
     void rebuildRoomIfNeeded();
 

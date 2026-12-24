@@ -2,6 +2,7 @@
 #include <glm/vec3.hpp>
 #include "core/Audio.h"
 #include "core/Params.h"
+#include "game/Quality.h"
 
 namespace kese {
 
@@ -10,8 +11,8 @@ enum class WeaponId { Rifle = 0, Pistol, Shotgun, Laser, Blade, Tesla, Grenade, 
 constexpr int kWeaponCount = static_cast<int>(WeaponId::Count);
 
 constexpr int kMaxSlots = 6;     // 6 个武器槽
-constexpr int kMaxTier = 3;      // T1–T3（B 方案封顶，不再有 T4）
-extern const float kTierMul[kMaxTier];   // 1.0 / 1.7 / 2.9（累计）
+constexpr int kMaxTier = 4;      // V1.10.4：T1–T4（T4 = 红档，更高属性 / 更高售价 / 更低出现权重）
+extern const float kTierMul[kMaxTier];   // 1.0 / 1.7 / 2.9 / 4.4（累计）
 
 enum class WeaponKind {
     Hitscan,    // 单发/多丸射线
@@ -25,7 +26,7 @@ struct WeaponDef {
     WeaponId id = WeaponId::Rifle;
     const char* name = "";
     const char* role = "";        // 一句话定位
-    int tier = 0;                 // 0/1/2 → T1/T2/T3
+    int tier = 0;                 // 0/1/2/3 → T1/T2/T3/T4（T4 = 红档）
     bool area = false;            // true = 群战武器（吃 areaMul），false = 单体（吃 eliteMul）
     WeaponKind kind = WeaponKind::Hitscan;
     Sfx sfx = Sfx::Rifle;
@@ -58,9 +59,9 @@ struct WeaponDef {
     float arcDeg = 0.0f;          // 近战扇角
     float baseDps = 22.0f;        // GDD 文档基准 DPS（T1）
     glm::vec3 tracerColor{1.0f, 0.86f, 0.55f};
-    // 三阶绝对伤害（不含任何倍率），damageAt() 直接查这张表
-    float tierDamage[kMaxTier] = {10.0f, 17.0f, 29.0f};
-    float tierMag[kMaxTier] = {24, 24, 24};
+    // 四阶绝对伤害（不含任何倍率），damageAt() 直接查这张表
+    float tierDamage[kMaxTier] = {10.0f, 17.0f, 29.0f, 42.0f};
+    float tierMag[kMaxTier] = {24, 24, 24, 24};
 
     // 持续射击（无换弹/过热停机）时的每秒伤害（无人机按架数累加）
     float burstDps() const;
@@ -68,7 +69,7 @@ struct WeaponDef {
     float sustainedDps() const;
     // 按阶数（0=T1）取该阶的绝对伤害
     float damageAt(int t) const;
-    // T1→T2 / T2→T3 的 DPS 比值（验证用）
+    // T1→T2 / T2→T3 / T3→T4 的 DPS 比值（验证用）
     static float tierRatio(WeaponId id, int fromTier, const GameParams& params);
 };
 

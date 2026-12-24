@@ -312,6 +312,9 @@ ITEM_ICONS = {
     "i_interest": ((0.85, 0.70, 0.45), "chip"),
     "i_license": ((0.50, 0.78, 0.90), "badge"),
     "i_freereroll": ((0.72, 0.62, 0.95), "gear"),
+    # V1.10.4 传说（红）道具
+    "i_reddmg": ((1.00, 0.30, 0.28), "bullet"),
+    "i_reddef": ((1.00, 0.34, 0.30), "shield"),
 }
 
 

@@ -56,7 +56,7 @@ struct PlayerState {
 // 一个武器槽的运行时状态（弹药/能量/射速计时全部独立）
 struct WeaponSlot {
     int weaponId = -1;      // -1 = 空槽
-    int tier = 0;           // 0/1/2 → T1/T2/T3
+    int tier = 0;           // 0/1/2/3 → T1/T2/T3/T4（V1.10.4 四档）
     int ammo = 0;
     float energy = 0.0f;
     float fireTimer = 0.0f;
@@ -163,13 +163,26 @@ struct EnemyBullet {
     glm::vec3 pos{0.0f};
     glm::vec3 vel{0.0f};
     glm::vec3 color{1.0f, 0.62f, 0.25f};
-    float radius = 0.16f;
+    float radius = 0.20f;   // V1.10.4：弹体略放大，远距离也能看清
     float damage = 4.0f;
     float age = 0.0f;
     float life = 4.5f;
     bool boss = false;
     bool alive = true;
 };
+
+// V1.10.4：弹体视觉规格——渲染（buildScene）与自检（--verify）共用同一套数值，
+// 保证「白热核心 + 彩色外发光 + 拖尾」三件事不会因为改渲染代码而悄悄退化。
+struct BulletVisualSpec {
+    float coreSize = 0.0f;    // 白热核心直径（米）
+    float glowSize = 0.0f;    // 外发光直径（米）
+    glm::vec3 coreColor{1.0f};
+    float coreEmissive = 0.0f;
+    float glowAlpha = 0.0f;
+    int tailSegments = 0;
+    float tailStep = 0.0f;
+};
+BulletVisualSpec bulletVisualSpec(const EnemyBullet& b);
 
 // GDD v0.9 §2 的 6 格暂存区已移除（V1.5）：获得武器直接装备 / 同名升阶 / 满槽替换。
 // 满槽替换时可以选择「出售被替换掉的那把武器」换取返还，或直接替换（不出售）。

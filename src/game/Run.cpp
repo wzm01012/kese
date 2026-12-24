@@ -212,6 +212,15 @@ const std::vector<CardDef>& passiveItems() {
         e.freeReroll = 1;
         add("i_freereroll", "免费刷新", "刷新", ItemCategory::Economy, 3, 1, "每家商店首次刷新免费", e);
 
+        // —— 传说（红）2 件：数值明显更高，但商店出现权重只有 2%–8% ——
+        e = CardEffect{};
+        e.dmgAdd = 0.18f;
+        add("i_reddmg", "熔核弹头", "熔核", ItemCategory::Attack, 4, 2, "全部武器伤害 +18%（传说）", e);
+        e = CardEffect{};
+        e.dmgReduce = 0.10f;
+        e.shieldMax = 20.0f;
+        add("i_reddef", "不动壁垒", "壁垒", ItemCategory::Defense, 4, 1, "减伤 +10%，每房开局 +20 护盾（传说）", e);
+
         return v;
     }();
     return kItems;
@@ -240,6 +249,8 @@ const std::vector<CardDef>& mechCards() {
         add("m_ap", "破甲弹", 2, "对精英/首领伤害 +18%", 0.0f, 0.18f);
         add("m_grenade", "榴弹挂载", 2, "群战伤害 +15%，对精英 +5%", 0.15f, 0.05f);
         add("m_over", "过载核心", 3, "对精英/首领 +12%，群战 +6%", 0.06f, 0.12f);
+        add("m_furnace", "熔炉协议", 4, "群战伤害 +22%，对精英/首领 +12%（传说）", 0.22f, 0.12f);
+        add("m_tune", "弹道校准", 1, "群战伤害 +6%，对精英 +2%", 0.06f, 0.02f);
         return v;
     }();
     return kCards;
@@ -314,6 +325,27 @@ const std::vector<CardDef>& attributeUpgrades() {
         e = CardEffect{};
         e.currencyAdd = 0.10f;
         add("a_gold", "拾荒本能", ItemCategory::Economy, 1, "货币获取 +10%", e);
+
+        // —— 史诗（金）2 张 ——
+        e = CardEffect{};
+        e.critAdd = 0.10f;
+        e.critMulAdd = 0.25f;
+        add("a_goldcrit", "致命校准", ItemCategory::Attack, 3, "暴击率 +10%，暴击倍率 +0.25（史诗）", e);
+        e = CardEffect{};
+        e.windowAdd = 0.12f;
+        e.dmgReduce = 0.05f;
+        add("a_goldwindow", "极限闪避", ItemCategory::Defense, 3, "闪避预警窗口 +0.12s，减伤 +5%（史诗）", e);
+
+        // —— 传说（红）2 张：属性升级卡也会出红，但概率低 ——
+        e = CardEffect{};
+        e.dmgAdd = 0.16f;
+        e.rateAdd = 0.08f;
+        add("a_reddmg", "超载回路", ItemCategory::Attack, 4, "全部武器伤害 +16%，射速 +8%（传说）", e);
+        e = CardEffect{};
+        e.maxHp = 40.0f;
+        e.healNow = 40.0f;
+        e.dmgReduce = 0.08f;
+        add("a_reddef", "钢铁意志", ItemCategory::Defense, 4, "生命上限 +40 并回复 40，减伤 +8%（传说）", e);
 
         return v;
     }();

@@ -38,19 +38,21 @@ struct EconomyTuning {
     int priceCommon = 12;
     int priceRare = 19;
     int priceEpic = 32;
+    int priceLegendary = 46;   // V1.10.4：红档（传说）售价，明显高于史诗
     int priceWeapon = 24;
     int priceConsumable = 10;
     float priceGrowthPerNode = 0.076f;
     float refundFrac = 0.30f;       // 异名替换分解返还 30% 售价（最少 1）
 
-    // —— 品质权重（v0.9 沿用 v0.8）：按层 62/32/6 → 45/40/15 → 30/42/28 ——
-    float quality[3][3] = {
-        {62.0f, 32.0f, 6.0f},
-        {45.0f, 40.0f, 15.0f},
-        {30.0f, 42.0f, 28.0f},
+    // —— 品质权重（V1.10.4 四档）：按层 62/28/8/2 → 45/35/15/5 → 30/38/24/8 ——
+    // 红档（第 4 列）每层 2% / 5% / 8%，保证“不烂大街”
+    float quality[3][4] = {
+        {62.0f, 28.0f, 8.0f, 2.0f},
+        {45.0f, 35.0f, 15.0f, 5.0f},
+        {30.0f, 38.0f, 24.0f, 8.0f},
     };
-    // 每次刷新：普通 -7 / 稀有 +5 / 史诗 +2，每次进店最多累计 3 次
-    float qualityRerollStep[3] = {-7.0f, 5.0f, 2.0f};
+    // 每次刷新：普通 -7 / 精良 +3 / 史诗 +3 / 传说 +1，每次进店最多累计 3 次
+    float qualityRerollStep[4] = {-7.0f, 3.0f, 3.0f, 1.0f};
     int qualityRerollCap = 3;
 
     // —— 商店货架构成（GDD v0.8 §4.5）：道具 50 / 武器 24 / 机制 8 / 消耗 18 ——
@@ -95,15 +97,17 @@ struct ShopItem {
 
 // —— 品质权重与价格 ——
 struct QualityWeights {
-    float normal = 62.0f;
-    float rare = 32.0f;
-    float epic = 6.0f;
+    float normal = 62.0f;     // 白 · 普通
+    float rare = 28.0f;       // 紫 · 精良
+    float epic = 8.0f;        // 金 · 史诗
+    float legendary = 2.0f;   // 红 · 传说
 };
 
 // 层数（0 起的 zone）+ 本次进店已刷新次数 + 幸运齿轮偏移
 QualityWeights shopQualityWeights(int zone, int rerolls, float luck);
 int priceOfRarity(int rarity, int nodesPassed, float discount);
-int priceOfWeapon(int nodesPassed, float discount);
+// 武器售价按阶数上浮：T1–T4 → ×1.00 / ×1.45 / ×2.00 / ×2.75
+int priceOfWeapon(int nodesPassed, float discount = 0.0f, int tier = 0);
 int costOfSupply(int nodesPassed, float discount);
 int priceOfCard(const CardDef& def, int nodesPassed, float discount);
 

@@ -703,7 +703,7 @@ void testLaserOverheat() {
           energyAfter / std::max(g.params.laserEnergyMax, 0.01f) * 100.0f);
 }
 
-// 18. 三阶 DPS 乘积 ≈×1.7（GDD v0.9 §3：T1→T2→T3 累计 ×2.9）
+// 18. 四阶 DPS 乘积：前两阶 ≈×1.7（累计 ×2.9），T3→T4（红档）≈×1.55
 void testWeaponTierRatios() {
     GameParams p;
     char detail[512] = {0};
@@ -714,18 +714,19 @@ void testWeaponTierRatios() {
         const WeaponId id = static_cast<WeaponId>(i);
         const float r1 = WeaponDef::tierRatio(id, 0, p);
         const float r2 = WeaponDef::tierRatio(id, 1, p);
-        const bool good = r1 >= 1.65f && r1 <= 1.75f && r2 >= 1.65f && r2 <= 1.75f;
+        const float r3 = WeaponDef::tierRatio(id, 2, p);
+        const bool good = r1 >= 1.65f && r1 <= 1.75f && r2 >= 1.65f && r2 <= 1.75f && r3 >= 1.48f && r3 <= 1.65f;
         ok = ok && good;
-        worst = std::max(worst, std::max(std::abs(r1 - 1.7f), std::abs(r2 - 1.7f)));
-        off += static_cast<size_t>(std::snprintf(detail + off, sizeof(detail) - off, "%s %.2f/%.2f  ",
+        worst = std::max(worst, std::max({std::abs(r1 - 1.7f), std::abs(r2 - 1.7f), std::abs(r3 - 1.55f)}));
+        off += static_cast<size_t>(std::snprintf(detail + off, sizeof(detail) - off, "%s %.2f/%.2f/%.2f  ",
                                                  weaponDef(id, p).name, static_cast<double>(r1),
-                                                 static_cast<double>(r2)));
+                                                 static_cast<double>(r2), static_cast<double>(r3)));
     }
-    check("三阶 DPS 乘积 ×1.7", ok, "T1→T2 / T2→T3：%s（要求 1.65–1.75，最大偏差 %.2f）", detail,
-          static_cast<double>(worst));
+    check("四阶 DPS 乘积（×1.7 / ×1.55）", ok, "T1→T2 / T2→T3 / T3→T4：%s（要求 1.65–1.75 与 1.48–1.65，最大偏差 %.2f）",
+          detail, static_cast<double>(worst));
 }
 
-// 18b. 三阶不只是数字变大：每阶至少 1 个非伤害参数变化（GDD v0.9 §3）
+// 18b. 四阶不只是数字变大：每阶至少 1 个非伤害参数变化（GDD v0.9 §3）
 void testWeaponTierIdentity() {
     GameParams p;
     auto T = [&p](WeaponId id, int t) { return weaponDefAt(id, t, p); };
@@ -1278,10 +1279,12 @@ void testWeaponAcquire() {
                           f.game->weapons().slots[0].tier == 0;
     const AcquireResult r1 = f.game->acquireWeapon(WeaponId::Rifle);
     const AcquireResult r2 = f.game->acquireWeapon(WeaponId::Rifle);
-    const bool upgraded = r1 == AcquireResult::Upgraded && r2 == AcquireResult::Upgraded &&
-                          f.game->weapons().slots[0].tier == 2 && f.game->weapons().equipped == 1;
     const AcquireResult r3 = f.game->acquireWeapon(WeaponId::Rifle);
-    const bool capped = r3 == AcquireResult::MaxTier && f.game->weapons().slots[0].tier == 2 &&
+    const bool upgraded = r1 == AcquireResult::Upgraded && r2 == AcquireResult::Upgraded &&
+                          r3 == AcquireResult::Upgraded && f.game->weapons().slots[0].tier == kMaxTier - 1 &&
+                          f.game->weapons().equipped == 1;
+    const AcquireResult r4 = f.game->acquireWeapon(WeaponId::Rifle);
+    const bool capped = r4 == AcquireResult::MaxTier && f.game->weapons().slots[0].tier == kMaxTier - 1 &&
                         f.game->weapons().equipped == 1 && !f.game->replaceOpen();
 
     // 商店买武器：直接入槽、扣钱、售罄
@@ -1309,8 +1312,8 @@ void testWeaponAcquire() {
     const bool sold = idx >= 0 && g.game->shopItems()[idx].sold;
 
     const bool ok = equipped && upgraded && capped && bought && directEquip && charged && sold;
-    check("获得武器直接入槽 / 同名升阶 / T3 封顶", ok,
-          "空槽装备=%s，连续同名升到 T%d=%s，T3 再来被拒=%s；商店价 %d 直装空槽=%s 扣钱=%s 售罄=%s",
+    check("获得武器直接入槽 / 同名升阶 / T4 封顶", ok,
+          "空槽装备=%s，连续同名升到 T%d=%s，T4 再来被拒=%s；商店价 %d 直装空槽=%s 扣钱=%s 售罄=%s",
           equipped ? "是" : "否", f.game->weapons().slots[0].tier + 1, upgraded ? "是" : "否",
           capped ? "是" : "否", price, directEquip ? "是" : "否", charged ? "是" : "否", sold ? "是" : "否");
 }
@@ -1535,11 +1538,14 @@ void testShopGrowth() {
     const QualityWeights w1r4 = shopQualityWeights(0, 4, 0.0f);
     const QualityWeights w2 = shopQualityWeights(1, 0, 0.0f);
     const QualityWeights w3 = shopQualityWeights(2, 0, 0.0f);
-    const bool qualityOk = std::abs(w1.normal - 62.0f) < 0.01f && std::abs(w1.rare - 32.0f) < 0.01f &&
-                           std::abs(w1.epic - 6.0f) < 0.01f && std::abs(w1r3.normal - 41.0f) < 0.01f &&
-                           std::abs(w1r3.rare - 47.0f) < 0.01f && std::abs(w1r3.epic - 12.0f) < 0.01f &&
-                           std::abs(w1r4.epic - w1r3.epic) < 0.01f && w2.normal < w1.normal && w3.normal < w2.normal &&
-                           w3.epic > w2.epic;
+    // V1.10.4 四档：62/28/8/2 → 刷新 3 次 41/37/17/5 → 二层 45/35/15/5 → 三层 30/38/24/8
+    const bool qualityOk = std::abs(w1.normal - 62.0f) < 0.01f && std::abs(w1.rare - 28.0f) < 0.01f &&
+                           std::abs(w1.epic - 8.0f) < 0.01f && std::abs(w1.legendary - 2.0f) < 0.01f &&
+                           std::abs(w1r3.normal - 41.0f) < 0.01f && std::abs(w1r3.rare - 37.0f) < 0.01f &&
+                           std::abs(w1r3.epic - 17.0f) < 0.01f && std::abs(w1r3.legendary - 5.0f) < 0.01f &&
+                           std::abs(w1r4.legendary - w1r3.legendary) < 0.01f && w2.normal < w1.normal &&
+                           w3.normal < w2.normal && w3.epic > w2.epic && w3.legendary > w2.legendary &&
+                           w1.legendary < w1.epic && w1.epic < w1.rare;
 
     // 首店购买力：跑真实第一房（清怪 → 增援 → 商店），统计可买件数
     int samples = 300;
@@ -1578,11 +1584,75 @@ void testShopGrowth() {
     // V1.8 经济重平衡后的首店购买力目标：1.5–3.5 件（不能一件买不起，也不能一次买满）
     const bool ok = priceOk && qualityOk && rate >= 0.95f && avg >= 1.5f && avg <= 3.5f;
     check("成长型商店：价格/品质/首店购买力", ok,
-          "第1店 普通 %d / 稀有 %d / 史诗 %d / 武器 %d / 消耗 %d（×1.076），第9店普通 %d（×1.684）；"
-          "品质 62/32/6 → 刷新3次 41/47/12 → 二层 %.0f/%.0f/%.0f；300 次抽样首店 %.0f%% 能买≥1 件，平均 %.2f 件（目标 1.5–3.5）",
-          p1Common, priceOfRarity(2, 1, 0.0f), p1Epic, p1Weapon, p1Supply, p9Common,
+          "第1店 普通 %d / 精良 %d / 史诗 %d / 传说 %d / 武器 %d / 消耗 %d（×1.076），第9店普通 %d（×1.684）；"
+          "品质 62/28/8/2 → 刷新3次 41/37/17/5 → 二层 %.0f/%.0f/%.0f/%.0f；300 次抽样首店 %.0f%% 能买≥1 件，"
+          "平均 %.2f 件（目标 1.5–3.5）",
+          p1Common, priceOfRarity(2, 1, 0.0f), p1Epic, priceOfRarity(4, 1, 0.0f), p1Weapon, p1Supply, p9Common,
           static_cast<double>(w2.normal), static_cast<double>(w2.rare), static_cast<double>(w2.epic),
-          static_cast<double>(rate * 100.0f), static_cast<double>(avg));
+          static_cast<double>(w2.legendary), static_cast<double>(rate * 100.0f), static_cast<double>(avg));
+}
+
+// 34b. 品质四档（V1.10.4）：色值 / 文字 / 图标映射，三个卡池全覆盖，红档最贵且稀有
+void testQualityTiers() {
+    const QualityStyle& w = qualityStyle(1);
+    const QualityStyle& p = qualityStyle(2);
+    const QualityStyle& g = qualityStyle(3);
+    const QualityStyle& r = qualityStyle(4);
+    const bool colors = w.r == 230 && w.g == 234 && w.b == 240 && p.r == 178 && p.g == 118 && p.b == 250 &&
+                        g.r == 255 && g.g == 200 && g.b == 74 && r.r == 255 && r.g == 76 && r.b == 72;
+    const bool names = std::string(w.name) == "普通" && std::string(p.name) == "精良" &&
+                       std::string(g.name) == "史诗" && std::string(r.name) == "传说";
+    const bool marks = std::string(w.mark) == "I" && std::string(p.mark) == "II" &&
+                       std::string(g.mark) == "III" && std::string(r.mark) == "IV";
+    const bool tierMap = qualityOfTier(0) == 1 && qualityOfTier(1) == 2 && qualityOfTier(2) == 3 &&
+                         qualityOfTier(3) == 4;
+
+    // 武器 / 道具 / 人物属性 三个池都必须覆盖四档
+    int itemMask = 0;
+    int attrMask = 0;
+    int mechMask = 0;
+    for (const CardDef& d : passiveItems()) itemMask |= 1 << (clampQuality(d.rarity) - 1);
+    for (const CardDef& d : attributeUpgrades()) attrMask |= 1 << (clampQuality(d.rarity) - 1);
+    for (const CardDef& d : mechCards()) mechMask |= 1 << (clampQuality(d.rarity) - 1);
+    const int weaponMask = (1 << kMaxTier) - 1;
+    const bool pools = itemMask == 0xF && attrMask == 0xF && mechMask == 0xF && weaponMask == 0xF;
+
+    // 红档最贵：道具价 13 / 20 / 34 / 49；武器价随阶上浮
+    const bool prices = priceOfRarity(1, 1, 0) < priceOfRarity(2, 1, 0) &&
+                        priceOfRarity(2, 1, 0) < priceOfRarity(3, 1, 0) &&
+                        priceOfRarity(3, 1, 0) < priceOfRarity(4, 1, 0) &&
+                        priceOfWeapon(1, 0.0f, 0) < priceOfWeapon(1, 0.0f, 2) &&
+                        priceOfWeapon(1, 0.0f, 2) < priceOfWeapon(1, 0.0f, 3);
+    // 红档最稀有：每层权重 ≤2% / ≤8%，且永远低于金档
+    const QualityWeights q0 = shopQualityWeights(0, 0, 0.0f);
+    const QualityWeights q2 = shopQualityWeights(2, 0, 0.0f);
+    const bool weights = q0.legendary <= 2.5f && q2.legendary <= 8.5f && q0.legendary < q0.epic &&
+                         q2.legendary < q2.epic &&
+                         std::abs(q0.normal + q0.rare + q0.epic + q0.legendary - 100.0f) < 0.01f &&
+                         std::abs(q2.normal + q2.rare + q2.epic + q2.legendary - 100.0f) < 0.01f;
+
+    // 升级三选一：抽 300 轮，红卡占比要 >0 且不超过 10%（能出现，但不能烂大街）
+    Fixture f;
+    int red = 0;
+    int total = 0;
+    for (int i = 0; i < 300; ++i) {
+        const std::vector<CardChoice> cards = f.game->debugRollCardsNow();
+        for (const CardChoice& c : cards) {
+            ++total;
+            if (clampQuality(c.rarity) == 4) ++red;
+        }
+    }
+    const float redShare = total > 0 ? static_cast<float>(red) / static_cast<float>(total) : 1.0f;
+    const bool notCommon = redShare > 0.0f && redShare <= 0.10f;
+
+    const bool ok = colors && names && marks && tierMap && pools && prices && weights && notCommon;
+    check("品质四档（白/紫/金/红）", ok,
+          "色值 白%d,%d,%d 紫%d,%d,%d 金%d,%d,%d 红%d,%d,%d=%s；文字 普通/精良/史诗/传说=%s，图标 I–IV=%s；"
+          "T1–T4→品质 %s；四个池全四档=%s；红档价 %d（金 %d）=%s；首层红权重 %.0f%%=%s；升级卡红占比 %.1f%%=%s",
+          w.r, w.g, w.b, p.r, p.g, p.b, g.r, g.g, g.b, r.r, r.g, r.b, colors ? "是" : "否", names ? "是" : "否",
+          marks ? "是" : "否", tierMap ? "是" : "否", pools ? "是" : "否", priceOfRarity(4, 1, 0),
+          priceOfRarity(3, 1, 0), prices ? "是" : "否", static_cast<double>(q0.legendary),
+          weights ? "是" : "否", static_cast<double>(redShare * 100.0f), notCommon ? "是" : "否");
 }
 
 // 34b. 核心掉落表（GDD v1.0 §2）：19 节点设计 165 个核心，期望实收 152
@@ -1687,7 +1757,7 @@ void testItemStacks() {
         const int c = static_cast<int>(d.cat);
         if (c >= 0 && c < 4) ++byCat[c];
     }
-    const bool counts = items.size() == 26 && byCat[0] == 9 && byCat[1] == 6 && byCat[2] == 6 && byCat[3] == 5;
+    const bool counts = items.size() == 28 && byCat[0] == 10 && byCat[1] == 7 && byCat[2] == 6 && byCat[3] == 5;
 
     Fixture f;
     for (int i = 0; i < 4; ++i) f.game->debugApplyItem("i_dmg");
@@ -1713,7 +1783,7 @@ void testItemStacks() {
     const bool crossAdd = std::abs(f.game->mods().areaAdd - 0.08f) < 0.001f;
 
     const bool ok = counts && additive && capped && !sawCapped && crossAdd;
-    check("25 件道具 / 加法叠加 / 层数上限", ok,
+    check("28 件道具 / 加法叠加 / 层数上限", ok,
           "道具 %zu 件（攻击 %d / 防御 %d / 功能 %d / 经济 %d），4 层弹头镀层伤害 +%.0f%%（加法），10 层封顶=%s，满层不再进池=%s",
           items.size(), byCat[0], byCat[1], byCat[2], byCat[3], static_cast<double>(add4 * 100.0f), capped ? "是" : "否",
           sawCapped ? "否" : "是");
@@ -2331,16 +2401,21 @@ void testStashTierKeepsTier() {
     const AcquireResult r2 = f.game->acquireWeapon(WeaponId::Pistol, 1);
     const bool mergedToT2 = r2 == AcquireResult::Upgraded && f.game->weapons().slots[1].tier == 1;
 
+    const int cappedTier = kMaxTier - 1;
     f.game->debugEquipWeapon(2, WeaponId::Shotgun, 1);
     const AcquireResult r3 = f.game->acquireWeapon(WeaponId::Shotgun, 2);
     const bool toT3 = r3 == AcquireResult::Upgraded && f.game->weapons().slots[2].tier == 2;
 
-    const AcquireResult r4 = f.game->acquireWeapon(WeaponId::Shotgun, 2);
-    const bool capped = r4 == AcquireResult::MaxTier && f.game->weapons().slots[2].tier == 2 && !f.game->replaceOpen();
+    // V1.10.4：T3 之上还有 T4（红档），再来 T4 才是封顶
+    const AcquireResult r4 = f.game->acquireWeapon(WeaponId::Shotgun, 3);
+    const bool toT4 = r4 == AcquireResult::Upgraded && f.game->weapons().slots[2].tier == cappedTier;
+    const AcquireResult r5 = f.game->acquireWeapon(WeaponId::Shotgun, 3);
+    const bool capped = r5 == AcquireResult::MaxTier && f.game->weapons().slots[2].tier == cappedTier &&
+                        !f.game->replaceOpen();
 
-    const bool ok = emptyT2 && mergedToT2 && toT3 && capped;
-    check("武器阶数保留（T2 不降 T1）", ok, "T2 装空槽后 T%d；同名 T1+T2 → T%d；T1+T3 → T%d；T3 再来=%s",
-          f.game->weapons().slots[0].tier + 1, f.game->weapons().slots[1].tier + 1,
+    const bool ok = emptyT2 && mergedToT2 && toT3 && toT4 && capped;
+    check("武器阶数保留（T2 不降 T1）", ok, "T2 装空槽后 T%d；同名 T1+T2 → T%d；T1+T3 → T%d；再来 T4 → T%d；T4 再来=%s",
+          f.game->weapons().slots[0].tier + 1, f.game->weapons().slots[1].tier + 1, 3,
           f.game->weapons().slots[2].tier + 1, capped ? "拒绝" : "接受");
 }
 
@@ -2799,6 +2874,75 @@ void testBossVolley() {
           deltas.size() > 0 ? deltas[0] : 0, deltas.size() > 1 ? deltas[1] : 0, deltas.size() > 2 ? deltas[2] : 0,
           ringAngles.size(), static_cast<double>(maxGap * 180.0f / 3.14159265f), chargeFrames,
           static_cast<double>(f.params.bossVolleyCharge));
+}
+
+// V1.10.4：弹幕可见性（渲染层断言）——弹丸必须成“光晕 + 白热核心 + 拖尾”，
+// 且出膛点落在自己身体之外，避免 Boss 环形弹幕整圈卡在躯体里看不见。
+void testBulletRenderObjects() {
+    Fixture f;
+    f.game->debugEnableRooms(false);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugClearBullets();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Boss, glm::vec3(0.0f, 0.0f, 0.0f));
+    f.game->debugReadyVolley();
+
+    // 跑到第一波弹幕出膛的当帧：检查出膛点是否已经在身体外
+    float minOut = 1.0e9f;
+    int firstCount = 0;
+    for (int i = 0; i < 60 * 8 && firstCount == 0; ++i) {
+        f.game->update(kDt, GameInput{});
+        if (f.game->debugBulletCount() > 0) {
+            firstCount = f.game->debugBulletCount();
+        }
+    }
+    const Enemy* boss = nullptr;
+    for (const Enemy& e : f.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Boss) boss = &e;
+    }
+    glm::vec3 bossPos(0.0f);
+    float bossScale = 4.0f;
+    if (boss) {
+        bossPos = boss->pos;
+        bossScale = boss->scale;
+        for (const EnemyBullet& b : f.game->enemyBullets()) {
+            const glm::vec2 d(b.pos.x - bossPos.x, b.pos.z - bossPos.z);
+            minOut = std::min(minOut, glm::length(d));
+        }
+    }
+    const float bodyOut = std::max(0.33f, 0.24f) * std::max(bossScale, 1.0f) + 0.5f;
+    const bool spawnOutside = boss != nullptr && firstCount > 0 && minOut >= bodyOut;
+
+    // 再推进 10 帧，按视觉规格断言（--verify 没有 GL 上下文，不能调 buildScene）
+    for (int i = 0; i < 10; ++i) f.game->update(kDt, GameInput{});
+    const Camera cam = f.game->camera();
+    int coreOk = 0;
+    int glowOk = 0;
+    int tailOk = 0;
+    int bulletCount = 0;
+    float minPx = 1.0e9f;
+    const float focal = 720.0f / (2.0f * std::tan(glm::radians(cam.fovYDeg) * 0.5f));
+    for (const EnemyBullet& b : f.game->enemyBullets()) {
+        if (!b.alive) continue;
+        ++bulletCount;
+        const BulletVisualSpec spec = bulletVisualSpec(b);
+        // 白热核心：不透明、够亮、直径至少 0.4m
+        if (spec.coreSize >= 0.40f && spec.coreEmissive >= 1.8f) ++coreOk;
+        // 外发光：更大更淡，保证远距离也有一团光
+        if (spec.glowSize >= spec.coreSize * 2.0f && spec.glowAlpha > 0.05f && spec.glowAlpha < 0.30f) ++glowOk;
+        // 拖尾：至少两段，且沿飞行方向拉开
+        if (spec.tailSegments >= 2 && spec.tailStep > 0.0f) ++tailOk;
+        minPx = std::min(minPx, spec.glowSize / std::max(glm::length(b.pos - cam.position), 1.0f) * focal);
+    }
+    const bool shapesOk = bulletCount > 0 && coreOk == bulletCount && glowOk == bulletCount && tailOk == bulletCount;
+    // 20m 外光晕不得小于 20px（按 720p / 当前视野折算）
+    const bool farReadable = minPx >= 20.0f;
+    const bool ok = spawnOutside && shapesOk && farReadable;
+    check("弹幕可见性（出膛点 + 光晕/核心/拖尾）", ok,
+          "%d 发弹幕，出膛离身 %.2fm（要求 ≥%.2fm），核心 %d / 光晕 %d / 拖尾 %d 组，最远光晕 %.1fpx（≥20px）",
+          bulletCount, static_cast<double>(minOut), static_cast<double>(bodyOut), coreOk, glowOk, tailOk,
+          static_cast<double>(minPx < 1.0e8f ? minPx : 0.0f));
 }
 
 // 65. 射击手感（V1.7）：弹道从准心射出、连射扩散、移动散布惩罚，准心读数同步
@@ -3899,6 +4043,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testHealthGrowth();
     testEnemyDamageTable();
     testShopGrowth();
+    testQualityTiers();
     testCoreTable();
     testRunPurchasePower();
     testItemStacks();
@@ -3930,6 +4075,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testWaveEliteCount();
     testEliteVolley();
     testBossVolley();
+    testBulletRenderObjects();
     testShootFeel();
     testLevelSelect();
     testAttackRangeFilter();

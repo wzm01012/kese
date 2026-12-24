@@ -167,6 +167,143 @@ bool App::exportMapShots(const std::string& outDir, int width, int height) {
     return ok;
 }
 
+// V1.10.4：弹幕可见性验证——固定机位 + 固定步长推进，同一帧渲染「有弹幕 / 无弹幕」两张图，
+// 在每颗弹丸的投影位置做像素差分。这样不依赖人工看截图，能直接定位“逻辑有弹、画面上没有”的问题。
+bool App::exportVolleyShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+
+    auto readAll = [&](std::vector<unsigned char>& px) {
+        px.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0u);
+        // 每次读取时重新取 FBO：首次 render 之前 mFinalFbo 还是 0
+        const GLuint readFbo = mPipeline.finalFbo();
+        if (readFbo != 0) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+        } else {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            glReadBuffer(GL_BACK);
+        }
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    };
+    auto luminance = [](const unsigned char* p) {
+        return (0.2126f * static_cast<float>(p[0]) + 0.7152f * static_cast<float>(p[1]) +
+                0.0722f * static_cast<float>(p[2])) / 255.0f;
+    };
+
+    struct VolleyCase {
+        EnemyType type;
+        float distance;
+        int wantBullets;
+        int minVisible;   // 环形弹幕有半个环在 Boss 身后，本来就被身体挡住，只要求朝向玩家的一侧可读
+        const char* file;
+        const char* label;
+    };
+    const VolleyCase cases[] = {
+        {EnemyType::Elite, 8.0f, 3, 3, "volley_elite_fan_near.png", "精英扇形 · 近（8m）"},
+        {EnemyType::Elite, 20.0f, 3, 3, "volley_elite_fan_far.png", "精英扇形 · 远（20m）"},
+        {EnemyType::Boss, 12.0f, 16, 8, "volley_boss_ring.png", "Boss 环形（12m）"},
+    };
+
+    const int savedLevel = mGame->levelIndex();
+    bool ok = true;
+    for (const VolleyCase& c : cases) {
+        mGame->chooseLevel(0);   // 第一关场地更大，远距离机位不会被墙挡住
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugClearBullets();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);
+        mGame->debugSpawnEnemyOfType(c.type, glm::vec3(0.0f, 0.0f, 12.0f - c.distance));
+        mGame->debugReadyVolley();
+
+        // 推进到弹丸离开身体、飞到半途（多一些帧，保证扇形/环形都展开）
+        // 每帧把玩家摆回固定距离：Boss 会一边蓄力一边逼近，否则环形展开时已经贴脸、半个环在镜头外
+        int frames = 0;
+        for (; frames < 60 * 8; ++frames) {
+            if (!mGame->enemies().empty()) {
+                const glm::vec3 base = mGame->enemies().front().pos;
+                mGame->debugPlacePlayer(base + glm::vec3(0.0f, 0.0f, c.distance), 0.0f);
+            }
+            mGame->update(1.0f / 60.0f, GameInput{});
+            if (mGame->debugBulletCount() >= c.wantBullets) {
+                for (int k = 0; k < 10; ++k) mGame->update(1.0f / 60.0f, GameInput{});
+                break;
+            }
+        }
+
+        SceneView withBullets;
+        mGame->buildScene(withBullets, false);
+        const Camera cam = withBullets.camera;
+        std::vector<glm::vec3> positions;
+        for (const EnemyBullet& b : mGame->enemyBullets()) {
+            if (b.alive) positions.push_back(b.pos);
+        }
+        mPipeline.render(withBullets, width, height, mParams);
+        std::vector<unsigned char> pxWith;
+        readAll(pxWith);
+        mPipeline.savePng(outDir + "/" + c.file);
+
+        // 同一帧、同一机位，但清掉弹幕再渲染一张，用于差分
+        mGame->debugClearBullets();
+        SceneView without;
+        mGame->buildScene(without, false);
+        without.camera = cam;
+        mPipeline.render(without, width, height, mParams);
+        std::vector<unsigned char> pxWithout;
+        readAll(pxWithout);
+
+        const glm::mat4 vp = cam.viewProj();
+        int onScreen = 0;
+        int hidden = 0;
+        float minDiff = 1.0f;
+        float minPx = 1.0e9f;
+        for (const glm::vec3& p : positions) {
+            const glm::vec4 clip = vp * glm::vec4(p, 1.0f);
+            if (clip.w <= 0.05f) continue;
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            if (std::abs(ndc.x) > 0.98f || std::abs(ndc.y) > 0.98f) continue;
+            ++onScreen;
+            const int cx = static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(width));
+            const int cy = static_cast<int>((ndc.y * 0.5f + 0.5f) * static_cast<float>(height));
+            float best = 0.0f;
+            for (int dy = -5; dy <= 5; ++dy) {
+                for (int dx = -5; dx <= 5; ++dx) {
+                    const int x = std::clamp(cx + dx, 0, width - 1);
+                    const int y = std::clamp(cy + dy, 0, height - 1);
+                    const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u;
+                    const float d = luminance(&pxWith[idx]) - luminance(&pxWithout[idx]);
+                    best = std::max(best, d);
+                }
+            }
+            if (best <= 0.04f) {
+                ++hidden;
+            } else {
+                minDiff = std::min(minDiff, best);   // 只统计可读弹丸，避免被正确遮挡的弹丸拉低读数
+            }
+            // 投影直径（像素）：判定是否“小到看不见”（光晕直径 = 5 × 半径）
+            const float dist = glm::length(p - cam.position);
+            const float pixelDiameter =
+                0.20f * 5.0f / std::max(dist, 0.1f) * static_cast<float>(height) /
+                (2.0f * std::tan(glm::radians(cam.fovYDeg) * 0.5f));
+            minPx = std::min(minPx, pixelDiameter);
+        }
+
+        // 可见判定：朝向镜头的一侧必须有足够多弹丸可读（onScreen - hidden）
+        const int visibleCount = onScreen - hidden;
+        const bool visible = visibleCount >= c.minVisible;
+        ok = ok && visible;
+        logInfo("[弹幕截图] %s：在屏 %d/%zu 发，可读 %d 发（要求 ≥%d），最小亮度差 %.3f，光晕直径 %.1fpx，%s（%s）",
+                c.label, onScreen, positions.size(), visibleCount, c.minVisible, static_cast<double>(minDiff),
+                static_cast<double>(minPx < 1.0e8f ? minPx : 0.0f), visible ? "可见" : "不可见", c.file);
+    }
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("弹幕可见性截图%s：%s（%dx%d）", ok ? "完成" : "未通过", outDir.c_str(), width, height);
+    return ok;
+}
+
 } // namespace kese
 
 // —— 临时调试：把 MRT 的颜色/法线/线性深度导出为 PNG，便于定位描边问题 ——

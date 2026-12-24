@@ -33,6 +33,22 @@ bool hasIcon(const std::vector<unsigned int>& icons, int index) {
     return index >= 0 && index < static_cast<int>(icons.size()) && icons[static_cast<size_t>(index)] != 0;
 }
 
+// 品质四档（白/紫/金/红）：色值与文字标识统一从 game/Quality.h 取
+ImU32 qualityCol(int rarity, int alpha = 255) {
+    const QualityStyle& q = qualityStyle(rarity);
+    return IM_COL32(q.r, q.g, q.b, alpha);
+}
+
+// 品质图标：档位个小方块（颜色 + 图标双重标识，不只靠颜色）
+void qualityPips(ImDrawList* dl, const ImVec2& pos, int rarity, float pipW = 5.0f, int alpha = 255) {
+    const ImU32 col = qualityCol(rarity, alpha);
+    const int n = clampQuality(rarity);
+    for (int i = 0; i < n; ++i) {
+        const ImVec2 a(pos.x + static_cast<float>(i) * (pipW + 2.0f), pos.y);
+        dl->AddRectFilled(a, ImVec2(a.x + pipW, a.y + pipW * 0.62f), col, 1.0f);
+    }
+}
+
 // 道具 id → passiveItems() 下标（商店卡片用）
 int itemIconIndex(const CardDef* def) {
     if (!def) return -1;
@@ -413,7 +429,10 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         char title[96];
         std::snprintf(title, sizeof(title), "%s T%d", def.name, std::clamp(slot.tier, 0, kMaxTier - 1) + 1);
         const ImVec2 nameSize = ImGui::CalcTextSize(title);
-        textWithShadow(dl, ImVec2(pos.x - nameSize.x, pos.y - 50.0f), IM_COL32(190, 205, 220, 225), title);
+        textWithShadow(dl, ImVec2(pos.x - nameSize.x, pos.y - 50.0f),
+                       slot.occupied() ? qualityCol(qualityOfTier(slot.tier), 235)
+                                       : IM_COL32(190, 205, 220, 225),
+                       title);
         const ImVec2 sz = ImGui::CalcTextSize(state);
         textWithShadow(dl, ImVec2(pos.x - sz.x, pos.y - 26.0f), IM_COL32(235, 240, 245, 240), state);
         drawBar(dl, ImVec2(pos.x - 220.0f, pos.y), ImVec2(220.0f, 12.0f), ratio, fill,
@@ -467,8 +486,10 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                 }
                 std::snprintf(sub, sizeof(sub), "T%d · %s", slot.tier + 1, compact);
             }
-            // 满阶（T3）高亮金色（GDD v0.8 §1.3）
+            // V1.10.4：品质四档配色——满阶不再统一金色，T1 白 / T2 紫 / T3 金 / T4 红
             const bool maxTier = slot.occupied() && slot.tier >= kMaxTier - 1;
+            const int quality = slot.occupied() ? qualityOfTier(slot.tier) : 1;
+            const ImU32 qualityColor = qualityCol(quality, maxTier ? 255 : 240);
             const ImU32 textColor = active ? IM_COL32(238, 246, 252, 255)
                                            : (slot.occupied() ? IM_COL32(160, 172, 186, 225)
                                                               : IM_COL32(108, 114, 124, 200));
@@ -484,24 +505,21 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                 dl->AddText(ImVec2(x + 6.0f, y + 1.0f), IM_COL32(220, 230, 240, 235), num);
                 char tier[16];
                 std::snprintf(tier, sizeof(tier), "T%d", slot.tier + 1);
-                dl->AddText(ImVec2(x + 47.0f, y + 6.0f),
-                            maxTier ? IM_COL32(255, 214, 120, 250) : textColor, tier);
+                dl->AddText(ImVec2(x + 47.0f, y + 6.0f), slot.occupied() ? qualityColor : textColor, tier);
                 dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.72f, ImVec2(x + 47.0f, y + 27.0f),
                             active ? IM_COL32(170, 220, 240, 235) : IM_COL32(132, 144, 158, 210), compact);
+                if (slot.occupied()) qualityPips(dl, ImVec2(x + 47.0f, y + 22.0f), quality, 4.0f, 230);
             } else {
                 // 没有图标：退回纯文字（与旧版一致，不崩）
                 char numbered[64];
                 std::snprintf(numbered, sizeof(numbered), "%d %s", i + 1, label);
-                dl->AddText(ImVec2(x + 7.0f, y + 6.0f),
-                            maxTier ? IM_COL32(255, 214, 120, 250) : textColor, numbered);
+                dl->AddText(ImVec2(x + 7.0f, y + 6.0f), slot.occupied() ? qualityColor : textColor, numbered);
                 dl->AddText(ImVec2(x + 7.0f, y + 25.0f),
                             active ? IM_COL32(170, 220, 240, 230) : IM_COL32(120, 130, 142, 200), sub);
             }
-            // 空槽用虚线感的细边表示
+            // 空槽用虚线感的细边表示；有武器时边框 = 品质色
             const ImU32 border = active ? IM_COL32(110, 205, 245, 240)
-                                        : (slot.occupied() ? (maxTier ? IM_COL32(226, 186, 96, 220)
-                                                                      : IM_COL32(80, 88, 100, 140))
-                                                           : IM_COL32(96, 104, 118, 120));
+                                        : (slot.occupied() ? qualityCol(quality, 210) : IM_COL32(96, 104, 118, 120));
             dl->AddRect(ImVec2(x, y), ImVec2(x + chipW, y + chipH), border, 3.0f, 0, active ? 2.0f : 1.0f);
         }
     }
@@ -525,11 +543,12 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
             const float y = bottom - cell - static_cast<float>(row) * (cell + cgap);
             const glm::ivec3 c = itemCategoryColor(items[i].cat);
             const ImU32 fill = IM_COL32(c.x / 3, c.y / 3, c.z / 3, 220);
-            const ImU32 edge = items[i].rarity >= 3 ? IM_COL32(196, 150, 246, 240)
-                                                    : (items[i].rarity == 2 ? IM_COL32(110, 175, 235, 235)
-                                                                            : IM_COL32(c.x, c.y, c.z, 200));
+            // V1.10.4：边 = 品质色，底部 3px 条 = 档位数量的品质印记（颜色 + 图标）
+            const int quality = clampQuality(items[i].rarity);
+            const ImU32 edge = qualityCol(quality, 240);
             dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cell, y + cell), fill, 3.0f);
             dl->AddRect(ImVec2(x, y), ImVec2(x + cell, y + cell), edge, 3.0f, 0, 1.4f);
+            qualityPips(dl, ImVec2(x + 3.0f, y + cell - 7.0f), quality, 4.0f, 245);
             const ImVec2 tsz = ImGui::CalcTextSize(items[i].abbr);
             if (hasIcon(mItemIcons, static_cast<int>(i))) {
                 // V1.9.0：道具图标（没有图标时回退文字缩写，保证信息不丢）
@@ -949,18 +968,15 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         ImU32 accent = IM_COL32(110, 175, 235, 255);
         const char* kindName = "道具";
         if (it.kind == ShopItemKind::Weapon) {
-            accent = IM_COL32(240, 168, 82, 255);
             kindName = "武器";
         } else if (it.kind == ShopItemKind::Mech) {
-            accent = IM_COL32(186, 138, 240, 255);
             kindName = "机制";
         } else if (it.kind == ShopItemKind::Supply) {
-            accent = IM_COL32(120, 220, 160, 255);
             kindName = "消耗";
-        } else if (it.kind == ShopItemKind::Item) {
-            const glm::ivec3 c = itemCategoryColor(it.def ? it.def->cat : ItemCategory::Attack);
-            accent = IM_COL32(c.x, c.y, c.z, 255);
         }
+        // V1.10.4：卡片外框 / 顶部条 / 品质文字统一用品质色（白/紫/金/红）
+        const int quality = clampQuality(it.rarity);
+        accent = qualityCol(quality, 255);
 
         const bool affordable = game.currency() >= it.price;
         const bool canBuy = affordable;
@@ -995,9 +1011,16 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         }
 
         char head[80];
-        std::snprintf(head, sizeof(head), "%s · %s", kindName,
-                      it.rarity >= 3 ? "史诗" : (it.rarity == 2 ? "稀有" : "普通"));
+        std::snprintf(head, sizeof(head), "%s · %s", kindName, qualityStyle(quality).name);
         dl->AddText(ImVec2(a.x + 14.0f, a.y + 16.0f), it.sold ? IM_COL32(110, 114, 120, 220) : accent, head);
+        // 品质图标：档位个方块（颜色 + 图标，不只靠颜色）
+        qualityPips(dl, ImVec2(a.x + 14.0f, a.y + 33.0f), quality, 7.0f, it.sold ? 120 : 235);
+        // 道具分类仍以文字标出（外框已经让给品质色）
+        if (it.kind == ShopItemKind::Item && it.def) {
+            const glm::ivec3 cc = itemCategoryColor(it.def->cat);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.78f, ImVec2(a.x + 14.0f + 9.0f * 4.0f + 8.0f, a.y + 31.0f),
+                        IM_COL32(cc.x, cc.y, cc.z, 220), itemCategoryName(it.def->cat));
+        }
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.04f, ImVec2(a.x + 14.0f, a.y + 44.0f),
                     it.sold ? IM_COL32(120, 124, 130, 220) : IM_COL32(240, 246, 252, 250), it.name.c_str(),
                     nullptr, cardW - 28.0f);
@@ -1455,11 +1478,9 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
         const bool hovered = ImGui::IsMouseHoveringRect(a, b, false);
         if (hovered && ImGui::IsMouseClicked(0)) mCardChoice = i;
 
-        ImU32 accent = IM_COL32(110, 175, 235, 255);
-        if (card.def) {
-            const glm::ivec3 c = itemCategoryColor(card.def->cat);
-            accent = IM_COL32(c.x, c.y, c.z, 255);
-        }
+        // V1.10.4：人物属性卡也按品质四档着色（外框 + 顶部条 + 文字 + 图标）
+        const int quality = clampQuality(card.rarity);
+        const ImU32 accent = qualityCol(quality, 255);
 
         dl->AddRectFilled(a, b, hovered ? IM_COL32(30, 36, 46, 248) : IM_COL32(18, 21, 26, 240), 6.0f);
         dl->AddRect(a, b, hovered ? IM_COL32(255, 255, 255, 235) : accent, 6.0f, 0, hovered ? 3.0f : 2.0f);
@@ -1485,9 +1506,9 @@ void Ui::drawCardPanel(Game& game, const UiContext& ctx) {
         const float headX = (cardTex != 0) ? (a.x + 70.0f) : (a.x + 16.0f);
 
         char head[64];
-        std::snprintf(head, sizeof(head), "人物属性 · %s",
-                      card.rarity >= 3 ? "史诗" : (card.rarity == 2 ? "稀有" : "普通"));
+        std::snprintf(head, sizeof(head), "人物属性 · %s", qualityStyle(quality).name);
         dl->AddText(ImVec2(headX, a.y + 16.0f), accent, head);
+        qualityPips(dl, ImVec2(headX, a.y + 33.0f), quality, 7.0f, 235);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.10f, ImVec2(headX, a.y + 42.0f),
                     IM_COL32(240, 246, 252, 250), card.name.c_str(), nullptr, b.x - headX - 12.0f);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.92f, ImVec2(a.x + 16.0f, a.y + 86.0f),

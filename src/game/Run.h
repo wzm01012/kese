@@ -2,6 +2,7 @@
 #include <glm/vec3.hpp>
 #include <vector>
 #include "core/Params.h"
+#include "game/Quality.h"
 #include "game/Weapon.h"
 
 namespace kese {

@@ -85,7 +85,7 @@ glm::mat4 segmentMatrix(const glm::vec3& a, const glm::vec3& b, float thickness)
 }
 
 const char* tierLabel(int tier) {
-    static const char* kLabels[kMaxTier] = {"T1", "T2", "T3"};
+    static const char* kLabels[kMaxTier] = {"T1", "T2", "T3", "T4"};
     return kLabels[std::clamp(tier, 0, kMaxTier - 1)];
 }
 
@@ -1488,6 +1488,9 @@ void Game::fireVolley(Enemy& enemy) {
     glm::vec3 toChest = chest - origin;
     const float len = glm::length(toChest);
     const glm::vec3 aim = len > 1.0e-3f ? toChest / len : glm::vec3(0.0f, 0.0f, -1.0f);
+    // V1.10.4：出膛点必须落在自己身体之外。原先直接从身体中心发射，弹丸在头几帧
+    // 完全被自己的不透明躯体挡住（Boss 环形 16 发实测整环不可见），玩家只看到“抬手不出弹”。
+    const float bodyOut = std::max(0.33f, 0.24f) * std::max(enemy.scale, 1.0f) + 0.55f;
     const int pattern = enemy.volleyPattern++;
     const float speed = mParams.bulletSpeed;
 
@@ -1495,19 +1498,22 @@ void Game::fireVolley(Enemy& enemy) {
         enemy.volleyCd = mParams.bossVolleyCd;
         if (pattern % 3 == 2) {
             // 环形弹幕：等角 16 发，速度较慢，给走位留窗口
+            // 环半径至少覆盖自身身体，否则一圈弹丸会卡在躯体里看不见
+            const float ringRadius = std::max(1.4f, bodyOut);
             const int n = 16;
             for (int i = 0; i < n; ++i) {
                 const float ang = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(n);
                 const glm::vec3 d(std::sin(ang), 0.0f, -std::cos(ang));
-                spawnBullet(origin + d * 1.4f, d * (speed * 0.72f), enemy.damage * 0.42f,
+                spawnBullet(origin + d * ringRadius, d * (speed * 0.72f), enemy.damage * 0.42f,
                             glm::vec3(0.86f, 0.46f, 1.0f), true, 5.5f);
             }
             if (mAudio) mAudio->play(Sfx::Cannon, 0.45f);
         } else {
             // 瞄准扇形：5 发 ±18°（保留朝玩家胸口的下压角，避免从头顶飞过）
+            const glm::vec3 muzzle = origin + aim * bodyOut;
             for (int i = -2; i <= 2; ++i) {
                 const glm::vec3 d = glm::normalize(rotateY(aim, glm::radians(9.0f * static_cast<float>(i))));
-                spawnBullet(origin + d * 0.9f, d * speed, enemy.damage * 0.5f, glm::vec3(1.0f, 0.42f, 0.30f), true,
+                spawnBullet(muzzle + d * 0.25f, d * speed, enemy.damage * 0.5f, glm::vec3(1.0f, 0.42f, 0.30f), true,
                             4.5f);
             }
             if (mAudio) mAudio->play(Sfx::Cannon, 0.35f);
@@ -1516,12 +1522,26 @@ void Game::fireVolley(Enemy& enemy) {
     }
 
     enemy.volleyCd = mParams.eliteVolleyCd;
+    const glm::vec3 muzzle = origin + aim * bodyOut;
     for (int i = -1; i <= 1; ++i) {
         const glm::vec3 d = glm::normalize(rotateY(aim, glm::radians(11.0f * static_cast<float>(i))));
-        spawnBullet(origin + d * 0.8f, d * (speed * 0.92f), enemy.damage * 0.55f, glm::vec3(1.0f, 0.66f, 0.24f),
-                    false, 4.2f);
+        spawnBullet(muzzle + d * 0.15f, d * (speed * 0.92f), enemy.damage * 0.55f,
+                    glm::vec3(1.0f, 0.66f, 0.24f), false, 4.2f);
     }
     if (mAudio) mAudio->play(Sfx::Shotgun, 0.32f);
+}
+
+// V1.10.4：弹体视觉规格（渲染与自检共用）
+BulletVisualSpec bulletVisualSpec(const EnemyBullet& b) {
+    BulletVisualSpec s;
+    s.coreSize = b.radius * 2.3f;
+    s.glowSize = b.radius * 5.0f;
+    s.coreColor = glm::mix(b.color, glm::vec3(1.0f), 0.55f);
+    s.coreEmissive = 2.1f;
+    s.glowAlpha = 0.13f;
+    s.tailSegments = 2;
+    s.tailStep = 0.34f;
+    return s;
 }
 
 float Game::debugBulletDamageSum() const {
@@ -2217,13 +2237,13 @@ void Game::buildShopItems() {
     for (int i = 0; i < 4; ++i) mShopItems[i] = ShopItem{};
 
     std::vector<CardChoice> weaponPool = buildWeaponCards();
-    // 道具池：层数未满的可叠加道具
-    std::vector<const CardDef*> itemPool[3];
+    // 道具池：层数未满的可叠加道具（V1.10.4 四档品质）
+    std::vector<const CardDef*> itemPool[kQualityCount];
     for (const CardDef& d : passiveItems()) {
         const int idx = itemIndex(d);
         const int stack = (idx >= 0 && idx < static_cast<int>(mItemStacks.size())) ? mItemStacks[static_cast<size_t>(idx)] : 0;
         if (stack >= d.stackMax) continue;   // 满层不再进池（GDD v0.8 §4.3）
-        itemPool[std::clamp(d.rarity, 1, 3) - 1].push_back(&d);
+        itemPool[clampQuality(d.rarity) - 1].push_back(&d);
     }
     // 机制卡：唯一，已获得的不再出现
     std::vector<const CardDef*> mechPool;
@@ -2250,20 +2270,21 @@ void Game::buildShopItems() {
         return true;
     };
     auto rollRarity = [&]() {
-        const float total = std::max(w.normal + w.rare + w.epic, 0.001f);
+        const float total = std::max(w.normal + w.rare + w.epic + w.legendary, 0.001f);
         const float r = randomRange(0.0f, total);
         if (r < w.normal) return 1;
         if (r < w.normal + w.rare) return 2;
-        return 3;
+        if (r < w.normal + w.rare + w.epic) return 3;
+        return 4;
     };
     auto takeItem = [&]() -> const CardDef* {
         int rarity = rollRarity();
-        for (int guard = 0; guard < 3; ++guard) {
-            std::vector<const CardDef*>& pool = itemPool[std::clamp(rarity, 1, 3) - 1];
+        for (int guard = 0; guard < kQualityCount; ++guard) {
+            std::vector<const CardDef*>& pool = itemPool[clampQuality(rarity) - 1];
             if (!pool.empty()) return takeIndex(pool);
-            rarity = rarity >= 3 ? 1 : rarity + 1;   // 该品质没货 → 顺延
+            rarity = rarity >= kQualityCount ? 1 : rarity + 1;   // 该品质没货 → 顺延
         }
-        for (int r = 0; r < 3; ++r) {
+        for (int r = 0; r < kQualityCount; ++r) {
             if (!itemPool[r].empty()) return takeIndex(itemPool[r]);
         }
         return nullptr;
@@ -2285,7 +2306,7 @@ void Game::buildShopItems() {
             it.rarity = c.rarity;
             it.action = c.action;
             it.targetSlot = c.targetSlot;
-            it.price = priceOfWeapon(passed, mMods.shopDiscount);
+            it.price = priceOfWeapon(passed, mMods.shopDiscount, c.tier);
             char buf[224];
             std::snprintf(buf, sizeof(buf), "购买后直接生效：同名槽升阶 / 空槽装备 T%d / 满槽替换（基础 DPS %.0f · %s）",
                           c.tier + 1, def.baseDps, def.area ? "群战" : "单体");
@@ -2356,7 +2377,7 @@ bool Game::buyShopItem(int index) {
         // V1.5：武器不再进暂存区，直接装备 / 同名升阶 / 满槽替换（替换时可选出售旧枪）
         const AcquireResult r = acquireWeapon(static_cast<WeaponId>(it.weaponId), it.tier);
         if (r == AcquireResult::Invalid || r == AcquireResult::MaxTier) {
-            setNotice(r == AcquireResult::MaxTier ? "该武器已满级（T3），无法再升阶" : "该武器不可用");
+            setNotice(r == AcquireResult::MaxTier ? "该武器已满级（T4 传说），无法再升阶" : "该武器不可用");
             return false;
         }
         finalizePurchase(index);
@@ -2736,7 +2757,7 @@ std::vector<CardChoice> Game::buildWeaponCards() const {
             const int nextTier = mWeapons.slots[ownedSlot].tier + 1;
             c.action = 1;
             c.tier = nextTier;   // V1.5：购买即升阶，阶数随卡带到目标槽
-            c.rarity = 2;
+            c.rarity = qualityOfTier(nextTier);   // V1.10.4：武器品质 = 目标阶数（T1 白 / T4 红）
             c.name += std::string(" ") + tierLabel(nextTier);
             char buf[200];
             std::snprintf(buf, sizeof(buf), "购买即升阶 %s → %s（DPS ×%.2f）",
@@ -2772,20 +2793,42 @@ std::vector<CardChoice> Game::rollCards() {
         return c;
     };
 
-    // 高品质（史诗 3 / 稀有 2）优先出现在前两位，保证每次升级都有可感知的选择差异
-    std::vector<CardChoice> high;
-    std::vector<CardChoice> low;
+    // V1.10.4：四档品质按权重抽（白 55 / 紫 30 / 金 12 / 红 3），红档只是偶尔出现
+    static const float kCardQualityWeights[kQualityCount] = {55.0f, 30.0f, 12.0f, 3.0f};
+    std::vector<CardChoice> buckets[kQualityCount];
     for (const CardChoice& c : pool) {
-        (c.rarity >= 2 ? high : low).push_back(c);
+        buckets[clampQuality(c.rarity) - 1].push_back(c);
     }
 
     std::vector<CardChoice> out;
     for (int i = 0; i < 3; ++i) {
-        std::vector<CardChoice>* src = &low;
-        if (!high.empty() && (i < 2 || low.empty())) src = &high;
-        if (src->empty()) src = high.empty() ? &low : &high;
-        if (src->empty()) break;
-        out.push_back(drawFrom(*src));
+        int pick = -1;
+        for (int guard = 0; guard < kQualityCount && pick < 0; ++guard) {
+            float total = 0.0f;
+            for (int q = 0; q < kQualityCount; ++q) {
+                if (!buckets[q].empty()) total += kCardQualityWeights[q];
+            }
+            if (total <= 0.0f) break;
+            float r = randomRange(0.0f, total);
+            for (int q = 0; q < kQualityCount; ++q) {
+                if (buckets[q].empty()) continue;
+                if (r < kCardQualityWeights[q]) {
+                    pick = q;
+                    break;
+                }
+                r -= kCardQualityWeights[q];
+            }
+        }
+        if (pick < 0) {
+            for (int q = 0; q < kQualityCount; ++q) {
+                if (!buckets[q].empty()) {
+                    pick = q;
+                    break;
+                }
+            }
+        }
+        if (pick < 0) break;
+        out.push_back(drawFrom(buckets[pick]));
     }
     return out;
 }
@@ -3375,6 +3418,20 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                             glm::vec3(0.014f, 0.014f, 0.014f), glm::vec4(1.0f, 0.88f, 0.45f, 0.75f), 0.0f, true, 1.5f);
                 }
             }
+            if (vtier >= 3) {
+                // V1.10.4 T4（传说）：红色描边 + 外圈能量粒子，和品质色一致
+                const glm::vec3 qc = qualityColor(4);
+                const glm::vec4 red(qc.r, qc.g, qc.b, 0.9f);
+                pushBox(base + up * 0.064f, glm::vec3(0.056f, 0.006f, 0.54f), red, 0.0f, true, 1.4f);
+                pushBox(base - up * 0.064f, glm::vec3(0.056f, 0.006f, 0.54f), red, 0.0f, true, 1.4f);
+                for (int k = 0; k < 4; ++k) {
+                    const float phase = mElapsed * 3.1f + static_cast<float>(k) * 1.3f;
+                    const float off = 0.075f * std::sin(phase * 2.7f);
+                    const float along = 0.06f + 0.20f * static_cast<float>(k);
+                    pushBox(base + fwd * along + up * (0.075f + off) + right * off,
+                            glm::vec3(0.012f, 0.012f, 0.012f), glm::vec4(qc, 0.8f), 0.0f, true, 1.8f);
+                }
+            }
         }
     }
 
@@ -3468,32 +3525,44 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         }
     }
 
-    // V1.7：敌人弹幕（高亮弹丸 + 两段拖尾，颜色区分精英 / Boss / 环形）
+    // V1.7：敌人弹幕（高亮弹丸 + 拖尾，颜色区分精英 / Boss / 环形）
+    // V1.10.4：统一弹体——「外发光球 + 白热核心 + 双段拖尾」，不再用单个小方块；
+    // 外圈用大一点的淡光晕保证远距离（20m+）也能看到，核心保证近距离能读出方向。
     for (const EnemyBullet& b : mBullets) {
         if (!b.alive) continue;
-        const float s = b.radius * 2.0f;
+        const BulletVisualSpec spec = bulletVisualSpec(b);
+
+        RenderObject glow;
+        glow.mesh = &prims::sphere();
+        glow.color = glm::vec4(b.color, spec.glowAlpha);
+        glow.alpha = spec.glowAlpha;
+        glow.emissive = 1.5f;
+        glow.castShadow = false;
+        glow.model = boxMatrix(b.pos, glm::vec3(spec.glowSize));
+        out.transparent.push_back(glow);
+
         RenderObject orb;
-        orb.mesh = &prims::cube();
-        orb.color = glm::vec4(b.color, 0.95f);
-        orb.alpha = 0.95f;
-        orb.emissive = 1.4f;
+        orb.mesh = &prims::sphere();
+        orb.color = glm::vec4(spec.coreColor, 1.0f);
+        orb.alpha = 1.0f;
+        orb.emissive = spec.coreEmissive;
         orb.castShadow = false;
-        orb.model = boxMatrix(b.pos, glm::vec3(s));
+        orb.model = boxMatrix(b.pos, glm::vec3(spec.coreSize));
         out.transparent.push_back(orb);
 
         const float speed = glm::length(b.vel);
         if (speed > 1.0e-3f) {
             const glm::vec3 back = b.vel / speed;
-            for (int k = 1; k <= 2; ++k) {
+            for (int k = 1; k <= spec.tailSegments; ++k) {
                 RenderObject tail;
-                tail.mesh = &prims::cube();
-                const float fade = 0.40f / static_cast<float>(k);
+                tail.mesh = &prims::sphere();
+                const float fade = 0.34f / static_cast<float>(k);
                 tail.color = glm::vec4(b.color, fade);
                 tail.alpha = fade;
-                tail.emissive = 1.1f;
+                tail.emissive = 1.3f;
                 tail.castShadow = false;
-                tail.model = boxMatrix(b.pos - back * (0.30f * static_cast<float>(k)),
-                                       glm::vec3(s * (1.0f - 0.28f * static_cast<float>(k))));
+                tail.model = boxMatrix(b.pos - back * (spec.tailStep * static_cast<float>(k)),
+                                       glm::vec3(spec.coreSize * (1.0f - 0.24f * static_cast<float>(k))));
                 out.transparent.push_back(tail);
             }
         }

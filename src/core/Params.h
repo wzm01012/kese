@@ -75,7 +75,7 @@ struct GameParams {
 
     // —— 成长循环（GDD v0.5 B 方案）——
     int   startSlots      = 6;      // GDD v0.8：6 槽开局全开，起手 rifle + pistol
-    int   tierCap         = 3;      // T1–T3 封顶
+    int   tierCap         = 4;      // V1.10.4：T1–T4 封顶（T4 = 红档）
     float xpBase          = 170.0f; // GDD v0.9 §5.2：升级经验 = 170 + 20 × (等级-1)
     float xpPerLevel      = 20.0f;
     // GDD v0.9 §1.5：删除 minTime 兜底与增援补刷，改为预算式连续涌入
