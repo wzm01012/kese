@@ -4586,6 +4586,85 @@ void testEndWaveBatch() {
           bossAlive ? "是" : "否", victory ? "是" : "否");
 }
 
+// V1.10.26：贴首领走位——贴住 8.64 m 首领时每帧都能脱离、沿边缘滑动；被顶到墙角也能走出来
+void testBossContact() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->debugSetSpawning(false);
+    f.game->chooseLevel(0);
+    f.game->debugStartRoom(9);
+    f.game->debugClearEnemies();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f);
+    f.game->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, 1.15f), false);
+    f.game->debugFinishSpawnAnims();
+    float bossR = 0.0f;
+    for (const Enemy& e : f.game->enemies()) {
+        if (e.alive && e.type == EnemyType::Boss) bossR = e.radius;
+    }
+    auto gapToBoss = [&](const glm::vec3& p) {
+        float best = 1.0e9f;
+        for (const Enemy& e : f.game->enemies()) {
+            if (!e.alive || e.type != EnemyType::Boss) continue;
+            const glm::vec3 d = p - e.pos;
+            best = std::min(best, glm::length(glm::vec2(d.x, d.z)));
+        }
+        return best;
+    };
+
+    // ① 贴住首领横移 1.5 s：必须持续有位移（不能卡住），且不会钻到首领身体里
+    GameInput slide;
+    slide.move = glm::vec2(1.0f, 0.0f);
+    int stuckFrames = 0;
+    float moved = 0.0f;
+    float minGap = 1.0e9f;
+    glm::vec3 prev = f.game->player().pos;
+    for (int i = 0; i < 90; ++i) {
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(kDt, slide);
+        const glm::vec3 now = f.game->player().pos;
+        const float step = glm::length(now - prev);
+        if (step < 0.002f) ++stuckFrames;
+        moved += step;
+        prev = now;
+        minGap = std::min(minGap, gapToBoss(now));
+    }
+    const bool slideOk = stuckFrames <= 8 && moved > 1.2f && minGap > 0.35f;
+
+    // ② 墙角：玩家挤在墙角、首领从内侧顶住，仍能沿墙滑出
+    f.game->debugClearEnemies();
+    f.game->debugPlacePlayer(glm::vec3(-18.4f, 0.0f, -13.4f), 0.0f);
+    const glm::vec3 cornerStart = f.game->player().pos;
+    f.game->debugSpawnBossAt(cornerStart + glm::vec3(1.9f, 0.0f, 1.3f), false);
+    f.game->debugFinishSpawnAnims();
+    GameInput intoWall;
+    intoWall.move = glm::vec2(-1.0f, -1.0f);
+    for (int i = 0; i < 45; ++i) {
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(kDt, intoWall);
+    }
+    const float cornerShift = glm::length(f.game->player().pos - cornerStart);
+    GameInput alongWall;
+    alongWall.move = glm::vec2(1.0f, 0.0f);
+    for (int i = 0; i < 90; ++i) {
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(kDt, alongWall);
+    }
+    const float escaped = glm::length(f.game->player().pos - cornerStart);
+    // 顶墙期间不许穿出房间（还在可走范围内），之后必须能沿墙滑出
+    const glm::vec3 cornerEnd = f.game->player().pos;
+    const float halfW = f.params.roomWidth * 0.5f - f.params.playerRadius + 0.02f;
+    const float halfD = f.params.roomDepth * 0.5f - f.params.playerRadius + 0.02f;
+    const bool insideRoom = std::abs(cornerEnd.x) <= halfW && std::abs(cornerEnd.z) <= halfD;
+    const bool cornerOk = insideRoom && escaped > 0.8f && gapToBoss(cornerEnd) > 0.35f;
+
+    const bool ok = slideOk && cornerOk;
+    check("贴首领走位：脱离 / 沿边滑动 / 墙角不卡死", ok,
+          "首领半径 %.2f m；贴住横移 1.5 s 位移 %.2f m（卡住帧 %d，最小间隙 %.2f m）；"
+          "墙角顶墙位移 %.2f m（仍在房间内=%s），沿墙滑出 %.2f m",
+          static_cast<double>(bossR), static_cast<double>(moved), stuckFrames, static_cast<double>(minGap),
+          static_cast<double>(cornerShift), insideRoom ? "是" : "否", static_cast<double>(escaped));
+}
+
 // 71.3 V1.10.15：非 Boss 体型放大后仍能通过窄通道（后巷净宽 1.8 m）
 void testEnemyCorridorFit() {
     Fixture f;
@@ -5346,6 +5425,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testCityScene();
     testCitySpawnClearance();
     testCityBoss();
+    testBossContact();
     testEndWaveBatch();
     testEnemyModels();
     testEnemyModelRender();

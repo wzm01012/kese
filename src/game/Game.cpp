@@ -442,6 +442,50 @@ void Game::updatePlayer(float dt, const GameInput& input) {
     mRoom.resolveCircle(mPlayer.pos, mParams.playerRadius);
 }
 
+// V1.10.26：玩家 ↔ 敌人分离。首领体宽 4 m、普通怪 0.7–1 m，原来的实现完全没有玩家侧推挤，
+// 贴住时既会穿模、又可能被冲撞击退塞进墙角后动不了。这里每帧做一次「推出 + 贴墙滑动」：
+//   ① 先沿「敌人 → 玩家」法线推出重叠量，再整体走一次房间圆-盒推出；
+//   ② 若法线方向被墙挡住（推出的有效位移不足），改走切线滑动，取两侧里推得开的一侧；
+//   ③ 首领按 0.92 半径参与（模型臂展很宽，按全半径推会把玩家顶飞），且不阻挡普通行走。
+void Game::separatePlayerFromEnemies(const GameInput& input) {
+    const float pr = mParams.playerRadius;
+    for (const Enemy& e : mEnemies) {
+        if (!e.alive || e.spawnAnim < 0.0f) continue;
+        glm::vec3 delta = mPlayer.pos - e.pos;
+        delta.y = 0.0f;
+        const float dist = glm::length(delta);
+        const float rSum = pr + e.radius * 0.92f;
+        if (dist >= rSum) continue;
+        const glm::vec3 n = (dist > 1.0e-4f) ? delta / dist : glm::vec3(1.0f, 0.0f, 0.0f);
+        const float pen = rSum - dist + 0.01f;
+
+        // ① 沿法线推出
+        glm::vec3 target = mPlayer.pos + n * pen;
+        mRoom.resolveCircle(target, pr);
+        const float along = glm::dot(target - mPlayer.pos, n);
+        if (along >= pen * 0.4f) {
+            mPlayer.pos = target;
+            continue;
+        }
+
+        // ② 法线被墙挡住：沿切线滑动（优先玩家当前输入方向，其次离敌人更远的一侧）
+        const glm::vec3 tangent(-n.z, 0.0f, n.x);
+        glm::vec3 wish(input.move.x, 0.0f, -input.move.y);
+        if (wish.x * wish.x + wish.z * wish.z < 1.0e-6f) wish = tangent;
+        const float sign = glm::dot(wish, tangent) < 0.0f ? -1.0f : 1.0f;
+        glm::vec3 slide = mPlayer.pos + tangent * (pen * 1.6f) * sign + n * (pen * 0.25f);
+        mRoom.resolveCircle(slide, pr);
+        const glm::vec3 sd = slide - mPlayer.pos;
+        if (sd.x * sd.x + sd.z * sd.z > 1.0e-8f) {
+            mPlayer.pos = slide;
+        } else {
+            // ③ 两侧都不足（被顶死在墙角）：至少沿法线推出一部分，绝不把玩家留在敌人身体里
+            mPlayer.pos += n * (pen * 0.5f);
+            mRoom.resolveCircle(mPlayer.pos, pr);
+        }
+    }
+}
+
 // ============================================================================
 //  瞄准 / 射线
 // ============================================================================
@@ -1420,8 +1464,14 @@ void Game::updateEnemies(float dt) {
                 if (!e.slamHit && glm::length(d2p) < e.radius + 0.95f) {
                     e.slamHit = true;
                     damagePlayer(e.damage * 2.0f);
-                    mPlayer.pos += e.slamDir * 2.0f;   // 撞飞位移
-                    mRoom.resolveCircle(mPlayer.pos, 0.35f);
+                    // V1.10.26：击退改为 8 段扫掠，每段都做一次圆-盒推出——
+                    // 原来一次性 +2 m 再推出，撞到墙角时可能被塞进相邻盒体，玩家动不了
+                    const glm::vec3 knock = e.slamDir * 2.0f;
+                    for (int step = 0; step < 8; ++step) {
+                        glm::vec3 next = mPlayer.pos + knock * (1.0f / 8.0f);
+                        mRoom.resolveCircle(next, mParams.playerRadius);
+                        mPlayer.pos = next;
+                    }
                     setNotice("被 BOSS 撞飞！", 1.2f);
                 }
                 if (e.slamDash <= 0.0f) {
@@ -1906,6 +1956,8 @@ void Game::update(float dt, const GameInput& input) {
         ScopedStage stage("ai");
         updateEnemies(dt);
     }
+    // V1.10.26：玩家与敌人（尤其 8.64 m 首领）的软碰撞分离——保证贴住也能脱离、能沿边缘滑动
+    separatePlayerFromEnemies(input);
     updatePickups(dt);
     updateRoom(dt);
 }

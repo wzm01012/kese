@@ -569,6 +569,7 @@ private:
     // 更新
     void updateCamera();
     void updatePlayer(float dt, const GameInput& input);
+    void separatePlayerFromEnemies(const GameInput& input);   // V1.10.26
     void updateWeapons(float dt, const GameInput& input);
     void updateBeamSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, float dt, bool wantFire);
     void updateEnemies(float dt);

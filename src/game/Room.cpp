@@ -296,8 +296,17 @@ bool Room::lineOfSight(const glm::vec3& a, const glm::vec3& b) const {
 }
 
 void Room::resolveCircle(glm::vec3& position, float radius) const {
-    for (const Aabb& box : mSolids) {
-        pushOutCircle(position, radius, box);
+    // V1.10.26：多迭代 3 轮——墙角 / 车与楼之间这类「凹角」里，单轮推出可能把圆顶进相邻盒体，
+    // 下一轮才被推回来，表现为贴墙时原地抖动或卡死。多轮收敛后每帧都能稳定脱离。
+    for (int pass = 0; pass < 3; ++pass) {
+        bool moved = false;
+        for (const Aabb& box : mSolids) {
+            const glm::vec3 before = position;
+            pushOutCircle(position, radius, box);
+            const glm::vec3 d = position - before;
+            if (d.x * d.x + d.z * d.z > 1.0e-10f) moved = true;
+        }
+        if (!moved) break;
     }
     // 边界兜底：保证不会掉出房间
     const float halfW = mWidth * 0.5f - radius;
