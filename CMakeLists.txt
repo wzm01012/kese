@@ -59,6 +59,7 @@ set(KESE_SOURCES
     src/game/Marsh.cpp
     src/game/CityBlock.cpp
     src/game/Run.cpp
+    src/game/EnemyModel.cpp
     src/game/Shop.cpp
     src/game/Weapon.cpp
     src/game/Game.cpp

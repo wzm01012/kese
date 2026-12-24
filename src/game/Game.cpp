@@ -2,6 +2,7 @@
 #include "core/Audio.h"
 #include "core/Profiler.h"
 #include "game/AssetLibrary.h"
+#include "game/EnemyModel.h"
 #include "game/Viewmodel.h"
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,19 @@ glm::mat4 boxMatrix(const glm::vec3& center, const glm::vec3& size) {
     m = glm::translate(m, center);
     m = glm::scale(m, size);
     return m;
+}
+
+// V1.10.12：敌人模型部件 → 引擎图元（模型数据本身不依赖 GL，--verify 可直接断言）
+const Mesh& enemyPartMesh(EnemyMeshKind kind) {
+    switch (kind) {
+        case EnemyMeshKind::Cylinder: return prims::cylinder();
+        case EnemyMeshKind::Sphere:   return prims::sphere();
+        case EnemyMeshKind::Cone:     return prims::cone();
+        case EnemyMeshKind::Torus:    return prims::torus();
+        case EnemyMeshKind::Cube:     break;
+        default:                      break;
+    }
+    return prims::cube();
 }
 
 glm::mat4 segmentMatrix(const glm::vec3& a, const glm::vec3& b, float thickness) {
@@ -478,10 +492,16 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
         const Enemy& e = mEnemies[i];
         if (!e.alive) continue;
         if (!inAttackRange(e.pos)) continue;   // V1.8：攻击范围圈外不结算（射线直接穿过）
-        const glm::vec3 feet = e.pos + glm::vec3(0.0f, 0.25f * e.scale, 0.0f);
-        const glm::vec3 head = e.pos + glm::vec3(0.0f, 1.72f * e.scale, 0.0f);
+        // V1.10.12：命中胶囊按当前类型模型的高度与碰撞半径取值，保证“打得到看到的身体”；
+        // 近战 / 远程 / 精英 / 首领的模型尺寸不同，胶囊不再固定 1.72 m × 0.44 m。
+        const EnemyArchetype& arch = enemyArchetype(e.type);
+        const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
+        const glm::vec3 feet = e.pos + glm::vec3(0.0f, 0.18f * e.scale, 0.0f);
+        const glm::vec3 head =
+            e.pos + glm::vec3(0.0f, std::max(model.height - 0.06f, 1.0f) * e.scale, 0.0f);
+        const float hitRadius = std::max(0.44f * e.scale, arch.radius);
         float th = 0.0f;
-        if (!rayCapsule(origin, dir, feet, head, 0.44f * e.scale, th)) continue;
+        if (!rayCapsule(origin, dir, feet, head, hitRadius, th)) continue;
         if (th > range) continue;
         if (th < best.t) {
             best.hit = true;
@@ -3450,42 +3470,37 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             const float windupT = (e.state == Enemy::State::Windup)
                                       ? glm::clamp(e.stateTime / glm::max(mParams.enemyWindup, 0.01f), 0.0f, 1.0f)
                                       : 0.0f;
-            glm::vec3 bodyColor = e.color;
-            bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
-            if (e.hitFlash > 0.0f) bodyColor = glm::mix(bodyColor, glm::vec3(1.0f), 0.65f);
-
+            // V1.10.12：按敌人类型 + 关卡主题拼装低多边形模型。
+            // 同一类型跨关卡共用骨架，只换配色；受击闪白 / 前摇变红按部件统一染色，
+            // 碰撞半径与命中胶囊仍取 Enemy::radius / 模型高度（见 castShot）。
+            const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
             const float scale = e.scale * (0.35f + 0.65f * e.spawnAnim);
             glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
 
-            RenderObject body;
-            body.mesh = &prims::cube();
-            body.color = glm::vec4(bodyColor, 1.0f);
-            glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 0.95f * scale, 0.0f));
-            m = m * rot;
-            m = glm::scale(m, glm::vec3(0.66f, 1.5f, 0.48f) * scale);
-            body.model = m;
-            out.opaque.push_back(body);
+            for (int pi = 0; pi < model.count; ++pi) {
+                const EnemyModelPart& part = model.parts[pi];
+                glm::vec3 partColor = part.color;
+                partColor = glm::mix(partColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
+                if (e.hitFlash > 0.0f) partColor = glm::mix(partColor, glm::vec3(1.0f), 0.65f);
 
-            RenderObject head;
-            head.mesh = &prims::cube();
-            head.color = glm::vec4(glm::vec3(bodyColor) * 1.12f, 1.0f);
-            glm::mat4 hm = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 1.86f * scale, 0.0f));
-            hm = hm * rot;
-            hm = glm::scale(hm, glm::vec3(0.38f, 0.36f, 0.38f) * scale);
-            head.model = hm;
-            out.opaque.push_back(head);
-
-            // 远程/精英的识别标记
-            if (e.ranged || e.type == EnemyType::Elite || e.type == EnemyType::Boss) {
-                RenderObject crest;
-                crest.mesh = &prims::cube();
-                const glm::vec3 crestColor =
-                    e.type == EnemyType::Boss ? glm::vec3(1.0f, 0.25f, 0.2f) : glm::vec3(1.0f, 0.85f, 0.35f);
-                crest.color = glm::vec4(crestColor, 0.9f);
-                crest.emissive = 0.8f;
-                crest.model = boxMatrix(e.pos + glm::vec3(0.0f, 2.25f * scale, 0.0f),
-                                        glm::vec3(0.22f, 0.10f, 0.22f) * std::max(scale, 0.6f));
-                out.transparent.push_back(crest);
+                RenderObject piece;
+                piece.mesh = &enemyPartMesh(part.mesh);
+                piece.color = glm::vec4(partColor, 1.0f);
+                piece.emissive = part.emissive;
+                piece.specular = 0.08f;   // 敌人用哑光装甲：避免高光把配色洗白
+                // 只让体积较大的装甲件投影，护目镜 / 发光件 / 刀刃不进阴影 pass（软渲省一半以上开销）
+                const float volume = part.size.x * part.size.y * part.size.z;
+                piece.castShadow = (part.emissive <= 0.0f && volume >= 0.02f);
+                glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos);
+                m = m * rot;
+                m = glm::scale(m, glm::vec3(scale));
+                m = glm::translate(m, part.center);
+                if (part.yawDeg != 0.0f) {
+                    m = glm::rotate(m, glm::radians(part.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                }
+                m = glm::scale(m, part.size);
+                piece.model = m;
+                out.opaque.push_back(piece);
             }
 
             if (windupT > 0.0f) {
@@ -3543,16 +3558,36 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 }
             }
         } else {
-            RenderObject corpse;
-            corpse.mesh = &prims::cube();
-            corpse.color = glm::vec4(0.38f, 0.30f, 0.28f, 1.0f);
-            corpse.specular = 0.12f;
-            glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 0.22f, 0.0f));
+            // V1.10.12：尸体改用该类型模型的体型与配色（躯干 + 头 + 武器散落），
+            // 大型敌人倒下后占地随体型放大，不再所有怪都是同一个尺寸的方块。
+            const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
+            const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
+            const float cs = std::min(e.scale, 2.4f);
+            const float lieLen = std::max(model.height * 0.86f, 1.1f);
+            const float lieWide = std::max(model.bodyRadius * 2.0f, 0.5f);
+            const glm::vec3 dark = glm::vec3(pal.plate) * 0.62f;
+
+            RenderObject torso;
+            torso.mesh = &prims::cube();
+            torso.color = glm::vec4(dark, 1.0f);
+            torso.specular = 0.12f;
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 0.17f * cs, 0.0f));
             m = m * glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
-            m = m * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-            m = glm::scale(m, glm::vec3(0.66f, 0.42f, 1.5f) * std::min(e.scale, 1.6f));
-            corpse.model = m;
-            out.opaque.push_back(corpse);
+            m = glm::scale(m, glm::vec3(lieWide, 0.34f, lieLen) * cs);
+            torso.model = m;
+            out.opaque.push_back(torso);
+
+            RenderObject head;
+            head.mesh = &prims::cube();
+            head.color = glm::vec4(glm::vec3(pal.armor) * 0.7f, 1.0f);
+            const float yawRad = glm::radians(e.yawDeg);
+            const glm::vec3 fwd(-std::sin(yawRad), 0.0f, -std::cos(yawRad));
+            glm::mat4 hm = glm::translate(glm::mat4(1.0f),
+                                          e.pos + fwd * (lieLen * 0.55f * cs) + glm::vec3(0.0f, 0.20f * cs, 0.0f));
+            hm = hm * glm::rotate(glm::mat4(1.0f), yawRad, glm::vec3(0.0f, 1.0f, 0.0f));
+            hm = glm::scale(hm, glm::vec3(0.30f, 0.26f, 0.30f) * cs);
+            head.model = hm;
+            out.opaque.push_back(head);
         }
     }
 

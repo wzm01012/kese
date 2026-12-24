@@ -452,6 +452,13 @@ public:
     void debugSpawnEnemyAt(const glm::vec3& pos);
     void debugSpawnEnemyOfType(EnemyType type, const glm::vec3& pos, bool reinforce = false);
     void debugClearEnemies();
+    // V1.10.12：把出生生长动画直接推到满（截图 / 模型尺寸自检用）
+    void debugFinishSpawnAnims() {
+        for (Enemy& e : mEnemies) {
+            e.spawnAnim = 1.0f;
+            e.hitFlash = 0.0f;   // 出生闪白会盖住配色，截图 / 颜色断言前清零
+        }
+    }
     void debugSwitchWeapon(int index) { selectSlot(index); }
     void debugEquipWeapon(int slot, WeaponId id, int tier);
     void debugClearSlots();

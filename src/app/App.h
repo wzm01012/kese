@@ -54,6 +54,8 @@ public:
     bool exportShopShots(const std::string& outDir, int width, int height);
     // V1.10.7：开火瞬间截图（枪口闪光回归验证；窗口必须等于截图分辨率）
     bool exportFireShots(const std::string& outDir, int width, int height);
+    // V1.10.12：敌人模型特写（近战 / 远程 / 自爆 / 盾卫 / 精英 / 首领）+ 四关实景
+    bool exportEnemyShots(const std::string& outDir, int width, int height);
     bool dumpDebugTextures(const std::string& outDir);
     void rebuildRoomIfNeeded();
 

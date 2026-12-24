@@ -6,6 +6,7 @@
 #include "core/Version.h"
 #include "game/Game.h"
 #include "game/AssetLibrary.h"
+#include "game/EnemyModel.h"
 #include "game/Room.h"
 #include "game/Run.h"
 #include "game/Viewmodel.h"
@@ -3667,6 +3668,141 @@ void testCityBoss() {
           static_cast<double>(ttkSec), winNow ? "是" : "否");
 }
 
+// ============================================================================
+//  V1.10.12：敌人模型——类型造型 / 关卡配色 / 骨架与碰撞一致 / 渲染件数
+// ============================================================================
+void testEnemyModels() {
+    const EnemyType types[] = {EnemyType::Grunt, EnemyType::Shooter, EnemyType::Bomber,
+                               EnemyType::Shield, EnemyType::Elite, EnemyType::Boss};
+    const LevelTheme themes[] = {LevelTheme::City, LevelTheme::Lab, LevelTheme::Courtyard, LevelTheme::Marsh};
+
+    bool countOk = true;
+    bool bodyOk = true;
+    bool skeletonOk = true;
+    bool paletteOk = true;
+    bool shapeOk = true;
+    int minParts = 99;
+    int maxParts = 0;
+    float worstRatio = 1.0f;
+
+    for (EnemyType t : types) {
+        const EnemyArchetype& a = enemyArchetype(t);
+        const EnemyModel& base = enemyModelTemplate(t, themes[0]);
+        minParts = std::min(minParts, base.count);
+        maxParts = std::max(maxParts, base.count);
+        if (base.count < 8 || base.count > kEnemyModelMaxParts) countOk = false;
+
+        for (int i = 0; i < base.count; ++i) {
+            const EnemyModelPart& p = base.parts[i];
+            if (p.size.x <= 0.0f || p.size.y <= 0.0f || p.size.z <= 0.0f) bodyOk = false;
+        }
+
+        const float wantRadius = a.radius / std::max(a.scale, 0.01f);
+        for (LevelTheme th : themes) {
+            const EnemyModel& m = enemyModelTemplate(t, th);
+            if (m.count != base.count) skeletonOk = false;
+            for (int i = 0; i < m.count && i < base.count; ++i) {
+                const EnemyModelPart& p = m.parts[i];
+                const EnemyModelPart& q = base.parts[i];
+                if (p.mesh != q.mesh || p.weapon != q.weapon || std::abs(p.yawDeg - q.yawDeg) > 1.0e-4f ||
+                    glm::length(p.center - q.center) > 1.0e-5f ||
+                    glm::length(p.size - q.size) > 1.0e-5f) {
+                    skeletonOk = false;
+                }
+            }
+            const float ratio = m.bodyRadius / std::max(wantRadius, 1.0e-3f);
+            worstRatio = std::max(worstRatio, ratio);
+            if (ratio < 0.75f || ratio > 1.15f) bodyOk = false;
+
+            const EnemyPalette pal = enemyPalette(t, th);
+            const EnemyPalette pal0 = enemyPalette(t, themes[0]);
+            const float diff = glm::length(pal.armor - pal0.armor) + glm::length(pal.accent - pal0.accent) +
+                               glm::length(pal.glow - pal0.glow);
+            if (th != themes[0] && diff < 0.18f) paletteOk = false;
+        }
+
+        // 造型与定位：近战持械 / 远程长枪 / 自爆体挂炸弹 / 盾卫大盾；首领靠体型而非武器
+        const float reach = base.weaponReach;
+        switch (t) {
+            case EnemyType::Grunt:   shapeOk = shapeOk && reach > 0.38f; break;
+            case EnemyType::Shooter: shapeOk = shapeOk && reach > 0.60f; break;
+            case EnemyType::Bomber:  shapeOk = shapeOk && reach > 0.35f; break;
+            case EnemyType::Shield:  shapeOk = shapeOk && reach > 0.38f; break;
+            case EnemyType::Elite:   shapeOk = shapeOk && reach > 0.45f; break;
+            case EnemyType::Boss:
+                shapeOk = shapeOk && base.bodyRadius >= 0.45f && base.height >= 2.10f;
+                break;
+            default: break;
+        }
+    }
+
+    // 剪影阶梯：精英 > 近战，首领 > 精英（体型更大，辨识度更高）
+    const EnemyModel& grunt = enemyModelTemplate(EnemyType::Grunt, LevelTheme::City);
+    const EnemyModel& elite = enemyModelTemplate(EnemyType::Elite, LevelTheme::City);
+    const EnemyModel& boss = enemyModelTemplate(EnemyType::Boss, LevelTheme::City);
+    const bool ladder = elite.height > grunt.height && boss.height > elite.height &&
+                        boss.bodyRadius > elite.bodyRadius;
+
+    const bool ok = countOk && bodyOk && skeletonOk && paletteOk && shapeOk && ladder;
+    check("敌人模型：类型造型 + 关卡配色 + 碰撞对齐", ok,
+          "件数 %d–%d；非武器水平半径 / (radius÷scale) 最差 %.2f（0.75–1.15）；四关骨架一致=%s，"
+          "四关配色有差异=%s；近战持械 / 远程长枪 / 自爆炸弹 / 盾卫大盾=%s；"
+          "剪影高度 近战 %.2f < 精英 %.2f < 首领 %.2f=%s",
+          minParts, maxParts, static_cast<double>(worstRatio), skeletonOk ? "是" : "否",
+          paletteOk ? "是" : "否", shapeOk ? "是" : "否", static_cast<double>(grunt.height),
+          static_cast<double>(elite.height), static_cast<double>(boss.height), ladder ? "是" : "否");
+}
+
+void testEnemyModelRender() {
+    // --verify 没有 OpenGL 上下文（prims::* 是 GL 资源），这里不调 buildScene，
+    // 直接按 Enemy::scale 折算世界尺寸，断言「画出来的身体」与命中胶囊 / 碰撞半径不脱节。
+    const EnemyType types[] = {EnemyType::Grunt, EnemyType::Shooter, EnemyType::Bomber,
+                               EnemyType::Shield, EnemyType::Elite, EnemyType::Boss};
+    const LevelTheme themes[] = {LevelTheme::City, LevelTheme::Lab, LevelTheme::Courtyard, LevelTheme::Marsh};
+
+    bool bodyOk = true;
+    bool capsuleOk = true;
+    bool aimOk = true;
+    int totalParts = 0;
+    char detail[512] = {0};
+
+    for (LevelTheme theme : themes) {
+        for (EnemyType t : types) {
+            const EnemyModel& m = enemyModelTemplate(t, theme);
+            const EnemyArchetype& a = enemyArchetype(t);
+            totalParts += m.count;
+
+            const float worldBody = m.bodyRadius * a.scale;
+            const float worldTop = m.height * a.scale;
+            // 身体不得明显超出碰撞圆（视觉 vs 碰撞错位），也不得瘦到只剩一半
+            if (worldBody > a.radius * 1.15f || worldBody < a.radius * 0.72f) bodyOk = false;
+            // 命中胶囊：半径取 max(0.44×scale, radius)，顶端按模型高度；必须罩住身体
+            const float capsuleRadius = std::max(0.44f * a.scale, a.radius);
+            const float capsuleTop = std::max(m.height - 0.06f, 1.0f) * a.scale;
+            if (capsuleRadius < worldBody * 0.98f || capsuleTop < worldTop * 0.94f) capsuleOk = false;
+            // 自动瞄准点 1.05×scale 必须落在模型身体高度内
+            if (1.05f * a.scale > worldTop) aimOk = false;
+        }
+    }
+
+    for (EnemyType t : types) {
+        const EnemyModel& m = enemyModelTemplate(t, LevelTheme::City);
+        const EnemyArchetype& a = enemyArchetype(t);
+        if (std::strlen(detail) < sizeof(detail) - 32) {
+            char one[40];
+            std::snprintf(one, sizeof(one), "%s%.2fm ", enemyModelStyleName(t),
+                          static_cast<double>(m.height * a.scale));
+            std::strncat(detail, one, sizeof(detail) - std::strlen(detail) - 1);
+        }
+    }
+
+    const bool ok = bodyOk && capsuleOk && aimOk;
+    check("敌人模型：世界尺寸 / 命中胶囊 / 瞄准点", ok,
+          "四关 × 六类共 %d 件；身体半径在碰撞半径 72–115%% 内=%s；命中胶囊罩住模型（半径 max(0.44×scale, radius) / 顶端齐头）=%s；"
+          "自动瞄准点落在身体高度内=%s；世界身高 %s",
+          totalParts, bodyOk ? "是" : "否", capsuleOk ? "是" : "否", aimOk ? "是" : "否", detail);
+}
+
 void testCityScene() {
     Fixture f;
     f.game->debugEnableRooms(true);
@@ -4585,6 +4721,8 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testMarshScene();
     testCityScene();
     testCityBoss();
+    testEnemyModels();
+    testEnemyModelRender();
     testWeaponAssets();
     testWeaponAssetMapping();
     testViewmodelPlan();

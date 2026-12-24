@@ -1,5 +1,6 @@
 #include "app/App.h"
 #include "core/Log.h"
+#include "game/EnemyModel.h"
 
 #include <cstdio>
 #include <algorithm>
@@ -191,6 +192,117 @@ bool App::exportMapShots(const std::string& outDir, int width, int height) {
     logInfo("地图跑图截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
     return ok;
 }
+
+// V1.10.12：敌人模型交付截图——六类特写（第一关路口做展示场）+ 四关实景（各主题配色）
+bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    const int savedLevel = mGame->levelIndex();
+    bool ok = true;
+
+    auto makeCam = [](const glm::vec3& eye, const glm::vec3& target, float fovDeg) {
+        Camera cam;
+        cam.position = eye;
+        const glm::vec3 dir = glm::normalize(target - eye);
+        cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+        cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+        cam.fovYDeg = fovDeg;
+        return cam;
+    };
+    auto shoot = [&](const Camera& cam, const std::string& file) {
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        scene.camera = cam;
+        mPipeline.render(scene, width, height, mParams);
+        return mPipeline.savePng(outDir + "/" + file);
+    };
+
+    // ① 六类特写：统一在第一关路口取景（地面平整、背景是街区），机位按体型拉开
+    struct CloseupCase {
+        EnemyType type;
+        float eyeX;
+        float eyeY;
+        float eyeZ;
+        float targetY;
+        float fov;
+        const char* file;
+        const char* label;
+    };
+    const CloseupCase closeups[] = {
+        {EnemyType::Grunt, 1.20f, 1.35f, 2.60f, 0.95f, 45.0f, "enemy_melee_grunt.png",
+         "近战 · 突袭体（板甲 + 砍刀）"},
+        {EnemyType::Shooter, 2.40f, 1.45f, 3.10f, 0.95f, 45.0f, "enemy_ranged_shooter.png",
+         "远程 · 狙击体（轻装 + 长枪）"},
+        {EnemyType::Bomber, 1.40f, 1.05f, 3.00f, 0.75f, 45.0f, "enemy_bomber.png",
+         "自爆体（燃料罐 + 引信）"},
+        {EnemyType::Shield, 2.40f, 1.55f, 2.80f, 1.00f, 46.0f, "enemy_shield.png",
+         "盾卫（塔盾 + 钉头锤）"},
+        {EnemyType::Elite, 3.80f, 3.00f, 2.40f, 2.00f, 46.0f, "enemy_elite.png",
+         "精英 · 守卫者（披风 + 双角 + 巨斧）"},
+        {EnemyType::Boss, 5.80f, 7.50f, -1.50f, 4.30f, 50.0f, "enemy_boss.png",
+         "首领 · 街区碾压者（熔炉核心巨躯）"},
+    };
+    for (const CloseupCase& c : closeups) {
+        mGame->chooseLevel(0);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+        mGame->debugSpawnEnemyOfType(c.type, glm::vec3(0.0f, 0.0f, 6.0f));
+        mGame->debugFinishSpawnAnims();
+        const Camera cam =
+            makeCam(glm::vec3(c.eyeX, c.eyeY, c.eyeZ), glm::vec3(0.0f, c.targetY, 6.0f), c.fov);
+        ok = shoot(cam, c.file) && ok;
+        logInfo("[敌人截图] %s → %s", c.label, c.file);
+    }
+
+    // ② 四关实景：同一套「近战 + 远程 + 精英」编成，看每关的配色与场景主题
+    for (int li = 0; li < levelDefCount(); ++li) {
+        mGame->chooseLevel(li);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        const glm::vec3 spawn = mRoom.playerSpawn();
+        mGame->debugPlacePlayer(spawn, 0.0f);
+        mGame->debugClearSlots();   // 截图用：关掉自动开火，避免刚刷的敌人被击中闪白
+        const glm::vec3 fwd(0.0f, 0.0f, -1.0f);
+        const glm::vec3 right(1.0f, 0.0f, 0.0f);
+        struct PackEntry {
+            EnemyType type;
+            glm::vec3 off;
+        };
+        const PackEntry pack[] = {
+            {EnemyType::Grunt, fwd * 4.6f + right * 1.5f},
+            {EnemyType::Shooter, fwd * 6.4f + right * -1.9f},
+            {EnemyType::Elite, fwd * 8.4f + right * 0.2f},
+        };
+        for (const PackEntry& p : pack) {
+            glm::vec3 pos = spawn + p.off;
+            pos.y = 0.0f;
+            mRoom.resolveCircle(pos, enemyArchetype(p.type).radius + 0.35f);
+            mGame->debugSpawnEnemyOfType(p.type, pos);
+        }
+        mGame->debugFinishSpawnAnims();
+        for (int i = 0; i < 2; ++i) mGame->update(1.0f / 240.0f, GameInput{});
+
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        mPipeline.render(scene, width, height, mParams);
+        const LevelTheme theme = levelDefs()[static_cast<size_t>(li)].theme;
+        const char* tag = "city";
+        if (theme == LevelTheme::Lab) tag = "lab";
+        else if (theme == LevelTheme::Courtyard) tag = "courtyard";
+        else if (theme == LevelTheme::Marsh) tag = "marsh";
+        char name[96];
+        std::snprintf(name, sizeof(name), "enemies_level%d_%s.png", li + 1, tag);
+        ok = mPipeline.savePng(outDir + "/" + name) && ok;
+        logInfo("[敌人截图] 第 %d 关实景（%s配色）→ %s", li + 1, enemyThemeName(theme), name);
+    }
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("敌人模型截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
+    return ok;
+}
+
 
 // V1.10.4：弹幕可见性验证——固定机位 + 固定步长推进，同一帧渲染「有弹幕 / 无弹幕」两张图，
 // 在每颗弹丸的投影位置做像素差分。这样不依赖人工看截图，能直接定位“逻辑有弹、画面上没有”的问题。

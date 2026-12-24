@@ -12,10 +12,11 @@ void printUsage() {
     std::printf(
         "kese V1（默认无参数直接进入正式循环：启动先选关（街区十字路口 / 废弃实验区 / 阳光庭院 / 雾沼湿地），"
         "一关 10 波 / 波次倒计时与掉落，阵亡或通关结束）\n"
-        "  --verify              只跑逻辑层验收自检（不开窗口，104 项）\n"
+        "  --verify              只跑逻辑层验收自检（不开窗口，107 项）\n"
         "  --stability <秒>      自动交战稳定性测试（含内存采样）\n"
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-map <目录>     导出第一关街区的俯瞰 / 街道实景 / 转角店铺跑图截图\n"
+        "  --shot-enemies <目录> 导出六类敌人模型特写 + 四关实景（主题配色）\n"
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
         "  --shot-fire <目录>    导出开火瞬间截图并断言准心区无白色方块（含 UI，窗口=截图分辨率）\n"
@@ -35,6 +36,7 @@ int main(int argc, char** argv) {
     bool volleyShotMode = false;
     bool shopShotMode = false;
     bool fireShotMode = false;
+    bool enemyShotMode = false;
     bool panelOpen = false;
     bool noShadows = false;
     bool safeRender = false;
@@ -64,6 +66,9 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-fire" && i + 1 < argc) {
             fireShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-enemies" && i + 1 < argc) {
+            enemyShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-res" && i + 1 < argc) {
             const char* spec = argv[++i];
@@ -104,7 +109,7 @@ int main(int argc, char** argv) {
     app.params().safeRender = safeRender;
     app.setGlInfoOnly(glInfo);
 
-    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode) {
+    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || enemyShotMode) {
         // 商店 / 开火 / 街区跑图截图要把 UI 合成进图，窗口必须等于截图分辨率（其它模式用 640×360 离屏即可）
         const bool needsWindowMatch = shopShotMode || fireShotMode || mapShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
@@ -124,6 +129,8 @@ int main(int argc, char** argv) {
             ok = app.exportVolleyShots(shotDir, shotWidth, shotHeight);
         } else if (mapShotMode) {
             ok = app.exportMapShots(shotDir, shotWidth, shotHeight);
+        } else if (enemyShotMode) {
+            ok = app.exportEnemyShots(shotDir, shotWidth, shotHeight);
         } else {
             ok = app.exportCompareSequence(shotDir, shotWidth, shotHeight);
         }
@@ -145,7 +152,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1.10.11 循环启动完成：第一关第十波 BOSS「街区碾压者」（9000 血 / 冲撞前摇+位移+硬直 / 偶尔远程 / 无时间限制 / 击杀即通关）+ 四路口地界墙 + 广场精简 + 8 栋楼 + 4 块空地 / 简单难度 / 四关任选 / 商店锁定 / 醒目货币与倒计时 / 枪口圆球火光 / 28 件道具 / 10 波");
+    kese::logInfo("V1.10.12 循环启动完成：六类敌人模型全部重做（近战重甲持械 / 远程轻装长枪 / 自爆体燃料罐 / 盾卫塔盾 / 精英披风双角 / 首领熔炉巨躯）+ 四关主题配色（街区 / 实验室 / 庭院 / 雾沼）+ 第一关 BOSS「街区碾压者」+ 四关任选 / 商店锁定 / 28 件道具 / 10 波");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {
