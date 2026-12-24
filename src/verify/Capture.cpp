@@ -356,6 +356,89 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
 }
 
 
+// V1.10.22：精英「守卫者」按关卡分模型的交付截图
+//   第一/二关（街区 / 实验室）= Mech 机械守卫；第三/四关（庭院 / 雾沼）= Giant 巨人。
+//   ① 四关近景：同一机位、同一 4.60 m 身高，只换关卡主题（证明占比一致、主题色区分）；
+//   ② 正面构图：正对镜头的全身像（检查「正面在本地 +Z」与转向后的朝向）；
+//   ③ 战斗构图：第一人称视角（含 HUD / 手持武器），精英贴身压迫 + 小怪围上来。
+bool App::exportEliteShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    const int savedLevel = mGame->levelIndex();
+    bool ok = true;
+
+    auto makeCam = [](const glm::vec3& eye, const glm::vec3& target, float fovDeg) {
+        Camera cam;
+        cam.position = eye;
+        const glm::vec3 dir = glm::normalize(target - eye);
+        cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+        cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+        cam.fovYDeg = fovDeg;
+        return cam;
+    };
+    auto shoot = [&](const Camera& cam, const std::string& file, bool weapon = false) {
+        SceneView scene;
+        mGame->buildScene(scene, weapon);
+        scene.camera = cam;
+        mPipeline.render(scene, width, height, mParams);
+        return mPipeline.savePng(outDir + "/" + file);
+    };
+
+    // ① 四关近景：以精英为圆心，机位固定（右前 3/4，能同时看到脸 / 胸口装饰 / 一侧轮廓）
+    const char* levelTag[4] = {"l1_city", "l2_lab", "l3_courtyard", "l4_marsh"};
+    for (int li = 0; li < levelDefCount() && li < 4; ++li) {
+        mGame->chooseLevel(li);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+        mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(0.0f, 0.0f, 6.0f));
+        mGame->debugFinishSpawnAnims();
+        const Camera cam = makeCam(glm::vec3(2.60f, 3.30f, -0.30f), glm::vec3(0.0f, 2.35f, 6.0f), 52.0f);
+        char name[96];
+        std::snprintf(name, sizeof(name), "elite_%s.png", levelTag[li]);
+        ok = shoot(cam, name) && ok;
+        logInfo("[精英截图] 第 %d 关（%s）→ %s", li + 1,
+                enemyThemeName(levelDefs()[static_cast<size_t>(li)].theme), name);
+    }
+
+    // ② 正面构图：第三关（巨人）正对镜头，居中全身像
+    mGame->chooseLevel(2);
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+    mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(0.0f, 0.0f, 6.0f));
+    mGame->debugFinishSpawnAnims();
+    ok = shoot(makeCam(glm::vec3(0.0f, 2.70f, -1.40f), glm::vec3(0.0f, 2.30f, 6.0f), 46.0f),
+               "elite_front.png") && ok;
+
+    // ③ 战斗构图：第三关（庭院）巨人贴身压迫 + 小怪围上来，第一人称含 HUD
+    mGame->chooseLevel(2);
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 10.0f), 0.0f);
+    // 先把进关横幅（3 s）跑完，再摆怪，避免构图被横幅与小怪挤镜
+    for (int i = 0; i < 210; ++i) mGame->update(1.0f / 60.0f, GameInput{});
+    mGame->debugClearEnemies();
+    mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(1.40f, 0.0f, 3.20f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(-3.00f, 0.0f, 5.20f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(3.40f, 0.0f, 6.40f));
+    mGame->debugFinishSpawnAnims();
+    mGame->debugFaceEnemiesToPlayer();
+    for (int i = 0; i < 6; ++i) mGame->update(1.0f / 60.0f, GameInput{});
+    {
+        int fbW = 0;
+        int fbH = 0;
+        glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+        const int uiW = (fbW > 0) ? fbW : width;
+        const int uiH = (fbH > 0) ? fbH : height;
+        ok = captureUiFrame(outDir + "/elite_combat.png", uiW, uiH) && ok;
+    }
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("精英分模型截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
+    return ok;
+}
+
 // V1.10.4：弹幕可见性验证——固定机位 + 固定步长推进，同一帧渲染「有弹幕 / 无弹幕」两张图，
 // 在每颗弹丸的投影位置做像素差分。这样不依赖人工看截图，能直接定位“逻辑有弹、画面上没有”的问题。
 bool App::exportVolleyShots(const std::string& outDir, int width, int height) {

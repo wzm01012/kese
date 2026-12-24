@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
+#include "game/Run.h"
 #include "gfx/Mesh.h"
 #include "gfx/ModelLoader.h"
 #include "gfx/Texture.h"
@@ -34,6 +35,13 @@ struct EnemyAssetDef {
 
 const EnemyAssetDef& enemyAssetDef(int typeIndex);
 int enemyAssetCount();
+
+// V1.10.22：精英「守卫者」按关卡分模型——第一/二关用 Mech（机械守卫），第三/四关用 Giant（巨人）。
+// 两者都走同一条 OBJ + 32×32 图集管线，身高档位都是 4.60 m（def.height × 体型 2.0）。
+// 资产槽：0–5 = 六类本体（精英槽 4 固定为 Giant），6 = 精英的 Mech 变体。
+int enemyArtIndex(int typeIndex, LevelTheme theme);
+const EnemyAssetDef& enemyAssetDefFor(int typeIndex, LevelTheme theme);
+int enemyArtCount();
 
 // 资产库：CPU 解析（OBJ / PNG）与 GL 上传分离。
 // 自检环境没有 GL 上下文，只调 load()；游戏启动时再调 uploadGpu()。

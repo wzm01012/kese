@@ -495,12 +495,14 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
         // V1.10.12：命中胶囊按当前类型模型的高度与碰撞半径取值，保证“打得到看到的身体”；
         // V1.10.13：若该类型使用第三方模型，胶囊高度 / 半径改为跟模型包围盒走
         //（半径额外按模型水平宽度收敛，并夹在碰撞半径 1.75 倍以内，避免隔空命中）。
+        // V1.10.22：精英按关卡换本体（一二关 Mech / 三四关 Giant），胶囊按当前关卡那只算。
         const EnemyArchetype& arch = enemyArchetype(e.type);
-        const ModelData* enemyArt = mAssets ? mAssets->enemyModel(static_cast<int>(e.type)) : nullptr;
+        const int artIdx = enemyArtIndex(static_cast<int>(e.type), currentLevel().theme);
+        const ModelData* enemyArt = mAssets ? mAssets->enemyModel(artIdx) : nullptr;
         float bodyHeight = 0.0f;
         float hitRadius = 0.0f;
         if (enemyArt != nullptr) {
-            const EnemyAssetDef& def = enemyAssetDef(static_cast<int>(e.type));
+            const EnemyAssetDef& def = enemyAssetDefFor(static_cast<int>(e.type), currentLevel().theme);
             bodyHeight = def.height * e.scale;
             const glm::vec3 msize = enemyArt->size();
             const float horizontal = (msize.x + msize.z) * 0.5f * (def.height / std::max(msize.y, 1.0e-3f));
@@ -3549,31 +3551,28 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             const int typeIdx = static_cast<int>(e.type);
             // V1.10.16：六类统一「导入模型优先」——突袭体现在是下载的 Quaternius 僵尸（自带贴图），
             // 资产缺失时自动回退到 V1.10.15 的引擎复刻（src/game/EnemyModel.cpp::buildGrunt）。
-            const Mesh* importedMesh = mAssets ? mAssets->enemyMesh(typeIdx) : nullptr;
-            const ModelData* importedData = importedMesh ? mAssets->enemyModel(typeIdx) : nullptr;
+            // V1.10.22：精英按关卡换本体（第一/二关 Mech、第三/四关 Giant），
+            // 走同一条导入 / 缩放 / 装饰叠加路径，区别只在资产槽与装饰件的贴合坐标。
+            const int artIdx = enemyArtIndex(typeIdx, currentLevel().theme);
+            const Mesh* importedMesh = mAssets ? mAssets->enemyMesh(artIdx) : nullptr;
+            const ModelData* importedData = importedMesh ? mAssets->enemyModel(artIdx) : nullptr;
             const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
             const glm::mat4 rot =
                 glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
             if (importedMesh != nullptr && importedData != nullptr) {
-                const EnemyAssetDef& def = enemyAssetDef(typeIdx);
+                const EnemyAssetDef& def = enemyAssetDefFor(typeIdx, currentLevel().theme);
                 const glm::vec3 msize = importedData->size();
                 const float targetH = def.height * e.scale * (0.35f + 0.65f * e.spawnAnim);
                 const float ms = targetH / std::max(msize.y, 1.0e-3f);
                 const glm::vec3 mc = (importedData->boundsMin + importedData->boundsMax) * 0.5f;
-                const Texture* importedTex = mAssets->enemyTexture(typeIdx);
+                const Texture* importedTex = mAssets->enemyTexture(artIdx);
                 // V1.10.14：有调色板贴图时颜色以贴图为准（基色接近白），只混 12% 关卡强调色；
                 // 贴图缺失时退回按关卡调色板平涂。
                 glm::vec3 bodyColor = importedTex != nullptr
                                           ? glm::mix(glm::vec3(1.0f), glm::vec3(pal.accent), 0.12f)
                                           : glm::mix(glm::vec3(pal.armor), glm::vec3(pal.accent), 0.12f);
-                // V1.10.19：精英换成 Quaternius 巨人（棕色块状躯干、32×32 图集），只轻微提亮
-                //（只乘在贴图上，贴图文件不动）；上限 1.4 防止过曝糊成白块
-                if (e.type == EnemyType::Elite && importedTex != nullptr) {
-                    // V1.10.21：精英与首领共用同一套网格 / 图集，靠「更重的关卡强调色 + 本体压暗」
-                    // 区分：贴图照旧乘算，只是混入 35% 主题强调色，圆润剪影不变。
-                    bodyColor = glm::mix(glm::vec3(1.0f), glm::vec3(pal.accent), 0.35f);
-                    bodyColor = glm::min(bodyColor * 1.05f, glm::vec3(1.35f));
-                }
+                // V1.10.22：精英本体保持素材原貌（贴图不再整体染色），关卡主题色只由装饰件承担，
+                // 与「小面积强调」的要求一致；受击闪白 / 前摇变红仍对本体与装饰件一致生效。
                 bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
                 if (e.hitFlash > 0.0f) bodyColor = glm::mix(bodyColor, glm::vec3(1.0f), 0.65f);
 

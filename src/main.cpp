@@ -17,6 +17,7 @@ void printUsage() {
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-map <目录>     导出第一关街区的俯瞰 / 街道实景 / 转角店铺跑图截图\n"
         "  --shot-enemies <目录> 导出六类敌人模型特写 + 四关实景（主题配色）\n"
+        "  --shot-elite <目录>   导出精英分模型截图：四关近景 + 正面构图 + 战斗构图\n"
         "  --shot-candidates <目录> 预览候选模型：每只按统一机位 / 身高 4.60 m 渲一张（只出图，不改资产）\n"
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
@@ -39,6 +40,7 @@ int main(int argc, char** argv) {
     bool fireShotMode = false;
     bool enemyShotMode = false;
     bool candShotMode = false;   // V1.10.19 预览：候选模型对比图（不改游戏内守卫）
+    bool eliteShotMode = false;  // V1.10.22：精英分模型（Mech / Giant）交付截图
     bool panelOpen = false;
     bool noShadows = false;
     bool safeRender = false;
@@ -74,6 +76,9 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-candidates" && i + 1 < argc) {
             candShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-elite" && i + 1 < argc) {
+            eliteShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-res" && i + 1 < argc) {
             const char* spec = argv[++i];
@@ -115,9 +120,9 @@ int main(int argc, char** argv) {
     app.setGlInfoOnly(glInfo);
 
     if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || enemyShotMode ||
-        candShotMode) {
-        // 商店 / 开火 / 街区跑图截图要把 UI 合成进图，窗口必须等于截图分辨率（其它模式用 640×360 离屏即可）
-        const bool needsWindowMatch = shopShotMode || fireShotMode || mapShotMode;
+        candShotMode || eliteShotMode) {
+        // 商店 / 开火 / 街区跑图 / 精英交付截图要把 UI 合成进图，窗口必须等于截图分辨率
+        const bool needsWindowMatch = shopShotMode || fireShotMode || mapShotMode || eliteShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
         const int capH = needsWindowMatch ? shotHeight : 360;
         if (!app.init(capW, capH, "kese v0 capture", true)) return 2;
@@ -137,6 +142,8 @@ int main(int argc, char** argv) {
             ok = app.exportMapShots(shotDir, shotWidth, shotHeight);
         } else if (candShotMode) {
             ok = app.exportCandidateShots(shotDir, shotWidth, shotHeight);
+        } else if (eliteShotMode) {
+            ok = app.exportEliteShots(shotDir, shotWidth, shotHeight);
         } else if (enemyShotMode) {
             ok = app.exportEnemyShots(shotDir, shotWidth, shotHeight);
         } else {
@@ -160,7 +167,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1.10.19 循环启动完成：精英·守卫者本体换成 Quaternius 同系列 CC0 巨人（Poly Pizza 原生 32×32 图集，UV 按引擎约定导入）+ 31 件引擎低模装饰按巨躯轮廓重排（四关主题换色）+ 命中胶囊按新包围盒重算 1.71 m + 六类敌人正脸朝玩家 + 四关任选 / 商店锁定 / 28 件道具 / 10 波");
+    kese::logInfo("V1.10.22 循环启动完成：精英·守卫者按关卡分模型——第一/二关 Quaternius Mech（机械守卫，CC0，4,008 三角 / 32×32 图集）、第三/四关 Quaternius Giant（巨人，CC0，3,812 三角 / 32×32 图集），两只同走 OBJ + 图集管线、同 4.60 m 档位，本体只混 12% 关卡强调色、主题色由 8 件小装饰承担；命中胶囊按各自包围盒重算，碰撞半径仍 0.84 m（1.80 m 后巷可过）；首领 8.64 m 未动");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

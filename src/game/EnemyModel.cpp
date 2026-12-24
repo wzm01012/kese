@@ -121,33 +121,48 @@ void buildGrunt(Builder& b, const EnemyPalette& pal) {
     b.add(EnemyMeshKind::Cube, {0.30f, 1.31f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
 }
 
-// —— V1.10.21：精英 · 守卫者改用 OGA「50+ Monsters」的 #1 圆头巨躯（与首领同网格）——
-//    玩家指定：精英就是这只圆头、双黑眼、头顶天线、宽肩粗臂的怪，只是体型按精英缩到 4.60 m。
-//    因此这里**不加大面积盔甲**（会把圆润剪影改成另一个怪），只放 7 件小体量区分件：
-//    腰带 + 带扣 + 两块小肩章 + 胸徽 + 天线尖 + 背脊条，颜色走关卡主题强调色。
-//    坐标是「归一化身高 1.0、正面 +Z、脚底 y=0、x/z 居中」的模型空间（本体 5.55 单位高）。
-//    实测轮廓（归一化）：腿 y 0–0.18（|x|≤0.22）、手臂 y 0.18–0.30（|x| 到 0.47）、
-//    躯干 y 0.30–0.55、肩 y 0.48–0.55（|x|≈0.34）、圆头 y 0.55–0.80（|x|≤0.18，前表面 z≈+0.20）、
-//    天线 y 0.80–1.00（|x|≤0.09，z≈0.00）、背面 z≈-0.27。
-//    面数预算：装饰 7 件约 96 三角，本体约 1.1k，合计远低于 2× 本体。
+// —— V1.10.22：精英 · 守卫者按关卡分本体 ——
+//    第一/二关（街区 / 实验室）= Quaternius「Mech」机械守卫（狗头机兵，宽肩双机械臂）；
+//    第三/四关（庭院 / 雾沼）= Quaternius「Giant」巨人（V1.10.19 那版用的块状巨躯）。
+//    要求「保持模型原貌、不加厚甲」，所以每只只挂 8 件小体量强调件：
+//    视缝/领口灯、左右肩甲、腰带、带扣、胸板、胸核、背脊条，颜色一律取关卡主题色。
+//    坐标是「归一化身高 1.0、正面 +Z、脚底 y=0、x/z 居中」的模型空间，两只分别按各自实测轮廓摆放：
+//      Giant（bbox x±0.380 / z±0.262）：眼线 y≈0.88、前额 z≈0.25；肩 y≈0.79、|x|≈0.32；
+//        腰 y≈0.40、前表面 z≈+0.07、背 z≈-0.24；躯干前表面 z≈+0.06。
+//      Mech（bbox x±0.443 / z±0.334）：胸 y 0.45–0.60、前表面 z≈0.30；肩 y≈0.66、|x|≈0.36；
+//        腰 y≈0.35；颈口 y≈0.70、前表面 z≈0.10；背 z≈-0.28。
+//    面数预算：两套各 8 件、全部方块（12 三角/件）= 96 三角，不足本体的 3%。
 void buildEliteArmor(Builder& b, LevelTheme theme) {
     // 直接取关卡主题色（不用 enemyPalette 的精英暗红压暗），四关一眼能分：
     // 街区钢灰 + 危险橙 / 实验室冷钢蓝 + 毒绿 / 庭院砂岩 + 暖金 / 雾沼苔绿 + 荧光青
     const ThemeColors c = themeColors(theme);
+    const glm::vec3 steel = mix3(c.armor, glm::vec3(0.36f, 0.39f, 0.44f), 0.40f);
     const glm::vec3 dark = mix3(shade(c.plate, 0.58f), c.armor, 0.30f);
     const glm::vec3 accent = c.accent;
     const glm::vec3 glow = c.glow;
-    // 腰带（箍在腿与躯干之间）+ 带扣：唯一的横向分割线，和 8.64 m 首领区分
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.330f, 0.0f}, {1.000f, 0.062f, 0.660f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.330f, 0.342f}, {0.130f, 0.058f, 0.024f}, accent);
-    // 小肩章（压在肩顶 y≈0.55、|x|≈0.37，只盖住肩峰，不改变圆润轮廓）
-    b.add(EnemyMeshKind::Cube, {-0.415f, 0.505f, 0.0f}, {0.130f, 0.075f, 0.240f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.415f, 0.505f, 0.0f}, {0.130f, 0.075f, 0.240f}, dark);
-    // 胸徽（贴在圆肚前表面 z≈0.24）+ 发光核心
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.470f, 0.250f}, {0.110f, 0.100f, 0.022f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.470f, 0.264f}, {0.050f, 0.050f, 0.012f}, glow, 1.0f);
-    // 天线中段（原模型天线是白色薄片，这里裹一段本关强调色，远处也能认出是精英）
-    b.add(EnemyMeshKind::Cube, {0.040f, 0.930f, 0.000f}, {0.075f, 0.060f, 0.075f}, accent, 0.6f);
+
+    const bool mech = theme == LevelTheme::City || theme == LevelTheme::Lab;
+    if (mech) {
+        // —— 机械守卫：胸板 + 胸核、左右肩甲、腰带 + 带扣、领口灯、背灯 ——
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, 0.180f}, {0.170f, 0.100f, 0.016f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, 0.192f}, {0.048f, 0.048f, 0.010f}, glow, 1.0f);
+        b.add(EnemyMeshKind::Cube, {-0.345f, 0.665f, 0.000f}, {0.150f, 0.060f, 0.240f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.345f, 0.665f, 0.000f}, {0.150f, 0.060f, 0.240f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.300f, 0.240f}, {0.460f, 0.030f, 0.014f}, accent, 0.2f);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.300f, 0.252f}, {0.080f, 0.030f, 0.010f}, glow, 0.5f);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.700f, 0.100f}, {0.130f, 0.018f, 0.010f}, glow, 0.8f);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, -0.280f}, {0.100f, 0.060f, 0.014f}, accent);
+    } else {
+        // —— 巨人：发光视缝、左右肩甲、腰带 + 带扣、胸板 + 胸核、背脊条 ——
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.876f, 0.250f}, {0.160f, 0.012f, 0.010f}, glow, 0.9f);
+        b.add(EnemyMeshKind::Cube, {-0.292f, 0.792f, -0.030f}, {0.150f, 0.070f, 0.220f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.292f, 0.792f, -0.030f}, {0.150f, 0.070f, 0.220f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.400f, -0.055f}, {0.440f, 0.050f, 0.240f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.400f, 0.068f}, {0.075f, 0.045f, 0.012f}, accent);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.650f, 0.056f}, {0.120f, 0.080f, 0.018f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.650f, 0.068f}, {0.048f, 0.048f, 0.010f}, glow, 1.0f);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.640f, -0.238f}, {0.180f, 0.100f, 0.012f}, accent);
+    }
 }
 
 // —— 远程 · 狙击体：轻装束带 + 护目镜 + 背包 + 长枪 ——

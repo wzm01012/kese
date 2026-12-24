@@ -31,16 +31,27 @@ bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCou
 // V1.10.16：突袭体换成网上下载、自带贴图的 Quaternius 僵尸（CC0，GLB 由 tools/import_glb.py 转 OBJ），
 // 贴图是全彩图集（512×512），其余五类仍是 OGA 包的 3–6×1 调色板贴图。
 // V1.10.19：精英「守卫者」换成同系列的 Quaternius 巨人（Poly Pizza，CC0，原生 32×32 图集，GLB 由 tools/import_glb.py 转 OBJ）。
+// V1.10.22：精英按关卡分模型——第一/二关 Mech（机械守卫）、第三/四关 Giant（巨人）。
+// 两只都是 Quaternius CC0、自带 32×32 图集、归一化身高 1.0，走完全相同的导入与缩放路径。
 const EnemyAssetDef kEnemyAssets[6] = {
     {"grunt", "grunt.obj", "grunt_texture.png", 2.05f, 180.0f},     // 突袭体（近战，大头僵尸）
     {"shooter", "shooter.obj", "shooter_palette.png", 2.80f, 180.0f}, // 狙击体（远程）
     {"bomber", "bomber.obj", "bomber_palette.png", 1.65f, 180.0f},   // 自爆体
     {"shield", "shield.obj", "shield_palette.png", 2.03f, 180.0f},   // 盾卫
-    {"elite", "elite.obj", "elite_texture.png", 2.30f, 180.0f},     // 守卫者（精英，Quaternius 巨人）
+    {"elite", "elite.obj", "elite_texture.png", 2.30f, 180.0f},     // 守卫者（精英，第三/四关 = Quaternius 巨人）
     {"boss", "boss.obj", "boss_palette.png", 2.16f, 180.0f},       // 熔炉之核（首领）
 };
 
+// 精英的第二套本体：第一/二关的机械守卫。身高档位与巨人一致（2.30 × 2.0 = 4.60 m），
+// 保证一二关与三四关的精英体量接近，只有剪影不同。
+const EnemyAssetDef kEliteMechAsset = {"elite_mech", "elite_mech.obj", "elite_mech_texture.png", 2.30f, 180.0f};
+
 bool inEnemyRange(int typeIndex) { return typeIndex >= 0 && typeIndex < 6; }
+
+// 资产槽 0–6：0–5 六类本体，6 精英 Mech 变体
+bool inEnemyArtRange(int index) { return index >= 0 && index < 7; }
+
+bool mechTheme(LevelTheme theme) { return theme == LevelTheme::City || theme == LevelTheme::Lab; }
 
 } // namespace
 
@@ -50,6 +61,19 @@ const EnemyAssetDef& enemyAssetDef(int typeIndex) {
 }
 
 int enemyAssetCount() { return 6; }
+
+int enemyArtCount() { return 7; }
+
+int enemyArtIndex(int typeIndex, LevelTheme theme) {
+    if (!inEnemyRange(typeIndex)) return 0;
+    if (typeIndex == static_cast<int>(EnemyType::Elite) && mechTheme(theme)) return 6;
+    return typeIndex;
+}
+
+const EnemyAssetDef& enemyAssetDefFor(int typeIndex, LevelTheme theme) {
+    const int art = enemyArtIndex(typeIndex, theme);
+    return (art == 6) ? kEliteMechAsset : enemyAssetDef(art);
+}
 
 const WeaponAssetDef& weaponAssetDef(int weaponId) {
     if (!inWeaponRange(weaponId)) return kWeaponAssets[0];
@@ -72,8 +96,8 @@ bool AssetLibrary::load(const std::string& assetRoot) {
     mWeaponIcons.assign(kWeaponCount, ImageData{});
     mModels.clear();
     mModels.resize(kWeaponCount);
-    mEnemyModels.assign(6, ModelData{});
-    mEnemyPalettes.assign(6, ImageData{});
+    mEnemyModels.assign(7, ModelData{});
+    mEnemyPalettes.assign(7, ImageData{});
     mEnemyModelCount = 0;
 
     // —— 8 把武器模型 ——
@@ -94,8 +118,9 @@ bool AssetLibrary::load(const std::string& assetRoot) {
     }
 
     // —— 6 类敌人模型（V1.10.13，第三方 CC0；V1.10.14 起连贴图一起加载）——
-    for (int i = 0; i < 6; ++i) {
-        const EnemyAssetDef& def = enemyAssetDef(i);
+    // V1.10.22：第 7 槽是精英的第二套本体（第一/二关 Mech），与六类走同一条加载路径
+    for (int i = 0; i < 7; ++i) {
+        const EnemyAssetDef& def = (i == 6) ? kEliteMechAsset : enemyAssetDef(i);
         const std::string path = assetRoot + "/assets/enemies/" + def.model;
         std::string err;
         ModelData model;
@@ -211,8 +236,8 @@ void AssetLibrary::uploadGpu() {
 
     // V1.10.13：敌人模型上传（与武器同一条 OBJ → Mesh 路径，只取第一个子网格）
     mEnemyMeshes.clear();
-    mEnemyMeshes.resize(6);
-    for (int i = 0; i < 6; ++i) {
+    mEnemyMeshes.resize(7);
+    for (int i = 0; i < 7; ++i) {
         ModelData& model = mEnemyModels[static_cast<size_t>(i)];
         if (!model.valid()) continue;
         auto mesh = std::make_unique<Mesh>();
@@ -232,8 +257,8 @@ void AssetLibrary::uploadGpu() {
     // V1.10.14：敌人贴图上传。调色板（≤64 px）必须最近邻，否则相邻色块会糊；
     // V1.10.16 的 512×512 全彩图集用线性过滤，近景才看得清脸部细节。
     mEnemyTextures.clear();
-    mEnemyTextures.resize(6);
-    for (int i = 0; i < 6; ++i) {
+    mEnemyTextures.resize(7);
+    for (int i = 0; i < 7; ++i) {
         const ImageData& pal = mEnemyPalettes[static_cast<size_t>(i)];
         if (!pal.valid()) continue;
         const bool nearest = std::max(pal.width, pal.height) <= 64;
@@ -305,20 +330,20 @@ const Mesh* AssetLibrary::weaponMesh(int weaponId) const {
 }
 
 const ModelData* AssetLibrary::enemyModel(int typeIndex) const {
-    if (!inEnemyRange(typeIndex)) return nullptr;
+    if (!inEnemyArtRange(typeIndex)) return nullptr;
     const ModelData& m = mEnemyModels[static_cast<size_t>(typeIndex)];
     return m.valid() ? &m : nullptr;
 }
 
 const Mesh* AssetLibrary::enemyMesh(int typeIndex) const {
-    if (!inEnemyRange(typeIndex)) return nullptr;
+    if (!inEnemyArtRange(typeIndex)) return nullptr;
     if (!mGpuReady || mEnemyMeshes.empty()) return nullptr;
     const auto& mesh = mEnemyMeshes[static_cast<size_t>(typeIndex)];
     return (mesh && mesh->valid()) ? mesh.get() : nullptr;
 }
 
 const Texture* AssetLibrary::enemyTexture(int typeIndex) const {
-    if (!inEnemyRange(typeIndex)) return nullptr;
+    if (!inEnemyArtRange(typeIndex)) return nullptr;
     if (!mGpuReady || mEnemyTextures.empty()) return nullptr;
     const auto& tex = mEnemyTextures[static_cast<size_t>(typeIndex)];
     return (tex && tex->valid()) ? tex.get() : nullptr;

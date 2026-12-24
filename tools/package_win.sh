@@ -15,7 +15,13 @@ rm -rf "${STAGE}" "${OUTDIR}/${NAME}.zip"
 mkdir -p "${STAGE}/docs" "${OUTDIR}"
 cp "${EXE}" "${STAGE}/kese_v0.exe"
 cp -r shaders assets "${STAGE}/"
+# 预览目录（docs 用的候选截图 / 模型）不进发行包
+rm -rf "${STAGE}/assets/preview"
 cp README.md "${STAGE}/"
+# 交叉编译带 -g 符号，发行包统一 strip，避免包体翻几倍
+if command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
+  x86_64-w64-mingw32-strip -s "${STAGE}/kese_v0.exe"
+fi
 cp docs/验收报告.md docs/WEAPONS.md docs/V0_灰盒_建设说明.md "${STAGE}/docs/" 2>/dev/null || true
 
 python3 - "${STAGE}" "${OUTDIR}/${NAME}.zip" <<'PY'

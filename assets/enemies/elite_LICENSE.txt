@@ -1,4 +1,5 @@
-精英「守卫者」本体模型 —— elite.obj / elite_texture.png
+精英「守卫者」第三 / 第四关本体模型 —— elite.obj / elite_texture.png
+（第一 / 第二关用另一只 Mech，见同目录 elite_mech_LICENSE.txt）
 
 来源：Poly Pizza 模型页 “Giant”（Quaternius 出品）
   模型页：https://poly.pizza/m/BldaiPtyJa
@@ -12,20 +13,21 @@
     EnemyArmature|Attack / Death / HitRecieve / Idle / Jump / Run / Walk，1 个蒙皮）
   贴图：GLB 内 images[0] “Atlas.png”（32×32 PNG，3,567 字节，Quaternius 整包共用的调色板图集）
 
-为什么换这只：玩家要求精英与近战僵尸（同为 Quaternius 的低模怪物）同系列，且要「高大、厚重、
-有压迫感」。Quaternius 在 Poly Pizza 上的 CC0 角色里，带原生贴图的高大只只：巨人（本文件）、
-带甲骷髅（细长骨架）、拿斧骷髅（双臂横张、包围盒比身高还宽）；只有巨人在体型与体重上撑得起
-「守卫者」的 4.60 m 设定，甲片/头冠/披风等由引擎内 31 件装饰叠加补足（见 docs/ASSETS.md 1.4）。
+版本沿革：
+  V1.10.19 精英第一次换成这只巨人（四关通用）；
+  V1.10.22 起精英按关卡分模型，巨人只负责第三关（阳光庭院）与第四关（雾沼湿地），
+  第一 / 第二关改用 Quaternius「Mech」（见 elite_mech_LICENSE.txt）。
 
 本仓库内的改动（CC0 允许任意修改，此处如实记录）：
   1. 用 tools/import_glb.py 离线解析 GLB：把 “Idle” 动画第 0 帧烘焙到顶点（静态姿势，
-     不做运行时骨骼动画），导出为 OBJ（3,158 顶点 / 3,812 三角）。
+     不做运行时骨骼动画），导出为 OBJ（3,812 三角）。
   2. 归一化到身高 1.0、脚底 y=0、x/z 居中（`--height 1.0`），运行时按敌人定义放大到 4.60 m。
   3. UV **不翻转**（`--no-uv-flip`）：这只模型由 FBX 转出，UV 已是左下原点（与工程 GL 采样一致）；
      按默认翻 V 会采到图集里的空白像素，整只变白 —— 实测后改用原样导入。
   4. 贴图 images[0] 原样导出为 elite_texture.png（32×32，3,567 字节），未改色、未缩放、
      未重压缩，也没有替换成引擎调色板。
   5. 未重拓扑，未修改原作者的授权说明。
+  6. 运行时只叠 8 件引擎内低模装饰（见 docs/ASSETS.md 1.4），不做材质替换、不染色本体贴图。
 
 渲染约定：模型本地正面 +Z（导入后实测），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180；
 朝向玩家由 Enemy::yawDeg 的平滑转向（限速 + 4° 死区）负责。

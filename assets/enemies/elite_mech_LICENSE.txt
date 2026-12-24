@@ -1,0 +1,32 @@
+精英「守卫者」第一 / 第二关本体模型 —— elite_mech.obj / elite_mech_texture.png
+
+来源：Poly Pizza 模型页 “Mech”（Quaternius 出品）
+  模型页：https://poly.pizza/m/D5wW2jDO42
+  直链（页面内 modelviewer 的 src）：https://static.poly.pizza/750173d2-53aa-4318-95dc-5f8e6d2dcad2.glb
+  作者：Quaternius（https://quaternius.com）
+  许可证：CC0 1.0 Universal（Public Domain Dedication）
+    页面标注结构化字段 “Licence”: “CC0 1.0”；条目页标题 “Mech - Free Model By Quaternius”
+    许可全文：https://creativecommons.org/publicdomain/zero/1.0/
+  格式：GLB（Poly Pizza 镜像，2026-12-24 下载），1 个蒙皮、17 段动画、1 张 32×32 图集
+  贴图：GLB 内 images[0]（32×32 PNG，612 字节）
+
+为什么两只：
+  V1.10.22 玩家要求「精英按关卡分模型」——第一关（街区）/ 第二关（实验室）用这只机械守卫，
+  第三关（庭院）/ 第四关（雾沼）用 Quaternius「Giant」（elite_LICENSE.txt）。
+  两只都归一化到同一个 4.60 m 精英档位（EnemyAssetDef.height 2.30 × 体型 2.0），
+  只有剪影不同，避免一二关精英明显小于三四关。
+
+本仓库内的改动（CC0 允许任意修改，此处如实记录）：
+  1. 用 tools/import_glb.py 离线解析 GLB：把 “Idle” 动画第 0 帧烘焙到顶点（静态姿势，
+     不做运行时骨骼动画），导出为 OBJ（4,008 三角）。
+  2. 归一化到身高 1.0、脚底 y=0、x/z 居中（`--height 1.0`），运行时按敌人定义放大到 4.60 m。
+  3. UV **不翻转**（`--no-uv-flip`）：该 GLB 由 FBX 转出，图集取色条位于 v≈0.36 的下半区；
+     翻 V 后整只采样到图集空白处会变白，实测后按原样导入。
+  4. 贴图 images[0] 原样导出为 elite_mech_texture.png（32×32，612 字节），
+     未改色、未缩放、未重压缩。
+  5. 未重拓扑，未修改原作者的授权说明。
+  6. 运行时只叠 8 件引擎内低模装饰（见 docs/ASSETS.md 1.4），不做材质替换、不染色本体贴图。
+
+渲染约定：模型本地正面 +Z（狗头/胸甲面），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180；
+朝向玩家由 Enemy::yawDeg 的平滑转向（限速 + 4° 死区）负责。
+贴图 32×32 ≤ 64 px，沿用贴图上传的最近邻过滤。
