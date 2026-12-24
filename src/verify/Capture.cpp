@@ -201,6 +201,7 @@ bool App::exportVolleyShots(const std::string& outDir, int width, int height) {
         const char* label;
     };
     const VolleyCase cases[] = {
+        {EnemyType::Shooter, 12.0f, 1, 1, "volley_shooter_bolt.png", "黄色狙击体 · 单发（12m）"},
         {EnemyType::Elite, 8.0f, 3, 3, "volley_elite_fan_near.png", "精英扇形 · 近（8m）"},
         {EnemyType::Elite, 20.0f, 3, 3, "volley_elite_fan_far.png", "精英扇形 · 远（20m）"},
         {EnemyType::Boss, 12.0f, 16, 8, "volley_boss_ring.png", "Boss 环形（12m）"},
@@ -214,12 +215,14 @@ bool App::exportVolleyShots(const std::string& outDir, int width, int height) {
         mGame->debugSetSpawning(false);
         mGame->debugClearEnemies();
         mGame->debugClearBullets();
+        mGame->debugClearSlots();   // V1.10.5：清空武器，避免自动开火把 12m 外的狙击体提前打死
         mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);
         mGame->debugSpawnEnemyOfType(c.type, glm::vec3(0.0f, 0.0f, 12.0f - c.distance));
         mGame->debugReadyVolley();
 
         // 推进到弹丸离开身体、飞到半途（多一些帧，保证扇形/环形都展开）
         // 每帧把玩家摆回固定距离：Boss 会一边蓄力一边逼近，否则环形展开时已经贴脸、半个环在镜头外
+        bool chargeShotSaved = false;
         int frames = 0;
         for (; frames < 60 * 8; ++frames) {
             if (!mGame->enemies().empty()) {
@@ -227,6 +230,21 @@ bool App::exportVolleyShots(const std::string& outDir, int width, int height) {
                 mGame->debugPlacePlayer(base + glm::vec3(0.0f, 0.0f, c.distance), 0.0f);
             }
             mGame->update(1.0f / 60.0f, GameInput{});
+            // V1.10.5：狙击体蓄力到 60% 时留一张预警截图（瞄准线 + 地面警示环），
+            // 证明“掉血之前玩家能看见威胁”，而不是只看最终弹丸。
+            if (!chargeShotSaved && c.type == EnemyType::Shooter) {
+                for (const Enemy& e : mGame->enemies()) {
+                    if (e.alive && e.volleyCharge > 0.0f && e.volleyChargeMax > 0.0f &&
+                        e.volleyCharge <= e.volleyChargeMax * 0.40f) {
+                        SceneView chargeView;
+                        mGame->buildScene(chargeView, false);
+                        mPipeline.render(chargeView, width, height, mParams);
+                        mPipeline.savePng(outDir + "/volley_shooter_charge.png");
+                        chargeShotSaved = true;
+                        break;
+                    }
+                }
+            }
             if (mGame->debugBulletCount() >= c.wantBullets) {
                 for (int k = 0; k < 10; ++k) mGame->update(1.0f / 60.0f, GameInput{});
                 break;

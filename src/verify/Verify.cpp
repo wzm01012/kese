@@ -2945,6 +2945,96 @@ void testBulletRenderObjects() {
           static_cast<double>(minPx < 1.0e8f ? minPx : 0.0f));
 }
 
+// V1.10.5：黄色普通怪（狙击体 / EnemyType::Shooter）的伤害可见性。
+// 该类型是远程怪，V1.10.4 及以前走 resolveAttack 瞬时结算：玩家在 14m 外看到黄色怪抬手，
+// 0.6s 后直接掉血，没有任何弹丸飞出来（实测 8s 掉 4 次血、场上弹丸恒为 0）。
+// 现在改成「蓄力前摇 + 瞄准线预警 + 可见弹丸」，本用例断言：
+// ① 掉血之前必须已经出现可见预警（蓄力帧）且已经发射弹丸；② 弹丸按统一视觉规格在 12m 处仍可读。
+void testShooterVolleyVisible() {
+    Fixture f;
+    f.game->debugClearSlots();   // 关掉自动开火，避免假人被自己的武器打死
+    f.game->debugEnableRooms(false);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugClearBullets();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Shooter, glm::vec3(0.0f, 0.0f, 0.0f));
+
+    const int shots0 = f.game->debugVolleyShots();
+    int chargeFrames = 0;
+    int damageBeforeBullet = 0;
+    bool bulletSeen = false;
+    int volleyShots = 0;
+    float minPx = 1.0e9f;
+    int coreOk = 0;
+    int glowOk = 0;
+    int tailOk = 0;
+    int colorOk = 0;
+    int bulletSamples = 0;
+    for (int i = 0; i < 60 * 10; ++i) {
+        f.game->update(kDt, GameInput{});
+        for (const Enemy& e : f.game->enemies()) {
+            if (e.alive && e.type == EnemyType::Shooter && e.volleyCharge > 0.0f) ++chargeFrames;
+        }
+        const bool hasBullet = f.game->debugBulletCount() > 0;
+        if (hasBullet) bulletSeen = true;
+        volleyShots = f.game->debugVolleyShots() - shots0;
+
+        const Camera cam = f.game->camera();
+        const float focal = 720.0f / (2.0f * std::tan(glm::radians(cam.fovYDeg) * 0.5f));
+        for (const EnemyBullet& b : f.game->enemyBullets()) {
+            if (!b.alive) continue;
+            ++bulletSamples;
+            const BulletVisualSpec spec = bulletVisualSpec(b);
+            if (spec.coreSize >= 0.40f && spec.coreEmissive >= 1.8f) ++coreOk;
+            if (spec.glowSize >= spec.coreSize * 2.0f && spec.glowAlpha > 0.05f && spec.glowAlpha < 0.30f) ++glowOk;
+            if (spec.tailSegments >= 2 && spec.tailStep > 0.0f) ++tailOk;
+            // 弹体走黄色系（狙击体本体 0.85/0.64/0.25），和它的警戒色一致
+            if (b.color.r >= 0.90f && b.color.g >= 0.55f && b.color.b <= 0.45f) ++colorOk;
+            const float dist = std::max(glm::length(b.pos - cam.position), 1.0f);
+            minPx = std::min(minPx, spec.glowSize / dist * focal);
+        }
+        if (f.game->stats().damageTaken > 0.0f && !bulletSeen) damageBeforeBullet = 1;
+    }
+
+    const bool chargeReadable = chargeFrames >= 30;             // 0.8s 前摇 → ≥48 帧
+    const bool firedVisible = bulletSeen && volleyShots >= 1;
+    const bool noInvisibleHit = damageBeforeBullet == 0;
+    const bool hurts = f.game->stats().damageTaken > 0.0f;
+    // 12m 外弹丸光晕仍 ≥20px（720p 折算），三件套（核心/光晕/拖尾）与颜色全部达标
+    const bool shapesOk = bulletSamples > 0 && coreOk == bulletSamples && glowOk == bulletSamples &&
+                          tailOk == bulletSamples && colorOk == bulletSamples;
+    const bool farReadable = minPx >= 20.0f;
+    const bool ok = chargeReadable && firedVisible && noInvisibleHit && hurts && shapesOk && farReadable;
+    check("黄色狙击体：预警 + 可见弹丸", ok,
+          "蓄力帧数 %d（前摇 %.2fs），10s 内发射 %d 发、弹丸采样 %d 次（核心 %d / 光晕 %d / 拖尾 %d / 黄色 %d），"
+          "最远光晕 %.1fpx（≥20px），无弹丸时掉血=%s，玩家承伤 %.1f",
+          chargeFrames, static_cast<double>(f.params.sniperVolleyCharge), volleyShots, bulletSamples, coreOk, glowOk,
+          tailOk, colorOk, static_cast<double>(minPx < 1.0e8f ? minPx : 0.0f), noInvisibleHit ? "否" : "是",
+          static_cast<double>(f.game->stats().damageTaken));
+}
+
+// V1.10.5：站着不动、没有任何敌人攻击时血量不下降（排除残留弹幕 / 环境危害 / 边界外伤害）。
+// 全代码只有三处会扣血：近战/远程敌人攻击、自爆体引爆、敌方弹丸命中；不存在光环或地形持续伤害。
+void testStationaryNoDamage() {
+    Fixture f;
+    f.game->debugClearSlots();
+    f.game->debugEnableRooms(false);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugClearBullets();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 6.0f), 0.0f);
+    const float hp0 = f.game->player().hp;
+    for (int i = 0; i < 60 * 10; ++i) {
+        f.game->update(kDt, GameInput{});
+    }
+    const float hp1 = f.game->player().hp;
+    const bool ok = std::abs(hp1 - hp0) < 1.0e-4f && f.game->stats().damageTaken <= 0.0f &&
+                    f.game->debugBulletCount() == 0;
+    check("站桩无攻击不掉血", ok, "空场站桩 10s：HP %.1f → %.1f，累计承伤 %.1f，残留弹丸 %d", static_cast<double>(hp0),
+          static_cast<double>(hp1), static_cast<double>(f.game->stats().damageTaken), f.game->debugBulletCount());
+}
+
 // 65. 射击手感（V1.7）：弹道从准心射出、连射扩散、移动散布惩罚，准心读数同步
 void testShootFeel() {
     Fixture f;
@@ -4076,6 +4166,8 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEliteVolley();
     testBossVolley();
     testBulletRenderObjects();
+    testShooterVolleyVisible();
+    testStationaryNoDamage();
     testShootFeel();
     testLevelSelect();
     testAttackRangeFilter();

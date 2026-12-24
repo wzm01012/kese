@@ -1306,8 +1306,14 @@ void Game::updateEnemies(float dt) {
 
         // V1.7 弹幕反击：精英 / Boss 蓄力后发射（精英瞄准扇形；Boss 瞄准扇形与环形交替）。
         // 蓄力期间停步，配合地面警示环，让玩家能读出来并走位。
+        // V1.10.5：黄色普通远程怪（狙击体）也走同一套「蓄力 → 发射可见弹丸」。
+        // 旧行为是走 resolveAttack 瞬时结算：玩家在 10–14m 外只看到它抬手，弹丸数量恒为 0 却直接掉血。
         bool charging = false;
-        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss) {
+        const bool volleyCapable =
+            e.type == EnemyType::Elite || e.type == EnemyType::Boss || e.type == EnemyType::Shooter;
+        if (volleyCapable) {
+            const bool sniper = (e.type == EnemyType::Shooter);
+            const float volleyRange = sniper ? e.attackRange : 26.0f;
             if (e.volleyCharge > 0.0f) {
                 e.volleyCharge -= dt;
                 charging = true;
@@ -1317,10 +1323,24 @@ void Game::updateEnemies(float dt) {
                 }
             } else {
                 e.volleyCd = glm::max(0.0f, e.volleyCd - dt);
-                if (e.volleyCd <= 0.0f && e.stunTimer <= 0.0f && distXZ <= 26.0f &&
-                    mRoom.lineOfSight(enemyEye(e), playerEye)) {
-                    e.volleyChargeMax =
-                        (e.type == EnemyType::Boss) ? mParams.bossVolleyCharge : mParams.eliteVolleyCharge;
+                bool canStart = e.volleyCd <= 0.0f && e.stunTimer <= 0.0f && distXZ <= volleyRange &&
+                                mRoom.lineOfSight(enemyEye(e), playerEye);
+                // V1.10.5：狙击体同样受「同时进攻数」限制（与近战同一口径 mAttackersCap），
+                // 否则一整排黄色怪会同时开火，承伤比旧的瞬时结算版本翻倍。
+                if (canStart && sniper) {
+                    int chargingSnipers = 0;
+                    for (const Enemy& other : mEnemies) {
+                        if (other.alive && other.type == EnemyType::Shooter && other.volleyCharge > 0.0f) {
+                            ++chargingSnipers;
+                        }
+                    }
+                    canStart = chargingSnipers < mAttackersCap;
+                }
+                if (canStart) {
+                    e.volleyChargeMax = sniper
+                                            ? mParams.sniperVolleyCharge
+                                            : (e.type == EnemyType::Boss ? mParams.bossVolleyCharge
+                                                                         : mParams.eliteVolleyCharge);
                     e.volleyCharge = e.volleyChargeMax;
                     charging = true;
                 }
@@ -1368,7 +1388,7 @@ void Game::updateEnemies(float dt) {
         }
         if (!e.alive) continue;
 
-        if (e.state == Enemy::State::Chase && !charging) {
+        if (e.state == Enemy::State::Chase && !charging && !e.ranged) {
             const bool visible = mRoom.lineOfSight(enemyEye(e), playerEye);
             if (distXZ <= e.attackRange && e.attackCd <= 0.0f && visible && engaged < mAttackersCap) {
                 e.state = Enemy::State::Windup;
@@ -1494,6 +1514,17 @@ void Game::fireVolley(Enemy& enemy) {
     const int pattern = enemy.volleyPattern++;
     const float speed = mParams.bulletSpeed;
 
+    // V1.10.5：狙击体（黄色普通远程怪）——单发瞄准弹，伤害与原瞬时结算一致，
+    // 弹体沿用精英 / Boss 同一套「光晕 + 白热核心 + 拖尾」规格，颜色取本体警戒黄。
+    if (enemy.type == EnemyType::Shooter) {
+        enemy.volleyCd = mParams.sniperVolleyCd;
+        const glm::vec3 muzzle = origin + aim * bodyOut;
+        spawnBullet(muzzle + aim * 0.20f, aim * mParams.sniperBulletSpeed, enemy.damage,
+                    glm::vec3(1.0f, 0.78f, 0.28f), false, 4.6f);
+        if (mAudio) mAudio->play(Sfx::Shotgun, 0.26f);
+        return;
+    }
+
     if (enemy.type == EnemyType::Boss) {
         enemy.volleyCd = mParams.bossVolleyCd;
         if (pattern % 3 == 2) {
@@ -1553,7 +1584,7 @@ float Game::debugBulletDamageSum() const {
 void Game::debugReadyVolley() {
     for (Enemy& e : mEnemies) {
         if (!e.alive) continue;
-        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss) e.volleyCd = 0.0f;
+        if (e.type == EnemyType::Elite || e.type == EnemyType::Boss || e.type == EnemyType::Shooter) e.volleyCd = 0.0f;
     }
 }
 
@@ -3120,6 +3151,33 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                     (ringPattern ? 6.2f : 2.4f) * std::max(e.scale, 0.8f) * (0.72f + 0.28f * t);
                 warn.model = boxMatrix(glm::vec3(e.pos.x, 0.02f, e.pos.z), glm::vec3(radius, 0.026f, radius));
                 out.transparent.push_back(warn);
+
+                // V1.10.5：狙击体蓄力时在脚下朝玩家画一条「瞄准地线」（外发光 + 亮芯，随蓄力变亮）。
+                // 地线贴地绘制而不是从胸口拉一条束：从第一人称看，指向镜头的光束会被透视压成一个点，
+                // 贴地光带则始终贯穿画面、14m 外也能一眼读出「这只黄色怪正在瞄我」。
+                if (e.type == EnemyType::Shooter) {
+                    const glm::vec3 a(e.pos.x, 0.035f, e.pos.z);
+                    const glm::vec3 b(mPlayer.pos.x, 0.035f, mPlayer.pos.z);
+                    const float pulse = 0.72f + 0.28f * std::sin(mElapsed * 26.0f);
+
+                    RenderObject lineGlow;
+                    lineGlow.mesh = &prims::cube();
+                    lineGlow.color = glm::vec4(1.0f, 0.72f, 0.22f, (0.10f + 0.18f * t) * pulse);
+                    lineGlow.alpha = lineGlow.color.a;
+                    lineGlow.emissive = 1.2f;
+                    lineGlow.castShadow = false;
+                    lineGlow.model = segmentMatrix(a, b, 0.14f);
+                    out.transparent.push_back(lineGlow);
+
+                    RenderObject lineCore;
+                    lineCore.mesh = &prims::cube();
+                    lineCore.color = glm::vec4(1.0f, 0.92f, 0.62f, (0.34f + 0.44f * t) * pulse);
+                    lineCore.alpha = lineCore.color.a;
+                    lineCore.emissive = 1.6f;
+                    lineCore.castShadow = false;
+                    lineCore.model = segmentMatrix(a, b, 0.04f);
+                    out.transparent.push_back(lineCore);
+                }
             }
         } else {
             RenderObject corpse;

@@ -130,6 +130,10 @@ struct GameParams {
     float bossVolleyCd       = 2.6f;    // Boss 弹幕间隔（s）
     float bossVolleyCharge   = 0.75f;   // Boss 蓄力前摇（s，可读）
     float bulletSpeed        = 10.5f;   // 弹幕基础速度（m/s）
+    // V1.10.5：狙击体（黄色普通远程怪）单发弹丸——原先走瞬时结算，玩家看不到弹丸就掉血
+    float sniperVolleyCd     = 2.10f;   // 狙击体射击间隔（s）
+    float sniperVolleyCharge = 0.80f;   // 狙击体蓄力前摇（s，可读，配合瞄准线）
+    float sniperBulletSpeed  = 16.0f;   // 狙击弹速（m/s）：快于普通弹幕，但 12m 仍有 ~0.75s 可见飞行
     // 射击手感：移动散布惩罚 + 连射扩散（准心同步放大）
     float moveSpreadMul      = 1.45f;   // 移动时散布倍率
     float bloomPerShotDeg    = 0.16f;   // 每发累加的扩散角（度）
