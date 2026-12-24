@@ -56,36 +56,38 @@ bool showsHealthBar(EnemyType type) {
 // 第 10 波首领开场即在场，普通怪按预算照常继续刷（首领一死即通关）。
 // V1.10.27：自爆体从第 3 波起纳入编成——第 1/2 波不刷；第 3 波沿用 2/10（20%），
 // 第 4–10 波各加 2 份（2/12 ≈ 16.7%，含精英波与首领波），之后各波照常按编成铺满预算。
+// V1.10.34：四关所有波次的刷怪预算整体 +15%（向下取整，合计 1464 → 1680）；
+// 同屏上限（14/18/22）、精英 5/9 波、盾卫第 5 波起、首领波节奏与波次限时全部不动。
 // V1.10.30：盾卫从第 5 波起纳入编成——第 1–4 波不刷，第 5–10 波各 1 份（1/13 ≈ 7.7%），
 // 只做前排硬点，占比压在杂兵之下（别喧宾夺主）。
 const std::vector<RoomNode>& roomNodes() {
     static const std::vector<RoomNode> kNodes = {
         // —— 第一层 · 废弃实验区（4 波）——
-        {0, false, false, "装卸区", 62, 5, 1.5f, 4, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}, 30.0f},
-        {0, false, false, "冷却管道", 105, 5, 1.5f, 4, {{EnemyType::Grunt, 10}}, 32.0f},
-        {0, false, false, "控制室", 124, 5, 1.4f, 4,
+        {0, false, false, "装卸区", 71, 5, 1.5f, 4, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}, 30.0f},
+        {0, false, false, "冷却管道", 120, 5, 1.5f, 4, {{EnemyType::Grunt, 10}}, 32.0f},
+        {0, false, false, "控制室", 142, 5, 1.4f, 4,
          {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}}, 35.0f},
-        {0, false, false, "样品仓库", 100, 4, 1.8f, 4,
+        {0, false, false, "样品仓库", 115, 4, 1.8f, 4,
          {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 4}, {EnemyType::Bomber, 2}}, 42.0f},
 
         // —— 第二层 · 熔炉核心（3 波）——
         // 第 5 波：层末精英 ×1（精英房开场即在场，不计预算）
-        {1, true, false, "熔渣走廊", 181, 6, 1.3f, 5,
+        {1, true, false, "熔渣走廊", 208, 6, 1.3f, 5,
          {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}, {EnemyType::Shield, 1}}, 45.0f},
-        {1, false, false, "观测塔", 181, 6, 1.3f, 5,
+        {1, false, false, "观测塔", 208, 6, 1.3f, 5,
          {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 5}, {EnemyType::Bomber, 2}, {EnemyType::Shield, 1}}, 40.0f},
-        {1, false, false, "熔炉前厅", 142, 5, 1.6f, 5,
+        {1, false, false, "熔炉前厅", 163, 5, 1.6f, 5,
          {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}, {EnemyType::Shield, 1}}, 42.0f},
 
         // —— 第三层 · 地心裂隙（3 波）——
-        {2, false, false, "核心通道", 246, 7, 1.1f, 6,
+        {2, false, false, "核心通道", 282, 7, 1.1f, 6,
          {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}, {EnemyType::Shield, 1}}, 40.0f},
         // 第 9 波：精英 ×2（精英房 1 只 + 编成内额外 1 只）
-        {2, true, false, "熔毁区", 263, 7, 1.0f, 6,
+        {2, true, false, "熔毁区", 302, 7, 1.0f, 6,
          {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}, {EnemyType::Bomber, 2}, {EnemyType::Shield, 1}}, 50.0f},
 
         // —— 第 10 波：最终首领（开场即在场，普通怪照常继续刷，无倒计时）——
-        {2, false, true, "熔炉之核", 60, 5, 1.6f, 5,
+        {2, false, true, "熔炉之核", 69, 5, 1.6f, 5,
          {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}, {EnemyType::Shield, 1}}, 60.0f},
     };
     return kNodes;
