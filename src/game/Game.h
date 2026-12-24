@@ -464,7 +464,9 @@ public:
     void debugClearEnemies();
     // V1.10.12：把出生生长动画直接推到满（截图 / 模型尺寸自检用）
     // V1.10.15：尸体统一盒体（按体型分档）与存留时长，渲染与自检共用同一套数值
+    // V1.10.28：盒体改成小号木箱（箱体 / 顶板 / 2 条横板 = 4 件），更小更矮
     static glm::vec3 corpseBoxSize(float enemyScale);
+    static int corpseCrateParts() { return 4; }
     static float corpseLifetime() { return 4.0f; }
 
     // V1.10.14：截图用——直接给场上敌人设置受击闪白，验证贴图在闪白时仍正常

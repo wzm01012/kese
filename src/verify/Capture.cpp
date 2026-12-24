@@ -356,6 +356,86 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
 }
 
 
+// V1.10.28：尸体箱体同机位截图
+//   ① corpse_closeup.png：四类小怪各留一具尸体（不同体型档位）+ 左侧一只活体僵尸做尺寸参照，
+//      用来核对「木箱更小更矮、不挡视线」，以及 4 s 内收缩下沉的形态；
+//   ② white_object_audit.png：与敌人特写同一机位（eye 1.40/1.55/2.40 → 0/0.95/6），
+//      近战僵尸在正中，身后分别站着狙击体（白袍 + 头顶蜡烛）与盾卫（白蛋壳），
+//      用来核对截图里那个「白色」物件到底是什么。
+bool App::exportCorpseShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    const int savedLevel = mGame->levelIndex();
+    bool ok = true;
+
+    auto makeCam = [](const glm::vec3& eye, const glm::vec3& target, float fovDeg) {
+        Camera cam;
+        cam.position = eye;
+        const glm::vec3 dir = glm::normalize(target - eye);
+        cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+        cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+        cam.fovYDeg = fovDeg;
+        return cam;
+    };
+    auto shoot = [&](const Camera& cam, const std::string& file) {
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        scene.camera = cam;
+        mPipeline.render(scene, width, height, mParams);
+        return mPipeline.savePng(outDir + "/" + file);
+    };
+
+    mGame->chooseLevel(0);
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearSlots();   // 关掉自动开火，避免新刷的参照怪物被击中闪白
+    mGame->debugClearEnemies();
+
+    // ① 四类小怪尸体：先刷一批再全部击杀，尸体留在地上
+    struct Entry {
+        EnemyType type;
+        glm::vec3 pos;
+    };
+    const Entry entries[] = {
+        {EnemyType::Grunt, glm::vec3(-1.8f, 0.0f, 5.0f)},
+        {EnemyType::Shooter, glm::vec3(-0.5f, 0.0f, 5.4f)},
+        {EnemyType::Bomber, glm::vec3(0.9f, 0.0f, 4.9f)},
+        {EnemyType::Shield, glm::vec3(2.3f, 0.0f, 5.3f)},
+    };
+    for (const Entry& e : entries) mGame->debugSpawnEnemyOfType(e.type, e.pos);
+    mGame->debugFinishSpawnAnims();
+    mGame->debugKillAll();
+    mGame->debugClearPickups();   // 截图用：清掉掉落物，画面里只留尸体
+    // 活体参照：最左侧一只近战僵尸，方便比「箱体高度 vs 身高」
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(-3.0f, 0.0f, 5.4f));
+    mGame->debugFinishSpawnAnims();
+    mGame->debugPlacePlayer(glm::vec3(0.2f, 0.0f, 8.2f), 0.0f);
+    for (int i = 0; i < 24; ++i) mGame->update(1.0f / 240.0f, GameInput{});
+    {
+        const Camera cam = makeCam(glm::vec3(0.2f, 1.35f, 8.2f), glm::vec3(0.2f, 0.25f, 5.0f), 60.0f);
+        ok = shoot(cam, "corpse_closeup.png") && ok;
+        logInfo("[尸体截图] 四类小怪尸体 + 活体参照 → corpse_closeup.png");
+    }
+
+    // ② 白色物件核对：与敌人特写同一机位
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, 6.0f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Shooter, glm::vec3(2.55f, 0.0f, 7.30f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(-2.45f, 0.0f, 7.60f));
+    mGame->debugFinishSpawnAnims();
+    mGame->debugFaceEnemiesToPlayer();
+    {
+        const Camera cam = makeCam(glm::vec3(1.40f, 1.55f, 2.40f), glm::vec3(0.0f, 0.95f, 6.0f), 45.0f);
+        ok = shoot(cam, "white_object_audit.png") && ok;
+        logInfo("[尸体截图] 近战僵尸同机位 + 身后白袍狙击体 / 白蛋壳盾卫 → white_object_audit.png");
+    }
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("尸体 / 白色物件截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
+    return ok;
+}
+
+
 // V1.10.22：精英「守卫者」按关卡分模型的交付截图
 //   第一/二关（街区 / 实验室）= Mech 机械守卫；第三/四关（庭院 / 雾沼）= Giant 巨人。
 //   ① 四关近景：同一机位、同一 4.60 m 身高，只换关卡主题（证明占比一致、主题色区分）；

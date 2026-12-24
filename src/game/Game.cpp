@@ -1787,9 +1787,10 @@ void Game::debugReadyVolley() {
 }
 
 glm::vec3 Game::corpseBoxSize(float enemyScale) {
-    // 体型分档：杂兵 ≈0.6×0.3×1.0 m，盾卫 / 精英更大，首领封顶在 2.6 倍
+    // V1.10.28：尸体改成小号木箱，体量整体缩一圈并压低（杂兵 ≈0.42×0.20×0.52 m），
+    // 倒地的东西不该挡视线；盾卫 / 精英略大，首领封顶 2.6 倍。
     const float k = glm::clamp(enemyScale, 0.7f, 2.6f);
-    return glm::vec3(0.62f * k, 0.30f * k, 1.02f * k);
+    return glm::vec3(0.42f * k, 0.20f * k, 0.52f * k);
 }
 
 void Game::trimCorpses() {
@@ -3841,22 +3842,38 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         } else {
             // V1.10.15：尸体统一成一个盒体（按体型分档），不再复用原模型；
             // 存留 4 s，最后 0.8 s 收缩并下沉，随后由 trimCorpses() 移除。
+            // V1.10.28：盒体改成小号木箱——木色箱体 + 亮色顶板 + 两条深色横板（共 4 件），
+            // 体量比旧盒体小一圈、明显更矮，倒地后不挡视线；存留 / 收缩下沉 / 同屏上限都不变。
             const float age = mElapsed - e.deathTime;
             const float fade = glm::clamp((corpseLifetime() - age) / 0.8f, 0.0f, 1.0f);
             if (age < corpseLifetime()) {
-                const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
                 const glm::vec3 size = corpseBoxSize(e.scale) * (0.62f + 0.38f * fade);
-                RenderObject box;
-                box.mesh = &prims::cube();
-                box.color = glm::vec4(glm::vec3(pal.plate) * 0.55f, 1.0f);
-                box.specular = 0.10f;
-                glm::mat4 m = glm::translate(
-                    glm::mat4(1.0f),
-                    e.pos + glm::vec3(0.0f, size.y * 0.5f - 0.16f * (1.0f - fade), 0.0f));
-                m = m * glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
-                m = glm::scale(m, size);
-                box.model = m;
-                out.opaque.push_back(box);
+                const glm::vec3 center = e.pos + glm::vec3(0.0f, size.y * 0.5f - 0.16f * (1.0f - fade), 0.0f);
+                glm::mat4 base = glm::translate(glm::mat4(1.0f), center);
+                base = base * glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                auto pushCrate = [&](const glm::vec3& offset, const glm::vec3& dim, const glm::vec4& color,
+                                     float specular) {
+                    RenderObject piece;
+                    piece.mesh = &prims::cube();
+                    piece.color = color;
+                    piece.specular = specular;
+                    piece.castShadow = false;
+                    piece.model =
+                        base * glm::translate(glm::mat4(1.0f), offset) * glm::scale(glm::mat4(1.0f), dim);
+                    out.opaque.push_back(piece);
+                };
+                const glm::vec4 wood{0.44f, 0.30f, 0.17f, 1.0f};       // 箱体木色
+                const glm::vec4 woodTop{0.60f, 0.44f, 0.25f, 1.0f};    // 顶板亮一档（木纹高光面）
+                const glm::vec4 woodBand{0.26f, 0.17f, 0.10f, 1.0f};   // 深色横板（箱箍）
+                pushCrate(glm::vec3(0.0f), size, wood, 0.10f);
+                const float plank = std::max(size.y * 0.26f, 0.015f);
+                pushCrate(glm::vec3(0.0f, size.y * 0.5f + plank * 0.30f, 0.0f),
+                          glm::vec3(size.x * 1.04f, plank * 0.7f, size.z * 1.04f), woodTop, 0.18f);
+                const float band = std::max(size.y * 0.16f, 0.010f);
+                for (int b = -1; b <= 1; b += 2) {
+                    pushCrate(glm::vec3(0.0f, size.y * 0.30f * static_cast<float>(b), 0.0f),
+                              glm::vec3(size.x * 1.03f, band, size.z * 1.03f), woodBand, 0.08f);
+                }
             }
         }
     }

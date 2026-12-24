@@ -60,6 +60,9 @@ public:
     bool exportEliteShots(const std::string& outDir, int width, int height);
     // V1.10.23：首领四关换本体的交付截图（四关近景 + 正面 + 战斗）
     bool exportBossShots(const std::string& outDir, int width, int height);
+    // V1.10.28：尸体箱体同机位截图（四类小怪尸体 + 一只活体做尺寸参照），
+    // 同时导出「近战僵尸同机位 + 身后白色物件」的核对图
+    bool exportCorpseShots(const std::string& outDir, int width, int height);
     // V1.10.19 预览：把候选目录里每只模型按统一机位 / 身高 4.60 m / 同一光照各渲一张
     //（只做预览，不参与游戏逻辑；候选文件不在 assets/enemies 下，暂未启用）
     bool exportCandidateShots(const std::string& candDir, int width, int height);

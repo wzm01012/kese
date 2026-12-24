@@ -4216,6 +4216,7 @@ void testEnemyAssets() {
     bool uvOk = true;
     bool paletteOk = true;
     bool textureOk = true;
+    bool singleMeshOk = true;
     int palettes = 0;
     // V1.10.23：槽位 0–5 六类本体、6 精英 Mimic、7–10 首领四关变体
     auto artDef = [](int idx) -> const EnemyAssetDef& {
@@ -4247,6 +4248,25 @@ void testEnemyAssets() {
         else if (i == 8) triLimit = 4500;
         else if (i == 9) triLimit = 8000;
         if (model.triangleCount < 100 || model.triangleCount > triLimit) budgetOk = false;
+        // V1.10.28：每个敌方 OBJ 必须是「单网格 + 单材质」——模型文件和原始资产一致，
+        // 没有被导出成多部件 / 多材质的半成品（多出来的网格在游戏里会变成悬空的白块）。
+        if (model.meshes.size() != 1) singleMeshOk = false;
+        {
+            std::FILE* fp = std::fopen((root + "/assets/enemies/" + def.model).c_str(), "rb");
+            if (!fp) {
+                singleMeshOk = false;
+            } else {
+                char line[512];
+                while (std::fgets(line, sizeof(line), fp)) {
+                    if (std::strncmp(line, "o ", 2) == 0 || std::strncmp(line, "g ", 2) == 0 ||
+                        std::strncmp(line, "usemtl", 6) == 0 || std::strncmp(line, "mtllib", 6) == 0) {
+                        singleMeshOk = false;
+                        break;
+                    }
+                }
+                std::fclose(fp);
+            }
+        }
         const glm::vec3 sz = model.size();
         // 站立模型：高度 1–8 个源单位，水平尺寸不超过身高的 2 倍（排除横躺 / 畸形资产）
         if (sz.y < 1.0f || sz.y > 8.0f || sz.x > sz.y * 2.0f || sz.z > sz.y * 2.0f) shapesOk = false;
@@ -4350,13 +4370,14 @@ void testEnemyAssets() {
     const bool fallback = missing.enemyModel(0) == nullptr && missing.enemyMesh(0) == nullptr &&
                           missing.enemyModel(-1) == nullptr;
     const bool ok = loaded == enemyArtCount() && loaded == 11 && triangles < 60000 && budgetOk && shapesOk &&
-                    namesOk && license && tiersOk && fallback && uvOk && paletteOk && textureOk && palettes == 11;
+                    namesOk && license && tiersOk && fallback && uvOk && paletteOk && textureOk && palettes == 11 &&
+                    singleMeshOk;
     check("敌人模型资产：CC0 + 贴图 + 许可记录", ok,
           "模型 %d/11（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/11（调色板规格=%s，近战 / 巨骨战锤全彩，精英与首领原生图集=%s），"
-          "许可文件含 CC0=%s，体型阶梯=%s，缺失时回退=%s",
+          "单网格无材质分组=%s，许可文件含 CC0=%s，体型阶梯=%s，缺失时回退=%s",
           loaded, triangles, budgetOk ? "是" : "否", shapesOk ? "是" : "否", namesOk ? "是" : "否",
-          uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", textureOk ? "是" : "否", license ? "是" : "否",
-          tiersOk ? "是" : "否", fallback ? "是" : "否");
+          uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", textureOk ? "是" : "否",
+          singleMeshOk ? "是" : "否", license ? "是" : "否", tiersOk ? "是" : "否", fallback ? "是" : "否");
 }
 
 // 71.2 V1.10.14：敌人正面始终朝玩家——平滑转向（不瞬间弹转）+ 死区（贴身不抖）
@@ -4769,8 +4790,15 @@ void testCorpseBox() {
     const glm::vec3 big = Game::corpseBoxSize(2.0f);
     const glm::vec3 boss = Game::corpseBoxSize(4.0f);
     const bool tiers = big.x > small.x && big.z > small.z && boss.x > big.x &&
-                       boss.z > big.z && boss.z <= 1.02f * 2.6f + 1.0e-4f;
+                       boss.z > big.z && boss.z <= 0.52f * 2.6f + 1.0e-4f;
     const bool positive = small.x > 0.0f && small.y > 0.0f && small.z > 0.0f;
+    // V1.10.28：小号木箱——比 V1.10.27 的旧盒体（0.62/0.30/1.02 × k）整圈小一圈，且明显更低，
+    // 尸体不该挡视线；木箱由 4 件拼成（箱体 / 顶板 / 2 条横板）。
+    const float kSmall = 0.8f;
+    const bool smaller = small.x <= 0.62f * kSmall * 0.75f && small.z <= 1.02f * kSmall * 0.60f &&
+                         small.y <= 0.30f * kSmall * 0.75f;
+    const bool lowProfile = small.y <= small.x * 0.55f && small.y <= 0.20f;
+    const bool crate = Game::corpseCrateParts() == 4;
 
     Fixture f;
     f.game->debugEnableRooms(false);
@@ -4785,14 +4813,16 @@ void testCorpseBox() {
     const bool keptForAWhile = f.game->enemies().size() == 1;          // 未提前消失
     for (int i = 0; i < 30; ++i) f.game->update(kDt, GameInput{});     // 累计 ≈4.33 s
     const bool gone = f.game->enemies().empty();
-    const bool ok = tiers && positive && killed && keptForAWhile && gone;
-    check("尸体：统一盒体 + 4s 消失", ok,
-          "盒体尺寸 小 %.2f×%.2f×%.2f / 精英 %.2f×%.2f×%.2f / 首领上限 %.2f×%.2f×%.2f（按体型递增=%s），"
+    const bool ok = tiers && positive && smaller && lowProfile && crate && killed && keptForAWhile && gone;
+    check("尸体：小号木箱 + 4s 消失", ok,
+          "木箱尺寸 小 %.2f×%.2f×%.2f / 精英 %.2f×%.2f×%.2f / 首领上限 %.2f×%.2f×%.2f（按体型递增=%s，"
+          "比旧盒体小一圈=%s，矮于 0.20m 且高≤宽×0.55=%s，木箱 4 件=%s），"
           "击杀后 3.8s 仍在=%s，4.3s 后移除=%s",
           static_cast<double>(small.x), static_cast<double>(small.y), static_cast<double>(small.z),
           static_cast<double>(big.x), static_cast<double>(big.y), static_cast<double>(big.z),
           static_cast<double>(boss.x), static_cast<double>(boss.y), static_cast<double>(boss.z),
-          tiers ? "是" : "否", keptForAWhile ? "是" : "否", gone ? "是" : "否");
+          tiers ? "是" : "否", smaller ? "是" : "否", lowProfile ? "是" : "否", crate ? "是" : "否",
+          keptForAWhile ? "是" : "否", gone ? "是" : "否");
 }
 
 // 72. 8 把武器一一映射到不同模型文件，显示长度/偏航都在合理范围
