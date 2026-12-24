@@ -464,11 +464,12 @@ public:
         for (Enemy& e : mEnemies) e.hitFlash = v;
     }
     // V1.10.15：截图用——直接让场上敌人正面朝向玩家（不等平滑转身跑完）
+    // V1.10.16：与 updateEnemies 用同一条公式（模型本地正面 -Z），避免截图与实战朝向不一致
     void debugFaceEnemiesToPlayer() {
         for (Enemy& e : mEnemies) {
             const float dx = mPlayer.pos.x - e.pos.x;
             const float dz = mPlayer.pos.z - e.pos.z;
-            if (dx * dx + dz * dz > 1.0e-6f) e.yawDeg = glm::degrees(std::atan2(dx, -dz));
+            if (dx * dx + dz * dz > 1.0e-6f) e.yawDeg = glm::degrees(std::atan2(-dx, -dz));
         }
     }
     void debugFinishSpawnAnims() {

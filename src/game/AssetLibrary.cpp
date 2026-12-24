@@ -5,6 +5,7 @@
 #include "game/StatIcons.h"
 #include "game/Weapon.h"
 
+#include <algorithm>
 #include <string>
 
 namespace kese {
@@ -27,8 +28,10 @@ bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCou
 // V1.10.13：敌人模型（第三方 CC0，来源与许可见 docs/ASSETS.md）
 // 选取原则：按定位挑剪影——近战壮硕、远程长袍瘦高、自爆圆胖、盾卫带圆盾、
 // 精英宽肩、首领最巨型；四关只换配色，模型本身共用。
+// V1.10.16：突袭体换成网上下载、自带贴图的 Quaternius 僵尸（CC0，GLB 由 tools/import_glb.py 转 OBJ），
+// 贴图是全彩图集（512×512），其余五类仍是 OGA 包的 3–6×1 调色板贴图。
 const EnemyAssetDef kEnemyAssets[6] = {
-    {"grunt", "grunt.obj", "grunt_palette.png", 2.05f, 180.0f},     // 突袭体（近战）
+    {"grunt", "grunt.obj", "grunt_texture.png", 2.05f, 180.0f},     // 突袭体（近战，大头僵尸）
     {"shooter", "shooter.obj", "shooter_palette.png", 2.80f, 180.0f}, // 狙击体（远程）
     {"bomber", "bomber.obj", "bomber_palette.png", 1.65f, 180.0f},   // 自爆体
     {"shield", "shield.obj", "shield_palette.png", 2.03f, 180.0f},   // 盾卫
@@ -89,7 +92,7 @@ bool AssetLibrary::load(const std::string& assetRoot) {
         ++mModelCount;
     }
 
-    // —— 6 类敌人模型（V1.10.13，第三方 CC0；只取几何，不加载贴图）——
+    // —— 6 类敌人模型（V1.10.13，第三方 CC0；V1.10.14 起连贴图一起加载）——
     for (int i = 0; i < 6; ++i) {
         const EnemyAssetDef& def = enemyAssetDef(i);
         const std::string path = assetRoot + "/assets/enemies/" + def.model;
@@ -105,7 +108,7 @@ bool AssetLibrary::load(const std::string& assetRoot) {
         mEnemyModels[static_cast<size_t>(i)] = std::move(model);
         ++mEnemyModelCount;
 
-        // V1.10.14：包内调色板贴图（3–6×1 px，UV 直接指到某一列），缺失不影响几何渲染
+        // V1.10.14：敌人贴图（OGA 包是 3–6×1 调色板，突袭体是 512×512 全彩图集）
         std::string perr;
         ImageData pal;
         if (loadImageFile(assetRoot + "/assets/enemies/" + def.palette, pal, &perr)) {
@@ -225,14 +228,16 @@ void AssetLibrary::uploadGpu() {
         if (mesh->valid()) mEnemyMeshes[static_cast<size_t>(i)] = std::move(mesh);
     }
 
-    // V1.10.14：敌人调色板贴图上传（最近邻，3–6×1 像素，体积可忽略）
+    // V1.10.14：敌人贴图上传。调色板（≤64 px）必须最近邻，否则相邻色块会糊；
+    // V1.10.16 的 512×512 全彩图集用线性过滤，近景才看得清脸部细节。
     mEnemyTextures.clear();
     mEnemyTextures.resize(6);
     for (int i = 0; i < 6; ++i) {
         const ImageData& pal = mEnemyPalettes[static_cast<size_t>(i)];
         if (!pal.valid()) continue;
+        const bool nearest = std::max(pal.width, pal.height) <= 64;
         auto tex = std::make_unique<Texture>();
-        if (tex->createFromImage(pal, true)) mEnemyTextures[static_cast<size_t>(i)] = std::move(tex);
+        if (tex->createFromImage(pal, nearest)) mEnemyTextures[static_cast<size_t>(i)] = std::move(tex);
     }
 
     mItemTextures.clear();

@@ -23,11 +23,11 @@ const WeaponAssetDef& weaponAssetDef(int weaponId);
 int weaponAssetCount();
 
 // V1.10.13：敌人模型（第三方 CC0 低模，见 docs/ASSETS.md）。索引顺序与 EnemyType 一致。
-// 只取几何，不取贴图：渲染时按关卡配色平色着色，保持低模风格与体积可控。
+// V1.10.14 起同时加载贴图：OGA 包是 3–6×1 调色板，V1.10.16 的突袭体是一张全彩图集。
 struct EnemyAssetDef {
     const char* key = "";       // 资产名（日志 / 自检）
     const char* model = "";     // assets/enemies/<model>
-    const char* palette = "";   // assets/enemies/<palette>（CC0 调色板贴图，最近邻采样）
+    const char* palette = "";   // assets/enemies/<palette>（贴图：调色板或全彩图集）
     float height = 1.0f;        // 目标身高（米，Enemy::scale = 1 时）
     float yawDeg = 0.0f;        // 模型本地面朝修正（源模型朝向 +Z / -Z 不一）
 };

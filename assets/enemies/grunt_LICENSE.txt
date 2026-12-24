@@ -1,0 +1,21 @@
+突袭体（近战）模型 —— grunt.obj / grunt_texture.png
+
+来源：Poly Pizza 模型页 “Zombie”（Quaternius 出品）
+  模型页：https://poly.pizza/m/VlXjG0N8Eg
+  直链（页面内 modelviewer 的 src）：https://static.poly.pizza/c4002f69-6979-42e8-ad6e-2f4e14fc3a9d.glb
+  作者：Quaternius（https://quaternius.com）
+  许可证：CC0 1.0 Universal（Public Domain Dedication）
+    页面标注 “Public Domain (CC0)”，结构化字段 “Licence”: “CC0 1.0”
+    许可全文：https://creativecommons.org/publicdomain/zero/1.0/
+  格式：FBX / GLTF（本次下载 .glb，2026-12-24）
+  原始文件：c4002f69-6979-42e8-ad6e-2f4e14fc3a9d.glb（981,672 字节，含 32 段动画、2 个蒙皮）
+
+本仓库内的改动（CC0 允许任意修改，此处如实记录）：
+  1. 用 tools/import_glb.py 离线解析 GLB：把 “Idle” 动画第 0 帧烘焙到顶点（静态姿势，
+     不做运行时骨骼动画），合并 “Zombie” + “Eyelid” 两个网格为单个 OBJ；
+     坐标保持 Y 向上、正前 +Z；UV 的 V 按 OBJ 约定翻转。
+  2. 只导出 images[0]（Zombie_Atlas.png，512×512）为 grunt_texture.png，未重新压缩 / 缩放。
+  3. 未修改贴图颜色，未重拓扑，未修改原作者的授权说明。
+
+渲染约定：模型本地正面 +Z，敌人定义里用 yawDeg=180 校正为本工程统一的「本地正面 -Z」，
+再由 Enemy::yawDeg 平滑转向玩家；贴图 512×512 用线性过滤，其余五类 3–6×1 调色板仍用最近邻。

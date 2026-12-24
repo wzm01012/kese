@@ -1343,7 +1343,9 @@ void Game::updateEnemies(float dt) {
         const float distXZ = glm::length(toPlayer);
         const glm::vec3 dir = distXZ > 1.0e-4f ? toPlayer / distXZ : glm::vec3(0.0f, 0.0f, -1.0f);
         // V1.10.14：正面始终朝玩家——按转向速度平滑靠拢，死区 4° 避免贴身绕圈时抖动。
-        const float desiredYaw = glm::degrees(std::atan2(toPlayer.x, -toPlayer.z));
+        // V1.10.16：修正左右半区镜像——模型本地正面是 -Z，绕 Y 转 θ 后指向 (-sinθ, 0, -cosθ)，
+        // 因此 θ = atan2(-dx, -dz)；之前少了一个负号，敌人从左右两侧逼近时会背对玩家。
+        const float desiredYaw = glm::degrees(std::atan2(-toPlayer.x, -toPlayer.z));
         float yawDelta = desiredYaw - e.yawDeg;
         while (yawDelta > 180.0f) yawDelta -= 360.0f;
         while (yawDelta < -180.0f) yawDelta += 360.0f;
@@ -2383,6 +2385,14 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     e.reinforce = reinforce;
     e.pos = pos;
     e.pos.y = 0.0f;
+    // V1.10.16：出生即正脸朝玩家（此前一律 yaw=0，刷在侧后方时会先看到后脑勺再慢慢转回来）
+    {
+        const float dx = mPlayer.pos.x - e.pos.x;
+        const float dz = mPlayer.pos.z - e.pos.z;
+        if (dx * dx + dz * dz > 1.0e-6f) {
+            e.yawDeg = glm::degrees(std::atan2(-dx, -dz));
+        }
+    }
     // V1.10.0：正式刷怪先进预警期（地面红叉），预警结束才动起来；调试假人立即在场
     e.spawnAnim = waveScale ? -spawnWarnSeconds() : 0.0f;
     e.slot = static_cast<int>(mEnemies.size());
@@ -3520,9 +3530,9 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             // V1.10.13：优先用资产库的第三方 CC0 敌人模型（docs/ASSETS.md），
             // 缺失时回退到引擎内拼装；受击闪白 / 前摇变红两套染色对两种来源一致。
             const int typeIdx = static_cast<int>(e.type);
-            // V1.10.15：突袭体按玩家给的参考图用引擎几何重做，其余五类继续用第三方贴图模型
-            const Mesh* importedMesh =
-                (mAssets && e.type != EnemyType::Grunt) ? mAssets->enemyMesh(typeIdx) : nullptr;
+            // V1.10.16：六类统一「导入模型优先」——突袭体现在是下载的 Quaternius 僵尸（自带贴图），
+            // 资产缺失时自动回退到 V1.10.15 的引擎复刻（src/game/EnemyModel.cpp::buildGrunt）。
+            const Mesh* importedMesh = mAssets ? mAssets->enemyMesh(typeIdx) : nullptr;
             const ModelData* importedData = importedMesh ? mAssets->enemyModel(typeIdx) : nullptr;
             const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
             const glm::mat4 rot =

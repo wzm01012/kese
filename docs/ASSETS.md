@@ -1,9 +1,11 @@
-# 素材来源与许可记录（V1.10.14）
+# 素材来源与许可记录（V1.10.16）
 
 本文档按用户硬性约束维护：**只用 CC0 / 可商用授权的免费素材，或引擎内自建几何；来源不明的素材一律不用**。
 每个新增素材必须写清「来源链接 / 作者 / 许可证」，无许可信息的素材不得进仓库。
 
-## 1. 敌人模型（6 个 OBJ，第三方 CC0，V1.10.13）
+## 1. 敌人模型（5 个 OGA OBJ + 1 个下载的 Quaternius OBJ）
+
+### 1.0 沿用 OpenGameArt 包（V1.10.13，CC0）
 
 来源：OpenGameArt 条目 **50+ Monsters Pack 3D**，作者 **isaiah658**，条目页明确标注
 `License(s): CC0 1.0 Universal (Public Domain Dedication)`；包内 `Credits.txt` 也写明
@@ -17,7 +19,7 @@
 
 | 仓库文件 | 原包文件 | 对应敌人 | 用途 |
 | --- | --- | --- | --- |
-| `assets/enemies/grunt.obj` | `Monster #43.obj` | 突袭体（近战，**备用**） | 角刃巨兽；V1.10.15 起突袭体按玩家参考图改用引擎几何，本文件不再参与渲染 |
+| `assets/enemies/grunt.obj` | **V1.10.16 起改为 Quaternius Zombie，见 1.2** | 突袭体（近战） | 大头僵尸，自带 512×512 图集 |
 | `assets/enemies/shooter.obj` | `Monster #22.obj` | 狙击体（远程） | 瘦高长袍 + 尖顶，站远处施法 |
 | `assets/enemies/bomber.obj` | `Monster #33.obj` | 自爆体 | 尖刺圆壳，冲脸自爆 |
 | `assets/enemies/shield.obj` | `Monster #10.obj` | 盾卫 | 圆盾状躯体 + 覆面头盔，正面难缠 |
@@ -26,14 +28,14 @@
 
 改动说明：
 
-- **只取几何（OBJ 的 v / vn / vt / f）**，不加载包内贴图、不做材质替换、不做重拓扑；
-  文件内容原样复制，未修改。
+- **只取几何（OBJ 的 v / vn / vt / f）**，不做重拓扑；文件内容原样复制，未修改。
 - 运行时做「按身高缩放 + 包围盒水平居中 + 脚底贴地」，不写回文件。
-- 同一类型在四个关卡之间复用同一个模型，只按关卡调色板改平色（金属蓝 / 砂岩金 / 苔绿 / 钢灰 + 危险橙），
+- 同一类型在四个关卡之间复用同一个模型，只按关卡调色板混 12% 强调色，
   因此同屏能看出「类型 + 关卡」两层信息，也避免为每关重复下载资产。
-- 6 个模型合计约 300 KB；三角形合计随模型替换略升（`--verify` 实测值见验收报告），保持低模管线。
-- V1.10.15：突袭体最终**不再使用第三方模型**——玩家提供参考图，改为引擎内低模几何复刻（`src/game/EnemyModel.cpp::buildGrunt`，26 件，无外部网格 / 贴图）；
-  `grunt.obj` 与其调色板作为备用保留（可随时切回），许可仍为 CC0 / isaiah658。其余五类继续用包内 `#22 / #33 / #10 / #41 / #1` 模型与调色板。
+- 5 个 OGA 模型合计约 250 KB；V1.10.16 的突袭体是 680 KB 的 OBJ + 6 KB 图集（`--verify` 实测 11,364 三角 / 全六类）。
+- V1.10.15：突袭体曾按玩家参考图改成引擎内低模几何复刻（`src/game/EnemyModel.cpp::buildGrunt`，26 件）；
+- V1.10.16：按玩家新要求把突袭体换成**下载的 Quaternius Zombie**（1.2 节，自带 512×512 贴图），
+  引擎复刻保留为**资产缺失时的回退**；其余五类继续用包内 `#22 / #33 / #10 / #41 / #1` 模型与调色板。
   候选对比中试过 `#48`（狐）与 `#55`（蟹）做盾卫，因剪影不符回退 `#10`；所有候选均来自同一 CC0 包。
 
 ### 1.1 敌人贴图（V1.10.14，同一 CC0 素材包）
@@ -43,19 +45,53 @@
 
 | 仓库文件 | 原包文件 | 尺寸 | 字节 | 许可 |
 | --- | --- | --- | --- | --- |
-| `assets/enemies/grunt_palette.png` | `Monster #43 Normal Color Palette.png` | 3×1 | 78 | CC0 1.0 |
 | `assets/enemies/shooter_palette.png` | `Monster #22 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |
 | `assets/enemies/bomber_palette.png` | `Monster #33 Normal Color Palette.png` | 3×1 | 69 | CC0 1.0 |
 | `assets/enemies/shield_palette.png` | `Monster #10 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |
 | `assets/enemies/elite_palette.png` | `Monster #41 Normal Color Palette.png` | 3×1 | 75 | CC0 1.0 |
 | `assets/enemies/boss_palette.png` | `Monster #1 Normal Color Palette.png` | 3×1 | 75 | CC0 1.0 |
 
-- 合计 **453 字节**，无 mipmap、无压缩纹理；渲染时用 **GL_NEAREST** 采样（线性过滤会把 3–6 px 的相邻色块糊成渐变）。
-- 6 个 OBJ 的 UV 覆盖率 **100%**（每个面都有 `vt`），无“缺 UV 靠平色补”的类型；包内没有 `usemtl` / `mtllib` / `g` 材质分组，
+- 调色板合计 **375 字节**，无 mipmap、无压缩纹理；渲染时用 **GL_NEAREST** 采样（线性过滤会把 3–6 px 的相邻色块糊成渐变）。
+- 5 个 OBJ 的 UV 覆盖率 **100%**（每个面都有 `vt`），无“缺 UV 靠平色补”的类型；包内没有 `usemtl` / `mtllib` / `g` 材质分组，
   每只怪只有一张调色板，因此按「每类型 1 网格 + 1 贴图」接入即可。
+- V1.10.15 曾把突袭体改成引擎几何复刻，并把 `Monster #43` 留作备用；V1.10.16 按玩家新要求把突袭体换成
+  下载的 Quaternius 僵尸（见 1.2），`Monster #43` 的 OBJ / 调色板已从仓库移除；
+  V1.10.15 的引擎复刻（`src/game/EnemyModel.cpp::buildGrunt`）保留为**资产缺失时的回退**。
 
 引擎内拼装模型（V1.10.12 的 `src/game/EnemyModel.cpp`，6 类 × 4 关主题）仍然保留：
 当 `assets/enemies/` 缺失或某个 OBJ 解析失败时按原样回退，不会出现空模型 / 崩溃。
+
+### 1.2 近战突袭体（V1.10.16，网上下载、自带贴图，CC0）
+
+玩家要求「近战敌人模型从网上下载一只替换，必须自带贴图，造型参照参考图；
+只接受 CC0 或明确可商用的免费素材」。选型结果：
+
+- 站点：**Poly Pizza**（可直连，页面给出结构化许可字段）
+- 模型页：<https://poly.pizza/m/VlXjG0N8Eg>（模型名 **Zombie**）
+- 作者：**Quaternius**（<https://quaternius.com>）
+- 许可证：**CC0 1.0 Universal（Public Domain）**，页面写 “Public Domain (CC0)”，
+  页面数据 `"Licence":"CC0 1.0"`；**无署名义务**（仍完整记录作者与来源）
+- 下载：页面内 `modelviewer` 的 `src` 直链
+  <https://static.poly.pizza/c4002f69-6979-42e8-ad6e-2f4e14fc3a9d.glb>（981,672 字节，2026-12-24）
+- 原始格式：FBX / GLTF 双格式，GLB 内含 7,822 个三角面、32 段动画、2 个蒙皮、1 张 512×512 图集
+  （`Zombie_Atlas.png`，6,256 字节，87 种颜色）
+
+仓库内文件与转换方式：
+
+| 仓库文件 | 来源 | 说明 |
+| --- | --- | --- |
+| `assets/enemies/grunt.obj` | 上述 GLB | `tools/import_glb.py` 离线转换：烘焙 `Idle` 第 0 帧姿势 → 合并 `Zombie` + `Eyelid` 网格 → OBJ（v/vt/vn/f） |
+| `assets/enemies/grunt_texture.png` | GLB 内 `images[0]` | 原样导出（512×512，未压缩 / 未缩放 / 未改色） |
+| `assets/enemies/grunt_LICENSE.txt` | — | 来源链接、作者、许可、改动说明（与素材同目录） |
+| `tools/import_glb.py` | 本仓库 | glTF 2.0 → OBJ + PNG 转换脚本（仅离线使用，运行时不引入 glTF 依赖） |
+
+- 造型对照玩家参考图：**大头 + 圆胖躯干 + 短腿 + 大拳头**的比例一致；
+  但这是作者的僵尸角色，**皮肤是原作绿色、短裤蓝色、球鞋白红**，与参考图的土黄 + 橙腹配色不同——
+  按「下载素材原貌」交付，**没有改贴图颜色**，如需统一配色后续可换模型或做调色板变体。
+- 运行时：`EnemyAssetDef` 里 `height=2.05 m`、`yawDeg=180`（模型本地正面 +Z → 本工程约定 -Z）；
+  512×512 贴图用**线性过滤**，五类调色板仍用最近邻。
+- 许可核验：不满足「自带贴图」的候选已排除，例如 Quaternius **Orc**（`images: []`、`textures: 0`，纯材质色）；
+  `Kenney.nl` 在本环境直连返回 **403**，未能下载；`poly.pizza` / `quaternius.com` / `opengameart.org` 均可访问。
 
 ## 2. 仓库里已有的其它素材（沿用旧记录，本次未改动）
 
@@ -76,9 +112,9 @@
 
 ## 3. 未引入的内容（如实说明）
 
-- **没有 CC-BY 素材**：本批敌人模型全部为 CC0，无署名义务；因此游戏内不需要额外署名界面，
-  但作者与来源仍完整记录在本文件与 `assets/enemies/SOURCE-CREDITS.txt`，便于追溯。
-- **没有引入骨骼动画 / glTF 运行时依赖**：第三方模型作为静态低模整体渲染（转向 / 出生生长 /
-  受击闪白 / 死亡下沉仍由引擎状态驱动），构建依赖与三平台配置保持不变。
-- 没有新增贴图：模型按关卡配色平涂，贴图体积增加为 0。
-- 没有从任何商业游戏提取、也没有使用来源不明的模型包。
+- **没有 CC-BY 素材**：本批敌人模型全部为 CC0（OGA 包 + Poly Pizza 上 Quaternius 的 Zombie），无署名义务；
+  游戏内不需要额外署名界面，但作者与来源完整记录在本文件与 `assets/enemies/*LICENSE*` / `SOURCE-CREDITS.txt`。
+- **没有引入骨骼动画 / glTF 运行时依赖**：下载模型在离线阶段把 Idle 首帧烘焙成静态姿势，
+  运行时仍是「整体网格 + 转向 / 出生生长 / 受击闪白 / 死亡下沉」，构建依赖与三平台配置保持不变。
+- 贴图体积：新增 1 张 512×512 图集（**6 KB**），其余五类仍是 3–6×1 调色板（合计 375 B）。
+- 没有从任何商业游戏提取、也没有使用来源不明的模型包；下载不到的站点（Kenney 403）已在上文如实记录。

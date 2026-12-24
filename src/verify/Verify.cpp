@@ -4076,6 +4076,7 @@ void testEnemyAssets() {
     bool namesOk = true;
     bool uvOk = true;
     bool paletteOk = true;
+    bool textureOk = true;
     int palettes = 0;
     for (int i = 0; i < enemyAssetCount(); ++i) {
         const EnemyAssetDef& def = enemyAssetDef(i);
@@ -4085,7 +4086,9 @@ void testEnemyAssets() {
         if (!loadObjModel(root + "/assets/enemies/" + def.model, model, &err)) continue;
         ++loaded;
         triangles += model.triangleCount;
-        if (model.triangleCount < 100 || model.triangleCount > 2600) budgetOk = false;
+        // V1.10.16：突袭体换成网上下载的高模（≈7.8k 三角），其余五类仍是 OGA 低模（≤2.6k）
+        const int triLimit = (i == 0) ? 8000 : 2600;
+        if (model.triangleCount < 100 || model.triangleCount > triLimit) budgetOk = false;
         const glm::vec3 sz = model.size();
         // 站立模型：高度 1–8 个源单位，水平尺寸不超过身高的 2 倍（排除横躺 / 畸形资产）
         if (sz.y < 1.0f || sz.y > 8.0f || sz.x > sz.y * 2.0f || sz.z > sz.y * 2.0f) shapesOk = false;
@@ -4099,14 +4102,32 @@ void testEnemyAssets() {
             }
         }
         if (totalVerts <= 0 || uvVerts * 100 < totalVerts * 95) uvOk = false;
-        // 包内调色板贴图（3–6×1 px）必须存在且能被 stb_image 解码
+        // 敌人贴图必须存在且能被 stb_image 解码：
+        // OGA 五类是 3–16×1 调色板；V1.10.16 的突袭体是一整张全彩图集（≥256²，颜色数 > 64）
         ImageData pal;
         std::string perr;
         if (!loadImageFile(root + "/assets/enemies/" + def.palette, pal, &perr)) {
             paletteOk = false;
         } else {
             ++palettes;
-            if (pal.width < 2 || pal.width > 16 || pal.height != 1) paletteOk = false;
+            if (i == 0) {
+                if (pal.width < 256 || pal.height < 256) textureOk = false;
+                // 15 位色桶统计：全彩图集应有几十种以上颜色，纯色/单像素贴图会被判失败
+                std::vector<unsigned char> seen(1u << 15, 0);
+                int colorCount = 0;
+                for (size_t p = 0; p + 3 < pal.pixels.size(); p += 4) {
+                    const unsigned key = (static_cast<unsigned>(pal.pixels[p]) >> 3) << 10 |
+                                         (static_cast<unsigned>(pal.pixels[p + 1]) >> 3) << 5 |
+                                         (static_cast<unsigned>(pal.pixels[p + 2]) >> 3);
+                    if (!seen[key]) {
+                        seen[key] = 1;
+                        ++colorCount;
+                    }
+                }
+                if (colorCount < 64) textureOk = false;
+            } else if (pal.width < 2 || pal.width > 16 || pal.height != 1) {
+                paletteOk = false;
+            }
         }
     }
     // 许可文件必须与素材同目录（docs/ASSETS.md 指向它）
@@ -4131,13 +4152,13 @@ void testEnemyAssets() {
     missing.load("/nonexistent-kese-assets-dir");
     const bool fallback = missing.enemyModel(0) == nullptr && missing.enemyMesh(0) == nullptr &&
                           missing.enemyModel(-1) == nullptr;
-    const bool ok = loaded == enemyAssetCount() && loaded == 6 && triangles < 8000 && budgetOk && shapesOk &&
-                    namesOk && license && tiersOk && fallback && uvOk && paletteOk && palettes == 6;
+    const bool ok = loaded == enemyAssetCount() && loaded == 6 && triangles < 15000 && budgetOk && shapesOk &&
+                    namesOk && license && tiersOk && fallback && uvOk && paletteOk && textureOk && palettes == 6;
     check("敌人模型资产：CC0 + 贴图 + 许可记录", ok,
-          "模型 %d/6（共 %d 三角形，单只 ≤2600=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，调色板贴图 %d/6（3–16×1=%s），"
+          "模型 %d/6（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/6（调色板规格=%s，突袭体全彩图集=%s），"
           "许可文件含 CC0=%s，体型阶梯=%s，缺失时回退=%s",
           loaded, triangles, budgetOk ? "是" : "否", shapesOk ? "是" : "否", namesOk ? "是" : "否",
-          uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", license ? "是" : "否",
+          uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", textureOk ? "是" : "否", license ? "是" : "否",
           tiersOk ? "是" : "否", fallback ? "是" : "否");
 }
 
@@ -4147,11 +4168,12 @@ void testEnemyFacing() {
     f.game->debugEnableRooms(false);
     f.game->debugSetSpawning(false);
     f.game->debugClearEnemies();
-    // 敌人站在 +Z，玩家绕到敌人背后（更远的 +Z）：期望从 0° 平滑转到 180°
-    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 14.0f), 0.0f);
+    // V1.10.16：敌人生成时就正脸朝玩家，所以先让敌人在玩家正前方刷出，再把玩家挪到它背后测平滑转身
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
     f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, 6.0f));
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 14.0f), 0.0f);
     f.game->update(kDt, GameInput{});
-    const float yawFirst = f.game->enemies()[0].yawDeg;
+    const float yawFirst = std::abs(f.game->enemies()[0].yawDeg);
     const bool smooth = yawFirst > 2.0f && yawFirst < 20.0f;   // 460°/s × 1/60 ≈ 7.7°，不是 180°
     for (int i = 0; i < 30; ++i) f.game->update(kDt, GameInput{});
     const float yawHalf = std::abs(f.game->enemies()[0].yawDeg);
@@ -4172,12 +4194,36 @@ void testEnemyFacing() {
         maxJitter = glm::max(maxJitter, std::abs(f.game->enemies()[0].yawDeg - yawBase));
     }
     const bool stable = maxJitter < 6.0f;
-    const bool ok = smooth && halfTurn && facing && stable;
+
+    // V1.10.16：四方位校验——出生对准后把玩家挪到对角，再让敌人自己转过来（旧公式在 X 轴镜像，会背对）
+    bool quadOk = true;
+    float worstDot = 1.0f;
+    const glm::vec2 offsets[4] = {{0.0f, 6.0f}, {6.0f, 0.0f}, {0.0f, -6.0f}, {-6.0f, 0.0f}};
+    for (const glm::vec2& off : offsets) {
+        Fixture q;
+        q.game->debugEnableRooms(false);
+        q.game->debugSetSpawning(false);
+        q.game->debugClearEnemies();
+        q.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f);
+        q.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(off.x, 0.0f, off.y));
+        q.game->debugPlacePlayer(glm::vec3(-off.x, 0.0f, -off.y), 0.0f);
+        for (int i = 0; i < 240; ++i) q.game->update(kDt, GameInput{});
+        const float yaw = q.game->enemies()[0].yawDeg;
+        // 模型本地正面 -Z，绕 Y 转 yaw 后的世界朝向
+        const glm::vec3 front(-std::sin(glm::radians(yaw)), 0.0f, -std::cos(glm::radians(yaw)));
+        const glm::vec3 toPlayer = glm::normalize(glm::vec3(-off.x, 0.0f, -off.y));
+        const float dot = glm::dot(front, toPlayer);
+        worstDot = std::min(worstDot, dot);
+        if (dot < 0.98f) quadOk = false;
+    }
+
+    const bool ok = smooth && halfTurn && facing && stable && quadOk;
     check("敌人朝向：正面朝玩家 + 平滑转向 + 死区", ok,
-          "首帧转过 %.1f°（平滑=%s），0.5s 转过 %.0f°，2s 对准 %.1f°（180±6=%s），近身抖动 %.1f°（<6=%s）",
+          "首帧转过 %.1f°（平滑=%s），0.5s 转过 %.0f°，2s 对准 %.1f°（180±6=%s），近身抖动 %.1f°（<6=%s），"
+          "四方位正对=%s（最差 cos=%.3f）",
           static_cast<double>(yawFirst), smooth ? "是" : "否", static_cast<double>(yawHalf),
           static_cast<double>(yawEnd), facing ? "是" : "否", static_cast<double>(maxJitter),
-          stable ? "是" : "否");
+          stable ? "是" : "否", quadOk ? "是" : "否", static_cast<double>(worstDot));
 }
 
 // 71.3 V1.10.15：非 Boss 体型放大后仍能通过窄通道（后巷净宽 1.8 m）

@@ -229,7 +229,7 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
     };
     const CloseupCase closeups[] = {
         {EnemyType::Grunt, 1.40f, 1.55f, 2.40f, 0.95f, 45.0f, "enemy_melee_grunt.png",
-         "近战 · 突袭体（壮硕巨躯 + 重拳）"},
+         "近战 · 突袭体（下载模型 + 512×512 贴图）"},
         {EnemyType::Shooter, 2.40f, 1.45f, 3.10f, 0.95f, 45.0f, "enemy_ranged_shooter.png",
          "远程 · 狙击体（瘦高长袍 + 尖顶）"},
         {EnemyType::Bomber, 1.40f, 1.05f, 3.00f, 0.75f, 45.0f, "enemy_bomber.png",
