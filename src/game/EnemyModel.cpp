@@ -121,70 +121,33 @@ void buildGrunt(Builder& b, const EnemyPalette& pal) {
     b.add(EnemyMeshKind::Cube, {0.30f, 1.31f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
 }
 
-// —— V1.10.20：精英 · 守卫者（Quaternius “Skeleton 巨骨战锤”，CC0，1024² 图集）外挂装饰件 ——
-//    和近战僵尸同一家族的 Quaternius 低模：巨型骨架 + 自带巨锤，本体**无头无甲**，
-//    装饰件的首要任务是补出剪影（头盔 + 面甲 + 视缝 + 肩甲 + 护胸 + 披风）。
-//    坐标用「归一化身高 1.0、正面 +Z、脚底 y=0」的模型空间（tools/import_glb.py --height 1.0），
-//    渲染时与本体共用同一个变换矩阵，所以换更矮/更高的本体只要按比例对齐。
-//    站位按新本体实测轮廓摆放（正视 / 侧视加网格量取）：
-//      脚 y 0–0.20（两腿 |x| 0.08–0.25）、躯干/胸骨 y 0.40–0.85（|x|≤0.26，前表面 z≈-0.16、
-//      背面 z≈-0.47）、肩 y 0.70–0.78（|x| 到 0.40）、双臂向外下垂到 y≈0.25（手 |x|≈0.60）、
-//      颈柱 y 0.86–1.00（|x|≤0.07，z≈-0.35）——本体**没有头**，头盔是装饰件补的。
-//    面数预算：装饰约 700 三角，本体 11,668，合计约 12.4k（≤2× 本体）。
+// —— V1.10.21：精英 · 守卫者改用 OGA「50+ Monsters」的 #1 圆头巨躯（与首领同网格）——
+//    玩家指定：精英就是这只圆头、双黑眼、头顶天线、宽肩粗臂的怪，只是体型按精英缩到 4.60 m。
+//    因此这里**不加大面积盔甲**（会把圆润剪影改成另一个怪），只放 7 件小体量区分件：
+//    腰带 + 带扣 + 两块小肩章 + 胸徽 + 天线尖 + 背脊条，颜色走关卡主题强调色。
+//    坐标是「归一化身高 1.0、正面 +Z、脚底 y=0、x/z 居中」的模型空间（本体 5.55 单位高）。
+//    实测轮廓（归一化）：腿 y 0–0.18（|x|≤0.22）、手臂 y 0.18–0.30（|x| 到 0.47）、
+//    躯干 y 0.30–0.55、肩 y 0.48–0.55（|x|≈0.34）、圆头 y 0.55–0.80（|x|≤0.18，前表面 z≈+0.20）、
+//    天线 y 0.80–1.00（|x|≤0.09，z≈0.00）、背面 z≈-0.27。
+//    面数预算：装饰 7 件约 96 三角，本体约 1.1k，合计远低于 2× 本体。
 void buildEliteArmor(Builder& b, LevelTheme theme) {
     // 直接取关卡主题色（不用 enemyPalette 的精英暗红压暗），四关一眼能分：
     // 街区钢灰 + 危险橙 / 实验室冷钢蓝 + 毒绿 / 庭院砂岩 + 暖金 / 雾沼苔绿 + 荧光青
     const ThemeColors c = themeColors(theme);
-    // 装饰件压在骨白 + 暗色甲片上：亮度贴住本体，靠强调色和发光件提辨识度
-    const glm::vec3 steel = mix3(c.armor, glm::vec3(0.36f, 0.39f, 0.44f), 0.40f);
     const glm::vec3 dark = mix3(shade(c.plate, 0.58f), c.armor, 0.30f);
-    const glm::vec3 bone = mix3(glm::vec3(0.86f, 0.82f, 0.68f), c.armor, 0.18f);
     const glm::vec3 accent = c.accent;
     const glm::vec3 glow = c.glow;
-    // —— 头：本体无头，这里补「下颌 + 头盔 + 面甲 + 发光视缝 + 双角」（8 件）——
-    //     颈柱顶端 y≈1.00、x≈0、z≈-0.38，头盔以此为轴心，正面朝 +Z（面甲在 z≈-0.22）
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.856f, -0.375f}, {0.150f, 0.034f, 0.150f}, dark);       // 颈环
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.884f, -0.285f}, {0.108f, 0.052f, 0.050f}, bone);       // 下颌
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.938f, -0.345f}, {0.215f, 0.112f, 0.230f}, steel);      // 盔体
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.905f, -0.222f}, {0.180f, 0.110f, 0.030f}, dark);       // 面甲
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.915f, -0.204f}, {0.140f, 0.018f, 0.010f}, glow, 1.0f);  // 发光视缝
-    b.add(EnemyMeshKind::Cone, {-0.105f, 0.962f, -0.345f}, {0.034f, 0.072f, 0.034f}, accent);   // 左角
-    b.add(EnemyMeshKind::Cone, {0.105f, 0.962f, -0.345f}, {0.034f, 0.072f, 0.034f}, accent);    // 右角
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.988f, -0.345f}, {0.034f, 0.024f, 0.200f}, accent);      // 盔顶脊
-    // —— 肩甲 + 肩刺（盖住 y 0.70–0.78、|x| 0.26–0.31、z≈-0.38 的肩峰）——
-    b.add(EnemyMeshKind::Cube, {-0.315f, 0.740f, -0.360f}, {0.200f, 0.105f, 0.190f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.315f, 0.740f, -0.360f}, {0.200f, 0.105f, 0.190f}, dark);
-    b.add(EnemyMeshKind::Cone, {-0.350f, 0.800f, -0.360f}, {0.038f, 0.062f, 0.038f}, accent);
-    b.add(EnemyMeshKind::Cone, {0.350f, 0.800f, -0.360f}, {0.038f, 0.062f, 0.038f}, accent);
-    // —— 护胸甲片（胸骨前表面 z≈-0.16）+ 能量核心 + 徽记 + 铆钉 ——
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.680f, -0.150f}, {0.270f, 0.095f, 0.030f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.680f, -0.132f}, {0.048f, 0.048f, 0.014f}, glow, 1.0f);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.752f, -0.160f}, {0.076f, 0.040f, 0.016f}, accent);
-    b.add(EnemyMeshKind::Cube, {-0.100f, 0.700f, -0.140f}, {0.018f, 0.018f, 0.010f}, accent);
-    b.add(EnemyMeshKind::Cube, {0.100f, 0.700f, -0.140f}, {0.018f, 0.018f, 0.010f}, accent);
-    // —— 腰带（箍住骨盆 y≈0.45）+ 带扣 + 腰侧甲片 ——
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.450f, -0.330f}, {0.360f, 0.060f, 0.270f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.450f, -0.188f}, {0.064f, 0.046f, 0.016f}, accent);
-    b.add(EnemyMeshKind::Cube, {-0.190f, 0.425f, -0.330f}, {0.060f, 0.075f, 0.130f}, steel);
-    b.add(EnemyMeshKind::Cube, {0.190f, 0.425f, -0.330f}, {0.060f, 0.075f, 0.130f}, steel);
-    // —— 披风（背部整片，背 z≈-0.47）+ 颈后护片 ——
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.575f, -0.492f}, {0.330f, 0.420f, 0.012f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.800f, -0.455f}, {0.190f, 0.075f, 0.022f}, steel);
-    // —— 上臂环甲 + 前臂护甲（贴着向外下垂的臂：y 0.56 → |x|≈0.35、y 0.42 → |x|≈0.47）——
-    b.add(EnemyMeshKind::Cube, {-0.350f, 0.580f, -0.385f}, {0.085f, 0.060f, 0.110f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.350f, 0.580f, -0.385f}, {0.085f, 0.060f, 0.110f}, dark);
-    b.add(EnemyMeshKind::Cube, {-0.470f, 0.420f, -0.310f}, {0.090f, 0.080f, 0.115f}, steel);
-    b.add(EnemyMeshKind::Cube, {0.470f, 0.420f, -0.310f}, {0.090f, 0.080f, 0.115f}, steel);
-    // —— 护膝 + 强调条（两腿 x≈-0.155 / +0.215，前表面 z≈-0.24）——
-    b.add(EnemyMeshKind::Cube, {-0.155f, 0.245f, -0.245f}, {0.100f, 0.080f, 0.070f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.215f, 0.245f, -0.245f}, {0.100f, 0.080f, 0.070f}, dark);
-    b.add(EnemyMeshKind::Cube, {-0.155f, 0.282f, -0.212f}, {0.070f, 0.014f, 0.016f}, accent);
-    b.add(EnemyMeshKind::Cube, {0.215f, 0.282f, -0.212f}, {0.070f, 0.014f, 0.016f}, accent);
-    // —— 背刺（方块尖刺，控制面数；背 z≈-0.47）——
-    b.add(EnemyMeshKind::Cube, {-0.095f, 0.720f, -0.478f}, {0.030f, 0.050f, 0.028f}, accent);
-    b.add(EnemyMeshKind::Cube, {0.095f, 0.720f, -0.478f}, {0.030f, 0.050f, 0.028f}, accent);
-    // 注：本体自带巨锤（在网格里），这里**不再追加战斧**，避免双手各一把；
-    //     因此本版没有 weapon=true 的装饰件，胶囊只由本体半宽 + 上述装饰外缘决定。
+    // 腰带（箍在腿与躯干之间）+ 带扣：唯一的横向分割线，和 8.64 m 首领区分
+    b.add(EnemyMeshKind::Cube, {0.0f, 0.330f, 0.0f}, {1.000f, 0.062f, 0.660f}, dark);
+    b.add(EnemyMeshKind::Cube, {0.0f, 0.330f, 0.342f}, {0.130f, 0.058f, 0.024f}, accent);
+    // 小肩章（压在肩顶 y≈0.55、|x|≈0.37，只盖住肩峰，不改变圆润轮廓）
+    b.add(EnemyMeshKind::Cube, {-0.415f, 0.505f, 0.0f}, {0.130f, 0.075f, 0.240f}, dark);
+    b.add(EnemyMeshKind::Cube, {0.415f, 0.505f, 0.0f}, {0.130f, 0.075f, 0.240f}, dark);
+    // 胸徽（贴在圆肚前表面 z≈0.24）+ 发光核心
+    b.add(EnemyMeshKind::Cube, {0.0f, 0.470f, 0.250f}, {0.110f, 0.100f, 0.022f}, dark);
+    b.add(EnemyMeshKind::Cube, {0.0f, 0.470f, 0.264f}, {0.050f, 0.050f, 0.012f}, glow, 1.0f);
+    // 天线中段（原模型天线是白色薄片，这里裹一段本关强调色，远处也能认出是精英）
+    b.add(EnemyMeshKind::Cube, {0.040f, 0.930f, 0.000f}, {0.075f, 0.060f, 0.075f}, accent, 0.6f);
 }
 
 // —— 远程 · 狙击体：轻装束带 + 护目镜 + 背包 + 长枪 ——
@@ -445,7 +408,7 @@ const char* enemyModelStyleName(EnemyType type) {
         case EnemyType::Shooter: return "远程轻装·长枪护目镜";
         case EnemyType::Bomber:  return "自爆体·燃料罐炸弹";
         case EnemyType::Shield:  return "近战重甲·塔盾钉锤";
-        case EnemyType::Elite:   return "精英·巨躯重甲巨斧";
+        case EnemyType::Elite:   return "精英·圆头双黑眼天线";
         case EnemyType::Boss:    return "首领·熔炉核心巨躯";
         default: break;
     }

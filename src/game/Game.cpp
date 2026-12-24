@@ -3569,7 +3569,10 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 // V1.10.19：精英换成 Quaternius 巨人（棕色块状躯干、32×32 图集），只轻微提亮
                 //（只乘在贴图上，贴图文件不动）；上限 1.4 防止过曝糊成白块
                 if (e.type == EnemyType::Elite && importedTex != nullptr) {
-                    bodyColor = glm::min(bodyColor * 1.12f, glm::vec3(1.4f));
+                    // V1.10.21：精英与首领共用同一套网格 / 图集，靠「更重的关卡强调色 + 本体压暗」
+                    // 区分：贴图照旧乘算，只是混入 35% 主题强调色，圆润剪影不变。
+                    bodyColor = glm::mix(glm::vec3(1.0f), glm::vec3(pal.accent), 0.35f);
+                    bodyColor = glm::min(bodyColor * 1.05f, glm::vec3(1.35f));
                 }
                 bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
                 if (e.hitFlash > 0.0f) bodyColor = glm::mix(bodyColor, glm::vec3(1.0f), 0.65f);
