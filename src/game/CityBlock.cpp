@@ -103,6 +103,8 @@ void CityBlock::build(const GameParams& params) {
     mCarCount = 0;
     mTreeCount = 0;
     mBinCount = 0;
+    mLotCount = 0;
+    mOpenArea = 0.0f;
 
     mWidth = 48.0f;
     mDepth = 34.0f;
@@ -126,11 +128,11 @@ void CityBlock::build(const GameParams& params) {
     buildSidewalks();
     buildMarkings();
     // —— 四个街区的楼排（沿东西向街道成排，转角楼正对南北大道）——
+    // V1.10.9：西北街区拆掉最西侧那栋（原 A 栋 x -24..-19.4），腾出的地块做成围墙停车场
     const BuildingSpec northWest[] = {
-        {-24.0f, -19.4f, 4, {0.560f, 0.320f, 0.265f, 1.0f}, {0.560f, 0.190f, 0.170f, 1.0f}, 0, 3, 11},
         {-19.4f, -16.0f, 5, {0.620f, 0.455f, 0.330f, 1.0f}, {0.180f, 0.330f, 0.250f, 1.0f}, 0, 1, 23},
     };
-    buildBuildingRow(kWalkZ * -1.0f, -17.0f, 1, northWest, 2);
+    buildBuildingRow(kWalkZ * -1.0f, -17.0f, 1, northWest, 1);
     // 两个楼排之间的后巷（可走进去的死巷：垃圾箱 / 管道 / 后墙）
     {
         const float ax0 = -16.0f;
@@ -153,29 +155,30 @@ void CityBlock::build(const GameParams& params) {
         {-14.2f, -9.3f, 4, {0.505f, 0.300f, 0.290f, 1.0f}, {0.160f, 0.290f, 0.460f, 1.0f}, 1, 2, 37},
     };
     buildBuildingRow(-8.0f, -17.0f, 1, northWestCorner, 1);
+    // V1.10.9：东北街区拆掉中间那栋（原 E 栋 x 14.5..19.4），做成两栋楼之间的口袋停车场
     const BuildingSpec northEast[] = {
         {9.3f, 14.5f, 5, {0.590f, 0.360f, 0.290f, 1.0f}, {0.230f, 0.230f, 0.250f, 1.0f}, 0, 2, 41},
-        {14.5f, 19.4f, 4, {0.545f, 0.480f, 0.395f, 1.0f}, {0.620f, 0.240f, 0.180f, 1.0f}, 0, 0, 53},
         {19.4f, 24.0f, 5, {0.470f, 0.315f, 0.300f, 1.0f}, {0.190f, 0.360f, 0.330f, 1.0f}, 0, 1, 67},
     };
-    buildBuildingRow(-8.0f, -17.0f, 1, northEast, 3);
+    buildBuildingRow(-8.0f, -17.0f, 1, northEast, 2);
+    // V1.10.9：西南街区拆掉中间那栋（原 H 栋 x -18.8..-13.6），街角广场向西扩成一片
     const BuildingSpec southWest[] = {
         {-24.0f, -18.8f, 4, {0.575f, 0.335f, 0.275f, 1.0f}, {0.520f, 0.210f, 0.170f, 1.0f}, 0, 3, 71},
-        {-18.8f, -13.6f, 3, {0.500f, 0.470f, 0.430f, 1.0f}, {0.300f, 0.300f, 0.320f, 1.0f}, 2, 0, 83},
     };
-    buildBuildingRow(8.0f, 17.0f, -1, southWest, 2);
+    buildBuildingRow(8.0f, 17.0f, -1, southWest, 1);
+    // V1.10.9：东南街区拆掉最东侧那栋（原 K 栋 x 19.2..24），做成带围栏的口袋公园
     const BuildingSpec southEast[] = {
         {9.3f, 14.3f, 4, {0.610f, 0.400f, 0.300f, 1.0f}, {0.640f, 0.270f, 0.160f, 1.0f}, 1, 2, 89},
         {14.3f, 19.2f, 5, {0.480f, 0.365f, 0.345f, 1.0f}, {0.200f, 0.320f, 0.430f, 1.0f}, 0, 1, 97},
-        {19.2f, 24.0f, 3, {0.640f, 0.520f, 0.390f, 1.0f}, {0.240f, 0.250f, 0.270f, 1.0f}, 2, 0, 103},
     };
-    buildBuildingRow(8.0f, 17.0f, -1, southEast, 3);
+    buildBuildingRow(8.0f, 17.0f, -1, southEast, 2);
     // 转角楼的临大道侧立面（让南北大道两侧也有窗，而不是光板墙）
     addSideWindows(-9.3f, 1, -16.6f, -8.3f, 12.0f, {0.505f, 0.300f, 0.290f, 1.0f});
     addSideWindows(9.3f, -1, -16.6f, -8.3f, 14.6f, {0.590f, 0.360f, 0.290f, 1.0f});
     addSideWindows(9.3f, -1, 8.3f, 16.6f, 12.0f, {0.610f, 0.400f, 0.300f, 1.0f});
 
     buildPlaza();
+    buildOpenLots();
     buildStreetFurniture();
     buildCars();
     buildSkyline();
@@ -779,21 +782,8 @@ void CityBlock::buildPlaza() {
     // 广场树
     addTree(glm::vec3(x1 - 1.1f, kWalkY, z1 - 2.0f), 131);
     // 长椅 ×2
-    auto bench = [&](const glm::vec3& base, float yawDeg) {
-        addBoxYaw(glm::vec3(base.x, base.y + 0.44f, base.z), glm::vec3(1.85f, 0.10f, 0.52f), yawDeg,
-                  glm::vec4(0.420f, 0.300f, 0.190f, 1.0f), true, 0.18f);
-        addBoxYaw(glm::vec3(base.x - std::sin(glm::radians(yawDeg)) * 0.24f, base.y + 0.76f,
-                            base.z - std::cos(glm::radians(yawDeg)) * 0.24f),
-                  glm::vec3(1.85f, 0.46f, 0.10f), yawDeg, glm::vec4(0.420f, 0.300f, 0.190f, 1.0f), true, 0.18f);
-        for (int s = -1; s <= 1; s += 2) {
-            addBoxYaw(glm::vec3(base.x + static_cast<float>(s) * 0.72f * std::cos(glm::radians(yawDeg)), base.y + 0.22f,
-                                base.z - static_cast<float>(s) * 0.72f * std::sin(glm::radians(yawDeg))),
-                      glm::vec3(0.12f, 0.44f, 0.46f), yawDeg, kMetalDark, false, 0.3f);
-        }
-        addSolidBox(glm::vec3(base.x, base.y + 0.4f, base.z), glm::vec3(1.9f, 0.8f, 0.62f));
-    };
-    bench(glm::vec3(x0 + 2.6f, kWalkY, z1 - 1.4f), 0.0f);
-    bench(glm::vec3(x1 - 1.4f, kWalkY, cz - 1.7f), 90.0f);
+    addBench(glm::vec3(x0 + 2.6f, kWalkY, z1 - 1.4f), 0.0f);
+    addBench(glm::vec3(x1 - 1.4f, kWalkY, cz - 1.7f), 90.0f);
     // 街角小型喷泉（水盘半透明 → 走透明队列）
     const glm::vec3 fc(x0 + 2.9f, kWalkY, z0 + 2.1f);
     addCylinder(glm::vec3(fc.x, fc.y + 0.21f, fc.z), 2.10f, 0.42f, kStoneTrim, true, 0.2f);
@@ -814,6 +804,195 @@ void CityBlock::buildPlaza() {
     back.roof = 0;
     back.seed = 137;
     addBuilding(back, 14.3f, 17.0f, -1);
+}
+
+// ============================================================================
+//  V1.10.9：拆楼腾出来的空地——西北 / 东北围墙停车场、东南口袋公园、
+//  西南广场向西扩建；全部可走，边界用砖墙 / 铁栏补齐，不留出地图的缺口
+// ============================================================================
+void CityBlock::buildOpenLots() {
+    const glm::vec4 parkingAsphalt = glm::mix(kAsphaltLight, kAsphalt, 0.55f);
+
+    // —— ① 西北角停车场（原 A 栋：x -24..-19.4，z -17..-8）——
+    {
+        const float x0 = -24.0f;
+        const float x1 = -19.4f;
+        const float z0 = -17.0f;
+        const float z1 = -8.0f;
+        addBox(glm::vec3((x0 + x1) * 0.5f, 0.10f, (z0 + z1) * 0.5f), glm::vec3(x1 - x0, 0.10f, z1 - z0),
+               parkingAsphalt, false, 0.10f);
+        // 车位线（垂直于临街面，两侧各一排）
+        for (int i = 0; i < 4; ++i) {
+            const float lz = z0 + 1.2f + static_cast<float>(i) * 2.55f;
+            addBox(glm::vec3(x0 + 2.3f, 0.108f, lz), glm::vec3(4.0f, 0.02f, 0.12f), kLineWhite, false, 0.12f);
+        }
+        addBox(glm::vec3(x0 + 0.35f, 0.108f, (z0 + z1) * 0.5f), glm::vec3(0.12f, 0.02f, z1 - z0 - 2.4f), kLineWhite,
+               false, 0.12f);
+        addCar(glm::vec3(-21.6f, 0.10f, -14.0f), 90.0f, glm::vec4(0.520f, 0.190f, 0.180f, 1.0f));
+        addCar(glm::vec3(-21.6f, 0.10f, -10.9f), 90.0f, glm::vec4(0.700f, 0.700f, 0.660f, 1.0f));
+        // 大垃圾箱 + 落叶堆
+        addBox(glm::vec3(-23.1f, 0.92f, -15.9f), glm::vec3(1.30f, 1.24f, 1.85f), glm::vec4(0.300f, 0.400f, 0.320f, 1.0f),
+               true, 0.25f);
+        addSolidBox(glm::vec3(-23.1f, 0.92f, -15.9f), glm::vec3(1.35f, 1.24f, 1.90f));
+        addBox(glm::vec3(-22.9f, 1.57f, -15.9f), glm::vec3(1.36f, 0.10f, 1.90f), kMetalDark, false, 0.3f);
+        // 围墙（西 + 北），把地图边缘补齐
+        addBoundaryWall(glm::vec3(x0 + 0.18f, 1.30f, -12.5f), glm::vec3(0.36f, 2.6f, 9.0f));
+        addBoundaryWall(glm::vec3((x0 + x1) * 0.5f - 0.2f, 1.30f, z0 + 0.18f), glm::vec3(4.4f, 2.6f, 0.36f));
+        // 停车场标识（蓝底白 P 牌）
+        addBeam(glm::vec3(x1 - 0.45f, 0.10f, z1 - 0.55f), glm::vec3(x1 - 0.45f, 2.55f, z1 - 0.55f), 0.10f,
+                kMetalDark, false, 0.3f);
+        addBox(glm::vec3(x1 - 0.45f, 2.62f, z1 - 0.55f), glm::vec3(0.62f, 0.62f, 0.06f),
+               glm::vec4(0.180f, 0.330f, 0.620f, 1.0f), false, 0.2f, 0.18f);
+        addBox(glm::vec3(x1 - 0.45f, 2.62f, z1 - 0.50f), glm::vec3(0.12f, 0.34f, 0.04f),
+               glm::vec4(0.96f, 0.96f, 0.94f, 1.0f), false, 0.1f, 0.3f);
+        addSolidBox(glm::vec3(x1 - 0.45f, 1.3f, z1 - 0.55f), glm::vec3(0.22f, 2.6f, 0.22f));
+        addTree(glm::vec3(-23.2f, 0.10f, -9.2f), 191);
+        // 空地补点景：长椅 + 西墙花池（不然拆完楼只剩一片沥青）
+        addBench(glm::vec3(-20.5f, 0.10f, -9.0f), 0.0f);
+        addBox(glm::vec3(-23.35f, 0.40f, -12.2f), glm::vec3(0.85f, 0.60f, 3.20f), kStoneTrim, true, 0.2f);
+        addSolidBox(glm::vec3(-23.35f, 0.40f, -12.2f), glm::vec3(0.85f, 0.60f, 3.20f));
+        addBox(glm::vec3(-23.35f, 0.84f, -12.2f), glm::vec3(0.76f, 0.30f, 3.05f), kHedge, false, 0.08f);
+        mLotCount++;
+        mOpenArea += (x1 - x0) * (z1 - z0);
+    }
+
+    // —— ② 东北口袋停车场（原 E 栋：x 14.5..19.4，z -17..-8）——
+    {
+        const float x0 = 14.5f;
+        const float x1 = 19.4f;
+        const float z0 = -17.0f;
+        const float z1 = -8.0f;
+        addBox(glm::vec3((x0 + x1) * 0.5f, 0.10f, (z0 + z1) * 0.5f), glm::vec3(x1 - x0, 0.10f, z1 - z0),
+               parkingAsphalt, false, 0.10f);
+        for (int i = 0; i < 3; ++i) {
+            const float lz = z0 + 1.4f + static_cast<float>(i) * 2.8f;
+            addBox(glm::vec3((x0 + x1) * 0.5f - 0.2f, 0.108f, lz), glm::vec3(4.2f, 0.02f, 0.12f), kLineWhite, false,
+                   0.12f);
+        }
+        addCar(glm::vec3(17.2f, 0.10f, -13.9f), 270.0f, glm::vec4(0.250f, 0.330f, 0.440f, 1.0f));
+        addCar(glm::vec3(17.2f, 0.10f, -10.7f), 270.0f, glm::vec4(0.720f, 0.480f, 0.200f, 1.0f));
+        addBoundaryWall(glm::vec3((x0 + x1) * 0.5f, 1.30f, z0 + 0.18f), glm::vec3(4.9f, 2.6f, 0.36f));
+        // 临街侧的花池（中间留出入口）
+        for (int s = -1; s <= 1; s += 2) {
+            const float px = (x0 + x1) * 0.5f + static_cast<float>(s) * 1.95f;
+            addBox(glm::vec3(px, 0.48f, z1 - 0.55f), glm::vec3(1.0f, 0.48f, 0.85f), kStoneTrim, true, 0.2f);
+            addSolidBox(glm::vec3(px, 0.48f, z1 - 0.55f), glm::vec3(1.0f, 0.48f, 0.85f));
+            addSphere(glm::vec3(px, 0.82f, z1 - 0.55f), glm::vec3(0.92f, 0.42f, 0.78f), kHedge, false, 0.1f);
+        }
+        addTree(glm::vec3(18.6f, 0.10f, -15.8f), 193);
+        addBin(glm::vec3(15.2f, 0.10f, -8.7f), 197);
+        mLotCount++;
+        mOpenArea += (x1 - x0) * (z1 - z0);
+    }
+
+    // —— ③ 东南口袋公园（原 K 栋：x 19.2..24，z 8..17）——
+    {
+        const float x0 = 19.2f;
+        const float x1 = 24.0f;
+        const float z0 = 8.0f;
+        const float z1 = 17.0f;
+        addBox(glm::vec3((x0 + x1) * 0.5f, kWalkY * 0.5f + 0.02f, (z0 + z1) * 0.5f),
+               glm::vec3(x1 - x0, kWalkY + 0.04f, z1 - z0), kStoneTile, false, 0.12f);
+        for (int i = 0; i < 10; ++i) {
+            const float px = x0 + 0.5f + (x1 - x0 - 1.0f) * hash01(i, 1, 401);
+            const float pz = z0 + 0.5f + (z1 - z0 - 1.0f) * hash01(i, 3, 409);
+            addBox(glm::vec3(px, kWalkY + 0.05f, pz), glm::vec3(1.1f, 0.02f, 1.1f),
+                   glm::mix(kStoneTrim, kStoneTile, hash01(i, 5, 419)), false, 0.16f);
+        }
+        addFenceRun(glm::vec3(x1 - 0.06f, 0.0f, (z0 + z1) * 0.5f), z1 - z0, false, 1.35f);
+        addFenceRun(glm::vec3((x0 + x1) * 0.5f, 0.0f, z1 - 0.06f), x1 - x0, true, 1.35f);
+        // 栏杆外的绿篱（视觉，不加碰撞，避免和栏杆重叠成双层阻挡）
+        addBox(glm::vec3(x1 - 0.24f, 0.62f, (z0 + z1) * 0.5f), glm::vec3(0.34f, 0.72f, z1 - z0 - 0.5f), kHedge,
+               false, 0.08f);
+        addBox(glm::vec3((x0 + x1) * 0.5f, 0.62f, z1 - 0.24f), glm::vec3(x1 - x0 - 0.5f, 0.72f, 0.34f), kHedge,
+               false, 0.08f);
+        addTree(glm::vec3(21.4f, kWalkY, 11.4f), 199);
+        addTree(glm::vec3(22.6f, kWalkY, 15.0f), 211);
+        addBench(glm::vec3(20.4f, kWalkY, 15.6f), 0.0f);
+        addBench(glm::vec3(23.1f, kWalkY, 12.8f), 270.0f);
+        addBox(glm::vec3(19.9f, kWalkY + 0.30f, 9.0f), glm::vec3(1.1f, 0.60f, 1.1f), kStoneTrim, true, 0.2f);
+        addSolidBox(glm::vec3(19.9f, kWalkY + 0.30f, 9.0f), glm::vec3(1.1f, 0.60f, 1.1f));
+        addSphere(glm::vec3(19.9f, kWalkY + 0.72f, 9.0f), glm::vec3(1.0f, 0.60f, 1.0f), kLeafLight, false, 0.1f);
+        mLotCount++;
+        mOpenArea += (x1 - x0) * (z1 - z0);
+    }
+
+    // —— ④ 西南广场向西扩建（原 H 栋：x -18.8..-13.6，z 8..17）——
+    {
+        const float x0 = -18.8f;
+        const float x1 = -13.6f;
+        const float z0 = 8.0f;
+        const float z1 = 17.0f;
+        addBox(glm::vec3((x0 + x1) * 0.5f, kWalkY * 0.5f + 0.02f, (z0 + z1) * 0.5f),
+               glm::vec3(x1 - x0, kWalkY + 0.04f, z1 - z0), kStoneTile, false, 0.12f);
+        for (int i = 0; i < 12; ++i) {
+            const float px = x0 + 0.5f + (x1 - x0 - 1.0f) * hash01(i, 7, 421);
+            const float pz = z0 + 0.5f + (z1 - z0 - 1.0f) * hash01(i, 9, 431);
+            addBox(glm::vec3(px, kWalkY + 0.05f, pz), glm::vec3(1.0f, 0.02f, 1.0f),
+                   glm::mix(kStoneTrim, kStoneTile, hash01(i, 11, 433)), false, 0.16f);
+        }
+        addFenceRun(glm::vec3((x0 + x1) * 0.5f, 0.0f, z1 - 0.06f), x1 - x0, true, 1.35f);
+        addBox(glm::vec3((x0 + x1) * 0.5f, 0.62f, z1 - 0.24f), glm::vec3(x1 - x0 - 0.5f, 0.72f, 0.34f), kHedge,
+               false, 0.08f);
+        addTree(glm::vec3(-17.4f, kWalkY, 10.2f), 223);
+        addTree(glm::vec3(-14.6f, kWalkY, 15.4f), 227);
+        addBench(glm::vec3(-15.0f, kWalkY, 9.4f), 180.0f);
+        addBench(glm::vec3(-18.0f, kWalkY, 14.0f), 90.0f);
+        // 广场小卖亭（实心小体块，绕得过去）
+        const glm::vec3 kio(-17.8f, kWalkY, 12.4f);
+        addBox(glm::vec3(kio.x, kio.y + 1.20f, kio.z), glm::vec3(1.95f, 2.40f, 1.95f),
+               glm::vec4(0.300f, 0.440f, 0.390f, 1.0f), true, 0.2f);
+        addSolidBox(glm::vec3(kio.x, kio.y + 1.20f, kio.z), glm::vec3(2.0f, 2.4f, 2.0f));
+        addBox(glm::vec3(kio.x, kio.y + 2.48f, kio.z), glm::vec3(2.20f, 0.16f, 2.20f),
+               glm::vec4(0.620f, 0.240f, 0.180f, 1.0f), true, 0.2f);
+        addBox(glm::vec3(kio.x, kio.y + 1.62f, kio.z + 1.02f), glm::vec3(1.30f, 0.62f, 0.10f),
+               glm::vec4(0.96f, 0.90f, 0.72f, 1.0f), false, 0.2f, 0.30f);
+        addBox(glm::vec3(kio.x, kio.y + 0.62f, kio.z + 1.02f), glm::vec3(1.50f, 0.85f, 0.10f), kGlassShop, false,
+               0.55f);
+        mLotCount++;
+        mOpenArea += (x1 - x0) * (z1 - z0);
+    }
+}
+
+// 砖砌围墙：墙体 + 浅色压顶 + 碰撞（用于补地图边缘）
+void CityBlock::addBoundaryWall(const glm::vec3& center, const glm::vec3& size) {
+    addBox(center, size, glm::vec4(0.455f, 0.345f, 0.300f, 1.0f), true, 0.14f);
+    addBox(glm::vec3(center.x, center.y + size.y * 0.5f + 0.06f, center.z),
+           glm::vec3(size.x + 0.10f, 0.12f, size.z + 0.10f), glm::vec4(0.640f, 0.620f, 0.575f, 1.0f), false, 0.2f);
+    // 墙垛，隔一段加一个，避免整面墙是一块平板
+    const bool alongZ = size.z > size.x;
+    const int piers = static_cast<int>((alongZ ? size.z : size.x) / 3.0f);
+    for (int i = 0; i <= piers; ++i) {
+        const float t = (piers > 0) ? (static_cast<float>(i) / static_cast<float>(piers)) : 0.5f;
+        const glm::vec3 pc = alongZ
+                                 ? glm::vec3(center.x, center.y, center.z - size.z * 0.5f + size.z * t)
+                                 : glm::vec3(center.x - size.x * 0.5f + size.x * t, center.y, center.z);
+        addBox(glm::vec3(pc.x, pc.y + 0.02f, pc.z),
+               alongZ ? glm::vec3(size.x + 0.16f, size.y + 0.14f, 0.42f)
+                      : glm::vec3(0.42f, size.y + 0.14f, size.z + 0.16f),
+               glm::vec4(0.500f, 0.385f, 0.330f, 1.0f), true, 0.14f);
+    }
+    addSolidBox(center, size);
+}
+
+// 铁栏围栏：竖杆 + 上下横杆 + 薄碰撞（补地图边缘，比砖墙更通透）
+void CityBlock::addFenceRun(const glm::vec3& center, float length, bool alongX, float height) {
+    const int bars = std::max(2, static_cast<int>(length / 0.48f));
+    const glm::vec4 railColor(0.185f, 0.215f, 0.225f, 1.0f);
+    for (int i = 0; i <= bars; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(bars);
+        const float off = (t - 0.5f) * length;
+        const glm::vec3 p = alongX ? glm::vec3(center.x + off, center.y, center.z)
+                                   : glm::vec3(center.x, center.y, center.z + off);
+        addBox(glm::vec3(p.x, center.y + height * 0.5f, p.z), glm::vec3(0.06f, height, 0.06f), railColor, false, 0.35f);
+    }
+    for (int r = 0; r < 2; ++r) {
+        const float y = center.y + (r == 0 ? 0.18f : height - 0.08f);
+        addBox(glm::vec3(center.x, y, center.z),
+               alongX ? glm::vec3(length, 0.07f, 0.07f) : glm::vec3(0.07f, 0.07f, length), railColor, false, 0.35f);
+    }
+    addSolidBox(glm::vec3(center.x, center.y + height * 0.5f, center.z),
+                alongX ? glm::vec3(length, height, 0.12f) : glm::vec3(0.12f, height, length));
 }
 
 // ============================================================================
@@ -933,6 +1112,25 @@ void CityBlock::addTree(const glm::vec3& base, int seed) {
     ++mTreeCount;
 }
 
+void CityBlock::addBench(const glm::vec3& base, float yawDeg) {
+    const float yaw = glm::radians(yawDeg);
+    const float s = std::sin(yaw);
+    const float c = std::cos(yaw);
+    const glm::vec4 wood(0.420f, 0.300f, 0.190f, 1.0f);
+    addBoxYaw(glm::vec3(base.x, base.y + 0.44f, base.z), glm::vec3(1.85f, 0.10f, 0.52f), yawDeg, wood, true, 0.18f);
+    addBoxYaw(glm::vec3(base.x - s * 0.24f, base.y + 0.76f, base.z - c * 0.24f), glm::vec3(1.85f, 0.46f, 0.10f),
+              yawDeg, wood, true, 0.18f);
+    for (int k = -1; k <= 1; k += 2) {
+        addBoxYaw(glm::vec3(base.x + static_cast<float>(k) * 0.72f * c, base.y + 0.22f,
+                            base.z - static_cast<float>(k) * 0.72f * s),
+                  glm::vec3(0.12f, 0.44f, 0.46f), yawDeg, kMetalDark, false, 0.3f);
+    }
+    // 碰撞按朝向给长宽，斜放时不会出现“看不见的墙”
+    const bool alongX = std::abs(c) > 0.5f;
+    addSolidBox(glm::vec3(base.x, base.y + 0.4f, base.z),
+                alongX ? glm::vec3(1.9f, 0.8f, 0.62f) : glm::vec3(0.62f, 0.8f, 1.9f));
+}
+
 void CityBlock::addBin(const glm::vec3& base, int seed) {
     addCylinder(glm::vec3(base.x, base.y + 0.44f, base.z), 0.58f, 0.88f,
                 glm::mix(glm::vec4(0.220f, 0.330f, 0.260f, 1.0f), glm::vec4(0.300f, 0.300f, 0.320f, 1.0f),
@@ -1042,14 +1240,31 @@ void CityBlock::buildSkyline() {
     farBlock(16.0f, 9.5f, 27.0f, glm::mix(kSkyline, kSkylineWarm, 0.20f));
     block(glm::vec3(0.0f, 1.9f, -33.5f), glm::vec3(26.0f, 3.8f, 6.0f), glm::mix(kSkyline, kSkylineWarm, 0.5f));
     block(glm::vec3(0.0f, 1.7f, 33.5f), glm::vec3(26.0f, 3.4f, 6.0f), glm::mix(kSkylineWarm, kSkyline, 0.45f));
-    // 东西两端：垂直街道方向的楼排
+    // 东西两端：垂直街道方向的楼排（临街面补窗与层线，否则拆楼后从空地看过去是一面平板墙）
     for (int i = 0; i < 4; ++i) {
         const float z = -13.0f + static_cast<float>(i) * 8.6f;
         const float h = 11.0f + 8.0f * hash01(i, 13, 367);
-        block(glm::vec3(-28.0f - 2.0f * hash01(i, 15, 373), h * 0.5f, z), glm::vec3(8.0f, h, 7.6f),
+        const float cxL = -28.0f - 2.0f * hash01(i, 15, 373);
+        const float cxR = 28.0f + 2.0f * hash01(i, 19, 383);
+        block(glm::vec3(cxL, h * 0.5f, z), glm::vec3(8.0f, h, 7.6f),
               glm::mix(kSkyline, kSkylineWarm, hash01(i, 17, 379)));
-        block(glm::vec3(28.0f + 2.0f * hash01(i, 19, 383), h * 0.5f, z), glm::vec3(8.0f, h, 7.6f),
+        block(glm::vec3(cxR, h * 0.5f, z), glm::vec3(8.0f, h, 7.6f),
               glm::mix(kSkylineWarm, kSkyline, hash01(i, 21, 389)));
+        for (int side = -1; side <= 1; side += 2) {
+            const float cx = (side < 0) ? cxL : cxR;
+            const float faceX = cx - static_cast<float>(side) * 4.02f;   // 朝向场地中心的一面
+            for (int f = 1; f <= 3; ++f) {
+                const float y = 2.9f * static_cast<float>(f) + 0.6f;
+                if (y + 0.7f > h) break;
+                for (int k = -1; k <= 1; k += 2) {
+                    addBox(glm::vec3(faceX, y, z + static_cast<float>(k) * 1.9f), glm::vec3(0.12f, 1.10f, 1.10f),
+                           glm::vec4(0.320f, 0.360f, 0.420f, 1.0f), false, 0.55f);
+                }
+                addBox(glm::vec3(faceX + static_cast<float>(side) * 0.04f, y - 1.35f, z),
+                       glm::vec3(0.10f, 0.12f, 6.9f), glm::mix(kSkyline, glm::vec4(0.9f, 0.9f, 0.88f, 1.0f), 0.5f),
+                       false, 0.2f);
+            }
+        }
     }
     // 街道尽头的地面延伸（让远处路口不是断头）
     addBox(glm::vec3(0.0f, 0.02f, -19.0f), glm::vec3(14.0f, 0.05f, 6.0f), kAsphalt, false, 0.08f);

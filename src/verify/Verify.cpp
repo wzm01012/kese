@@ -3631,9 +3631,10 @@ void testCityScene() {
     glm::vec3 outside(100.0f, 0.0f, 100.0f);
     f.room.resolveCircle(outside, 0.35f);
     const bool clamped = outside.x <= 23.7f && outside.z <= 16.7f;
-    glm::vec3 inWall(-21.0f, 0.0f, -9.0f);
+    glm::vec3 inWall(-17.7f, 0.0f, -12.0f);
     f.room.resolveCircle(inWall, 0.35f);
-    const bool pushedOut = inWall.z > -8.0f || inWall.x > -19.4f || inWall.x < -24.1f;
+    const bool pushedOut =
+        !(inWall.x > -19.4f && inWall.x < -16.0f && inWall.z > -17.0f && inWall.z < -8.0f);
 
     // 可进出的空间：从人行道一路走进街角店铺内部（x=-11.75 门洞中心线），室内不卡
     auto blocked = [&](const glm::vec3& p) {
@@ -3649,6 +3650,20 @@ void testCityScene() {
     }
     const bool shopInnerOpen = !blocked(glm::vec3(-11.75f, 0.0f, -9.6f));
     const bool shopRearSolid = blocked(glm::vec3(-11.75f, 0.0f, -13.0f));
+
+    // V1.10.9：拆楼腾出的 4 块空地必须真的能走（原楼体中心点不再被碰撞体占住），
+    // 并且地图边缘用砖墙 / 铁栏补上，不会走出场地
+    const int lots = c.openLotCount();
+    const float openArea = c.openArea();
+    bool lotsWalkable = true;
+    const glm::vec3 lotProbes[] = {{-21.7f, 0.0f, -12.5f}, {16.2f, 0.0f, -9.2f},
+                                   {21.6f, 0.0f, 12.6f},  {-16.2f, 0.0f, 12.6f}};
+    for (const glm::vec3& p : lotProbes) {
+        if (blocked(p)) lotsWalkable = false;
+    }
+    glm::vec3 edge(-23.95f, 0.0f, -12.5f);
+    f.room.resolveCircle(edge, 0.35f);
+    const bool edgeEnclosed = edge.x > -23.7f;
 
     // 实跑 2 秒：玩家沿街能跑动（不卡住）且不出界；敌人正常刷出、不穿墙、不跑出场外
     f.game->debugStartRoom(0);
@@ -3687,21 +3702,24 @@ void testCityScene() {
     const bool backToLab = !f.room.cityScene() && f.room.clearColor().r < 0.2f;
 
     const bool ok = city && pieces >= 700 && solids >= 40 && std::abs(w - 48.0f) < 0.1f &&
-                    std::abs(d - 34.0f) < 0.1f && spawns == 4 && buildings >= 10 && windows >= 100 &&
+                    std::abs(d - 34.0f) < 0.1f && spawns == 4 && buildings >= 8 && windows >= 85 &&
                     shops >= 2 && zebra == 4 && lamps >= 12 && cars >= 6 && trees >= 6 && bins >= 4 && themeOk &&
                     daylight && spawnWalkable && spawnsOk && clamped && pushedOut && shopPathClear &&
-                    shopInnerOpen && shopRearSolid && runOk && enemiesOk && bannerOk && backToLab;
+                    shopInnerOpen && shopRearSolid && lots == 4 && openArea >= 170.0f && lotsWalkable &&
+                    edgeEnclosed && runOk && enemiesOk && bannerOk && backToLab;
     check("第一关：城市街区场景", ok,
           "静态件 %d / 碰撞盒 %d / 楼体 %d / 窗 %d / 可进入店铺 %d / 斑马线 %d / 路灯 %d / 车辆 %d / 行道树 %d / "
-          "垃圾箱 %d；尺寸 %.0fx%.0f，出怪点 %d；天空亮度 %.2f 白天=%s；出生点可走=%s，出怪点均在马路=%s；"
-          "越界夹回=%s，墙内推出=%s；店铺跑道畅通=%s，室内可站=%s，后墙实心=%s；2s 跑动 %.1fm 不出界=%s；"
-          "敌人 %d 只均在界内且不穿墙=%s；入口横幅含章名+难度=%s；切回第二关=%s",
-          pieces, solids, buildings, windows, shops, zebra, lamps, cars, trees, bins, static_cast<double>(w),
-          static_cast<double>(d), spawns, static_cast<double>(skyLum), daylight ? "是" : "否",
-          spawnWalkable ? "是" : "否", spawnsOk ? "是" : "否", clamped ? "是" : "否", pushedOut ? "是" : "否",
-          shopPathClear ? "是" : "否", shopInnerOpen ? "是" : "否", shopRearSolid ? "是" : "否",
-          static_cast<double>(moved), runOk ? "是" : "否", aliveEnemies, enemiesOk ? "是" : "否",
-          bannerOk ? "是" : "否", backToLab ? "是" : "否");
+          "垃圾箱 %d；空地 %d 块 / 原楼体占地 %.1f ㎡；尺寸 %.0fx%.0f，出怪点 %d；天空亮度 %.2f 白天=%s；"
+          "出生点可走=%s，出怪点均在马路=%s；越界夹回=%s，墙内推出=%s；店铺跑道畅通=%s，室内可站=%s，后墙实心=%s；"
+          "空地可走=%s，边缘围合=%s；2s 跑动 %.1fm 不出界=%s；敌人 %d 只均在界内且不穿墙=%s；"
+          "入口横幅含章名+难度=%s；切回第二关=%s",
+          pieces, solids, buildings, windows, shops, zebra, lamps, cars, trees, bins, lots,
+          static_cast<double>(openArea), static_cast<double>(w), static_cast<double>(d), spawns,
+          static_cast<double>(skyLum), daylight ? "是" : "否", spawnWalkable ? "是" : "否",
+          spawnsOk ? "是" : "否", clamped ? "是" : "否", pushedOut ? "是" : "否", shopPathClear ? "是" : "否",
+          shopInnerOpen ? "是" : "否", shopRearSolid ? "是" : "否", lotsWalkable ? "是" : "否",
+          edgeEnclosed ? "是" : "否", static_cast<double>(moved), runOk ? "是" : "否", aliveEnemies,
+          enemiesOk ? "是" : "否", bannerOk ? "是" : "否", backToLab ? "是" : "否");
 }
 
 // ============================================================================

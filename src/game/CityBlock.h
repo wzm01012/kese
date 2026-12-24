@@ -42,6 +42,9 @@ public:
     int carCount() const { return mCarCount; }
     int treeCount() const { return mTreeCount; }
     int binCount() const { return mBinCount; }
+    // V1.10.9：拆楼后腾出的可走空地（停车场 / 口袋公园 / 广场扩建）数量与面积（㎡，未缩放）
+    int openLotCount() const { return mLotCount; }
+    float openArea() const { return mOpenArea; }
     // 玩家出生点是否落在马路（可走）上：自检与关卡入口提示共用
     bool playerSpawnOnRoad() const { return true; }
 
@@ -100,6 +103,10 @@ private:
     void addSideWindows(float xFace, int dirX, float za, float zb, float height, const glm::vec4& body);
     void addRoofDetail(const BuildingSpec& spec, float zFront, float zBack, int dir, float height);
     void buildPlaza();
+    // V1.10.9：拆掉部分楼体后腾出的空地（停车场 / 口袋公园 / 广场扩建）
+    void buildOpenLots();
+    void addBoundaryWall(const glm::vec3& center, const glm::vec3& size);
+    void addFenceRun(const glm::vec3& center, float length, bool alongX, float height);
     void buildStreetFurniture();
     void buildCars();
     void buildSkyline();
@@ -108,6 +115,7 @@ private:
     void addLamp(const glm::vec3& base, const glm::vec3& armDir);
     void addTrafficLight(const glm::vec3& base, int dirX, int dirZ);
     void addTree(const glm::vec3& base, int seed);
+    void addBench(const glm::vec3& base, float yawDeg);
     void addBin(const glm::vec3& base, int seed);
     void addCar(const glm::vec3& base, float yawDeg, const glm::vec4& body);
 
@@ -124,6 +132,8 @@ private:
     int mCarCount = 0;
     int mTreeCount = 0;
     int mBinCount = 0;
+    int mLotCount = 0;      // 腾出来的空地块数
+    float mOpenArea = 0.0f; // 这些地块的楼体占地面积合计（㎡）
 
     float mWidth = 48.0f;
     float mDepth = 34.0f;
