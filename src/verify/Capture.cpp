@@ -75,9 +75,9 @@ bool App::exportCompareSequence(const std::string& outDir, int width, int height
         cam.fovYDeg = 60.0f;
         return cam;
     };
-    auto shoot = [&](const Camera& cam, const std::string& file) {
+    auto shoot = [&](const Camera& cam, const std::string& file, bool weapon = false) {
         SceneView scene;
-        mGame->buildScene(scene, false);
+        mGame->buildScene(scene, weapon);
         scene.camera = cam;
         mPipeline.render(scene, width, height, mParams);
         ok = mPipeline.savePng(outDir + "/" + file) && ok;
@@ -208,9 +208,9 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
         cam.fovYDeg = fovDeg;
         return cam;
     };
-    auto shoot = [&](const Camera& cam, const std::string& file) {
+    auto shoot = [&](const Camera& cam, const std::string& file, bool weapon = false) {
         SceneView scene;
-        mGame->buildScene(scene, false);
+        mGame->buildScene(scene, weapon);
         scene.camera = cam;
         mPipeline.render(scene, width, height, mParams);
         return mPipeline.savePng(outDir + "/" + file);
@@ -264,6 +264,23 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
         const Camera cam = makeCam(glm::vec3(1.40f, 1.55f, 2.40f), glm::vec3(0.0f, 0.95f, 6.0f), 45.0f);
         ok = shoot(cam, "enemy_hitflash.png") && ok;
         logInfo("[敌人截图] 受击闪白（贴图保留）→ enemy_hitflash.png");
+    }
+
+    // ①c 战斗构图：五种敌人围上来，第一人称视角（含手持武器），能同时看到朝向与体型对比
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 10.0f), 0.0f);
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(-2.4f, 0.0f, 4.6f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Shooter, glm::vec3(3.2f, 0.0f, 2.0f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Bomber, glm::vec3(0.7f, 0.0f, 2.6f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Shield, glm::vec3(-3.6f, 0.0f, 1.0f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(2.0f, 0.0f, -2.0f));
+    mGame->debugFinishSpawnAnims();
+    // 出生朝向 = 模型朝 -Z；截图前直接摆正到“正面朝玩家”，不跑逻辑（避免敌人挤到镜头前）
+    mGame->debugFaceEnemiesToPlayer();
+    {
+        const Camera cam = mGame->camera();
+        ok = shoot(cam, "enemy_combat.png", true) && ok;
+        logInfo("[敌人截图] 战斗构图（五种敌人 + 手持武器）→ enemy_combat.png");
     }
 
     // ② 四关实景：同一套「近战 + 远程 + 精英」编成，看每关的配色与场景主题

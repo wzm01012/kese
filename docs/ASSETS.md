@@ -17,7 +17,7 @@
 
 | 仓库文件 | 原包文件 | 对应敌人 | 用途 |
 | --- | --- | --- | --- |
-| `assets/enemies/grunt.obj` | `Monster #23.obj` | 突袭体（近战） | 壮硕巨躯 + 外张双臂，贴身压迫感 |
+| `assets/enemies/grunt.obj` | `Monster #43.obj` | 突袭体（近战） | 角刃巨兽：877 面、双弯角像一对砍刀、肩背毛刺，冲脸压迫感 |
 | `assets/enemies/shooter.obj` | `Monster #22.obj` | 狙击体（远程） | 瘦高长袍 + 尖顶，站远处施法 |
 | `assets/enemies/bomber.obj` | `Monster #33.obj` | 自爆体 | 尖刺圆壳，冲脸自爆 |
 | `assets/enemies/shield.obj` | `Monster #10.obj` | 盾卫 | 圆盾状躯体 + 覆面头盔，正面难缠 |
@@ -31,7 +31,9 @@
 - 运行时做「按身高缩放 + 包围盒水平居中 + 脚底贴地」，不写回文件。
 - 同一类型在四个关卡之间复用同一个模型，只按关卡调色板改平色（金属蓝 / 砂岩金 / 苔绿 / 钢灰 + 危险橙），
   因此同屏能看出「类型 + 关卡」两层信息，也避免为每关重复下载资产。
-- 6 个模型合计 288 KB；三角形合计 4784（单只 202–1242 面），保持低模管线。
+- 6 个模型合计约 300 KB；三角形合计随模型替换略升（`--verify` 实测值见验收报告），保持低模管线。
+- V1.10.15：突袭体由 `Monster #23` 换成 `Monster #43`（更好「持械近战」剪影）；盾卫试过 `#48`（狐）与 `#55`（巨型蟹），
+  因剪影与「盾卫」不符而回退 `#10`；其余四类保留。所有候选均来自同一 CC0 包，未引入新来源。
 
 ### 1.1 敌人贴图（V1.10.14，同一 CC0 素材包）
 
@@ -40,7 +42,7 @@
 
 | 仓库文件 | 原包文件 | 尺寸 | 字节 | 许可 |
 | --- | --- | --- | --- | --- |
-| `assets/enemies/grunt_palette.png` | `Monster #23 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |
+| `assets/enemies/grunt_palette.png` | `Monster #43 Normal Color Palette.png` | 3×1 | 78 | CC0 1.0 |
 | `assets/enemies/shooter_palette.png` | `Monster #22 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |
 | `assets/enemies/bomber_palette.png` | `Monster #33 Normal Color Palette.png` | 3×1 | 69 | CC0 1.0 |
 | `assets/enemies/shield_palette.png` | `Monster #10 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |

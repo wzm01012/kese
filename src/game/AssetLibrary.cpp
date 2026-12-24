@@ -29,7 +29,7 @@ bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCou
 // 精英宽肩、首领最巨型；四关只换配色，模型本身共用。
 const EnemyAssetDef kEnemyAssets[6] = {
     {"grunt", "grunt.obj", "grunt_palette.png", 1.82f, 180.0f},     // 突袭体（近战）
-    {"shooter", "shooter.obj", "shooter_palette.png", 1.71f, 180.0f}, // 狙击体（远程）
+    {"shooter", "shooter.obj", "shooter_palette.png", 2.55f, 180.0f}, // 狙击体（远程）
     {"bomber", "bomber.obj", "bomber_palette.png", 1.46f, 180.0f},   // 自爆体
     {"shield", "shield.obj", "shield_palette.png", 1.81f, 180.0f},   // 盾卫
     {"elite", "elite.obj", "elite_palette.png", 2.05f, 180.0f},     // 守卫者（精英）

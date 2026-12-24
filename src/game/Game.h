@@ -459,6 +459,14 @@ public:
     void debugFlashEnemies(float v) {
         for (Enemy& e : mEnemies) e.hitFlash = v;
     }
+    // V1.10.15：截图用——直接让场上敌人正面朝向玩家（不等平滑转身跑完）
+    void debugFaceEnemiesToPlayer() {
+        for (Enemy& e : mEnemies) {
+            const float dx = mPlayer.pos.x - e.pos.x;
+            const float dz = mPlayer.pos.z - e.pos.z;
+            if (dx * dx + dz * dz > 1.0e-6f) e.yawDeg = glm::degrees(std::atan2(dx, -dz));
+        }
+    }
     void debugFinishSpawnAnims() {
         for (Enemy& e : mEnemies) {
             e.spawnAnim = 1.0f;

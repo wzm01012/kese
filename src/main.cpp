@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1.10.14 循环启动完成：六类敌人第三方 CC0 低模 + 包内调色板贴图（UV / stb_image / 最近邻采样，见 docs/ASSETS.md）+ 正面朝玩家平滑转向 + 第一关车辆 5 辆不重叠 + 第一关 BOSS「街区碾压者」+ 四关任选 / 商店锁定 / 28 件道具 / 10 波");
+    kese::logInfo("V1.10.15 循环启动完成：突袭体换用角刃巨兽、狙击体体型放大（碰撞同步）、六类敌人保留贴图与正面平滑转向 + 第一关车辆 5 辆不重叠 + 第一关 BOSS「街区碾压者」+ 四关任选 / 商店锁定 / 28 件道具 / 10 波");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

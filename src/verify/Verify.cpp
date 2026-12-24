@@ -4076,7 +4076,7 @@ void testEnemyAssets() {
     int palettes = 0;
     for (int i = 0; i < enemyAssetCount(); ++i) {
         const EnemyAssetDef& def = enemyAssetDef(i);
-        if (!def.model || !*def.model || def.height < 1.0f || def.height > 2.5f) namesOk = false;
+        if (!def.model || !*def.model || def.height < 1.0f || def.height > 3.5f) namesOk = false;
         ModelData model;
         std::string err;
         if (!loadObjModel(root + "/assets/enemies/" + def.model, model, &err)) continue;
@@ -4117,8 +4117,12 @@ void testEnemyAssets() {
         license = text.find("CC0") != std::string::npos;
     }
     // 体型阶梯：精英 > 近战，首领 > 精英（剪影可辨识）
-    const bool tiersOk = enemyAssetDef(4).height > enemyAssetDef(0).height &&
-                         enemyAssetDef(5).height > enemyAssetDef(4).height;
+    // 用“世界身高”（模型基准高 × 该类型 scale）比较，避免基准高与体型倍率混在一起误判
+    auto worldHeight = [](int i) {
+        return enemyAssetDef(i).height * enemyArchetype(static_cast<EnemyType>(i)).scale;
+    };
+    const bool tiersOk = worldHeight(4) > worldHeight(0) && worldHeight(5) > worldHeight(4) &&
+                         worldHeight(1) > worldHeight(0);
     // 资产缺失时查询返回空（渲染层回退引擎内拼装）
     AssetLibrary missing;
     missing.load("/nonexistent-kese-assets-dir");
