@@ -18,6 +18,7 @@ void printUsage() {
         "  --shot-map <目录>     导出第一关街区的俯瞰 / 街道实景 / 转角店铺跑图截图\n"
         "  --shot-enemies <目录> 导出六类敌人模型特写 + 四关实景（主题配色）\n"
         "  --shot-elite <目录>   导出精英分模型截图：四关近景 + 正面构图 + 战斗构图\n"
+        "  --shot-boss <目录>    导出首领四关换本体截图：四关近景 + 正面构图 + 战斗构图\n"
         "  --shot-candidates <目录> 预览候选模型：每只按统一机位 / 身高 4.60 m 渲一张（只出图，不改资产）\n"
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
@@ -41,6 +42,7 @@ int main(int argc, char** argv) {
     bool enemyShotMode = false;
     bool candShotMode = false;   // V1.10.19 预览：候选模型对比图（不改游戏内守卫）
     bool eliteShotMode = false;  // V1.10.22：精英分模型（Mech / Giant）交付截图
+    bool bossShotMode = false;   // V1.10.23：首领四关换本体的交付截图
     bool panelOpen = false;
     bool noShadows = false;
     bool safeRender = false;
@@ -79,6 +81,9 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-elite" && i + 1 < argc) {
             eliteShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-boss" && i + 1 < argc) {
+            bossShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-res" && i + 1 < argc) {
             const char* spec = argv[++i];
@@ -120,9 +125,9 @@ int main(int argc, char** argv) {
     app.setGlInfoOnly(glInfo);
 
     if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || enemyShotMode ||
-        candShotMode || eliteShotMode) {
+        candShotMode || eliteShotMode || bossShotMode) {
         // 商店 / 开火 / 街区跑图 / 精英交付截图要把 UI 合成进图，窗口必须等于截图分辨率
-        const bool needsWindowMatch = shopShotMode || fireShotMode || mapShotMode || eliteShotMode;
+        const bool needsWindowMatch = shopShotMode || fireShotMode || mapShotMode || eliteShotMode || bossShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
         const int capH = needsWindowMatch ? shotHeight : 360;
         if (!app.init(capW, capH, "kese v0 capture", true)) return 2;
@@ -144,6 +149,8 @@ int main(int argc, char** argv) {
             ok = app.exportCandidateShots(shotDir, shotWidth, shotHeight);
         } else if (eliteShotMode) {
             ok = app.exportEliteShots(shotDir, shotWidth, shotHeight);
+        } else if (bossShotMode) {
+            ok = app.exportBossShots(shotDir, shotWidth, shotHeight);
         } else if (enemyShotMode) {
             ok = app.exportEnemyShots(shotDir, shotWidth, shotHeight);
         } else {

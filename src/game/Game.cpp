@@ -524,6 +524,22 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
                 }
                 hitRadius = std::max(hitRadius, decoReach * def.height * e.scale * 0.98f);
                 hitRadius = std::min(hitRadius, arch.radius * 2.8f);
+            } else if (e.type == EnemyType::Boss) {
+                // V1.10.23：首领四关换本体（Mech / Yeti / 重甲骷髅 / 巨骨战锤）后宽度差异很大，
+                // 胶囊取「本体水平半宽 ×0.98 ∪ 装饰外缘」，上限放宽到碰撞半径 2.2 倍（4.40 m）。
+                // 巨骨战锤的锤子与手臂在同一网格里无法单独剔除，靠这个上限避免判定虚胖。
+                const float halfWidth = std::max(std::abs(msize.x), std::abs(msize.z)) * 0.5f *
+                                        (def.height / std::max(msize.y, 1.0e-3f)) * e.scale;
+                hitRadius = std::max(hitRadius, halfWidth * 0.98f);
+                const EnemyModel& deco = bossDecorationOverlay(currentLevel().theme);
+                float decoReach = 0.0f;
+                for (int pi = 0; pi < deco.count; ++pi) {
+                    const EnemyModelPart& part = deco.parts[pi];
+                    if (part.weapon) continue;
+                    decoReach = std::max(decoReach, std::abs(part.center.x) + part.size.x * 0.5f);
+                }
+                hitRadius = std::max(hitRadius, decoReach * def.height * e.scale * 0.98f);
+                hitRadius = std::min(hitRadius, arch.radius * 2.2f);
             }
         } else {
             const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
@@ -3592,8 +3608,15 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
 
                 // V1.10.17：精英在导入模型外叠加引擎低模装饰件——共用本体的变换矩阵（含身高缩放 / 朝向），
                 // 只换装饰件的平色，贴图仍用素材原图；按关卡主题换色，四关同一只怪有辨识度。
+                // V1.10.23：首领也按关卡换本体，同样叠 5–6 件小体量主题色装饰
+                const EnemyModel* decoModel = nullptr;
                 if (e.type == EnemyType::Elite) {
-                    const EnemyModel& deco = eliteDecorationOverlay(currentLevel().theme);
+                    decoModel = &eliteDecorationOverlay(currentLevel().theme);
+                } else if (e.type == EnemyType::Boss) {
+                    decoModel = &bossDecorationOverlay(currentLevel().theme);
+                }
+                if (decoModel != nullptr) {
+                    const EnemyModel& deco = *decoModel;
                     for (int pi = 0; pi < deco.count; ++pi) {
                         const EnemyModelPart& part = deco.parts[pi];
                         glm::vec3 partColor = part.color;

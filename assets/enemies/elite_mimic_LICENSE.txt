@@ -1,0 +1,25 @@
+精英「守卫者」第一 / 第二关本体模型 —— elite_mimic.obj / elite_mimic_texture.png（Quaternius「Mimic」宝箱怪）
+
+来源：Poly Pizza 模型页 “Mimic”（Quaternius 出品）
+  模型页：https://poly.pizza/m/B8HrWzkuNp
+  作者：Quaternius（https://quaternius.com）
+  许可证：CC0 1.0 Universal（Public Domain Dedication）
+    页面标注结构化字段 “Licence”: “CC0 1.0”；条目页标题 “Mimic - Free Model By Quaternius”
+    许可全文：https://creativecommons.org/publicdomain/zero/1.0/
+  格式：GLB（Poly Pizza 镜像，2026-12-24 下载），无动画，1 张 1024×1024 图集
+  贴图：GLB 内 images[0]（1024×1024 PNG，28,281 字节）
+
+为什么用它：
+  V1.10.23 玩家从第二轮候选对比表（candidates_compare_round2 ⑤）选定：宝箱剪影独一无二，
+  开口獠牙一眼能认出「会咬人的宝箱」，放在第一 / 二关当守卫（守宝箱 / 守门）最贴题。
+
+本仓库内的改动（CC0 允许任意修改，此处如实记录）：
+  1. tools/import_glb.py 离线解析 GLB，静态网格导出 OBJ（11,377 三角）。
+  2. 归一化到身高 1.0、脚底 y=0、x/z 居中；运行时按精英档位 2.30 × 体型 2.0 放大 → 4.60 m。
+  3. UV 按 GLB 原样（--no-uv-flip 自动判定），贴图原样导出（1024×1024，28,281 字节），
+     未改色、未缩放、未重压缩。
+  4. 未重拓扑；运行时只叠箱箍 / 锁扣 / 铰链 / 关卡色描边这 8 件小装饰（见 docs/ASSETS.md 1.4），
+     锁扣那一面（模型本地 +Z）始终朝玩家。
+  5. 未修改原作者的授权说明。
+
+渲染约定：模型本地正面 +Z（锁扣 / 开口一侧），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180。

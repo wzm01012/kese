@@ -53,6 +53,8 @@ const EnemyModel& enemyModelTemplate(EnemyType type, LevelTheme theme);
 // （V1.10.19 起本体是 Quaternius 巨人，归一化身高 1.0、正面 +Z），渲染时共用本体的变换矩阵；
 // 按关卡主题换色，非武器件全部落在本体包围盒内（命中胶囊按本体半宽 + 装饰外缘重算）。
 const EnemyModel& eliteDecorationOverlay(LevelTheme theme);
+// V1.10.23：首领四关变体的小面积强调件（视缝 / 胸核 / 冠饰）
+const EnemyModel& bossDecorationOverlay(LevelTheme theme);
 
 EnemyPalette enemyPalette(EnemyType type, LevelTheme theme);
 

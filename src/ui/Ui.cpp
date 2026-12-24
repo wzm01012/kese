@@ -1029,6 +1029,13 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
     char hint[96];
     std::snprintf(hint, sizeof(hint), game.startupSelect() ? "按 1 – %d 或点击开始游戏" : "按 1 – %d 或点击选择 · Esc / M 取消", n);
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 34.0f), IM_COL32(168, 180, 194, 215), hint);
+
+    // V1.10.23：CC-BY 3.0 的署名义务——「Big arm / 巨臂」（第三/四关精英本体）作者 Quaternius。
+    // 直接挂在关卡选择（= 关于 / 致谢）面板底部：开局即见，游戏中按 M 也能随时查看。
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 60.0f), IM_COL32(222, 210, 176, 232),
+                 "素材许可：Quaternius（CC0 1.0）· 「Big arm 巨臂」by Quaternius — CC-BY 3.0");
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 80.0f), IM_COL32(150, 162, 176, 210),
+                 "模型来源 poly.pizza · 完整素材清单与许可原文见 docs/ASSETS.md");
 }
 
 // V1.8 攻击范围圈（HUD）：把脚下的世界空间圆环投影成屏幕折线，随道具/属性实时变大

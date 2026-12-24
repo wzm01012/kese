@@ -115,13 +115,16 @@ void CityBlock::build(const GameParams& params) {
                        glm::clamp(params.roomDepth, 12.0f, 90.0f) / mDepth);
     mScaleMat = glm::scale(glm::mat4(1.0f), mScale);
 
-    // 玩家出生在南侧马路中央（z=15.2），面朝路口；4 个出怪点都在马路上
+    // 玩家出生在南侧马路中央（z=15.2），面朝路口。
+    // V1.10.23：四个出怪点全部挪到马路 / 十字路口这类开阔处（每个点周围 ≥2.5 m 无静态碰撞体），
+    // 不再贴楼、不挨停着的车、不进后巷；四点为「西街 / 东街 / 北大道 / 路口中心」，
+    // 距楼体（|x|≥9.3 或 |z|≥8.0）与围墙都留足净空，`--verify` 有逐点断言。
     mPlayerSpawn = glm::vec3(0.0f, 0.0f, 15.2f);
     mSpawns = {
-        glm::vec3(-18.0f, 0.0f, 0.0f),   // 西侧街道
-        glm::vec3(18.0f, 0.0f, 0.0f),    // 东侧街道
-        glm::vec3(0.0f, 0.0f, -13.0f),   // 北侧大道
-        glm::vec3(0.0f, 0.0f, -9.4f),    // 北侧大道（靠路口）
+        glm::vec3(-14.0f, 0.0f, 0.0f),   // 西侧街道（路口以西 14 m，街心）
+        glm::vec3(14.0f, 0.0f, 0.0f),    // 东侧街道（路口以东 14 m，街心）
+        glm::vec3(0.0f, 0.0f, -13.0f),   // 北侧大道（楼排之间的大道正中）
+        glm::vec3(0.0f, 0.0f, 0.0f),     // 十字路口中心
     };
 
     buildGround();

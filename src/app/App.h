@@ -58,6 +58,8 @@ public:
     bool exportEnemyShots(const std::string& outDir, int width, int height);
     // V1.10.22：精英「守卫者」按关卡分模型的交付截图（四关近景 + 正面构图 + 战斗构图）
     bool exportEliteShots(const std::string& outDir, int width, int height);
+    // V1.10.23：首领四关换本体的交付截图（四关近景 + 正面 + 战斗）
+    bool exportBossShots(const std::string& outDir, int width, int height);
     // V1.10.19 预览：把候选目录里每只模型按统一机位 / 身高 4.60 m / 同一光照各渲一张
     //（只做预览，不参与游戏逻辑；候选文件不在 assets/enemies 下，暂未启用）
     bool exportCandidateShots(const std::string& candDir, int width, int height);

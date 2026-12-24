@@ -1,34 +1,26 @@
-精英「守卫者」第三 / 第四关本体模型 —— elite.obj / elite_texture.png
-（第一 / 第二关用另一只 Mech，见同目录 elite_mech_LICENSE.txt）
+精英「守卫者」第三 / 第四关本体模型 —— elite.obj / elite_texture.png（内容为 Quaternius「Big arm」巨臂）
 
-来源：Poly Pizza 模型页 “Giant”（Quaternius 出品）
-  模型页：https://poly.pizza/m/BldaiPtyJa
-  直链（页面内 modelviewer 的 src）：https://static.poly.pizza/260aff73-1409-4a45-9746-b078229d8cf3.glb
+来源：Poly Pizza 模型页 “Big arm”（Quaternius 出品）
+  模型页：https://poly.pizza/m/KaVJET0WHx
   作者：Quaternius（https://quaternius.com）
-  许可证：CC0 1.0 Universal（Public Domain Dedication）
-    页面标注结构化字段 “Licence”: “CC0 1.0”；条目页标题 “Giant - Free Model By Quaternius”
-    许可全文：https://creativecommons.org/publicdomain/zero/1.0/
-  格式：原始 FBX（页面 “Type”: “FBX”），Poly Pizza 提供 GLB 下载；本次下载 .glb（2026-12-24）
-  原始文件：260aff73-1409-4a45-9746-b078229d8cf3.glb（245,620 字节，含 7 段动画：
-    EnemyArmature|Attack / Death / HitRecieve / Idle / Jump / Run / Walk，1 个蒙皮）
-  贴图：GLB 内 images[0] “Atlas.png”（32×32 PNG，3,567 字节，Quaternius 整包共用的调色板图集）
+  许可证：**CC-BY 3.0**（Creative Commons Attribution 3.0 Unported）
+    页面标注结构化字段 “Licence”: “CC-BY 3.0”；条目页标题 “Big arm - Free Model By Quaternius”
+    许可全文：https://creativecommons.org/licenses/by/3.0/
+  署名义务（必须保留，不得删除）：模型 “Big arm” 由 Quaternius 制作，依 CC-BY 3.0 使用。
+    游戏内署名：关卡选择 / 关于界面底部「素材许可」一行（src/ui/Ui.cpp::drawLevelSelectPanel）
+    文档署名：docs/ASSETS.md 1.3 节、README.md 变更条目
+  格式：GLB（Poly Pizza 镜像，2026-12-24 下载），14 段动画，1 张 512×512 图集
+  贴图：GLB 内 images[0]（512×512 PNG，3,524 字节）
 
-版本沿革：
-  V1.10.19 精英第一次换成这只巨人（四关通用）；
-  V1.10.22 起精英按关卡分模型，巨人只负责第三关（阳光庭院）与第四关（雾沼湿地），
-  第一 / 第二关改用 Quaternius「Mech」（见 elite_mech_LICENSE.txt）。
+为什么用它：
+  V1.10.23 玩家从第二轮候选对比表（candidates_compare_round2 ①）选定：驼背宽肩 + 垂过膝的长臂，
+  是本批里最像「重装守卫」的剪影；代价是 CC-BY 需要署名，已按上面两处落实。
 
-本仓库内的改动（CC0 允许任意修改，此处如实记录）：
-  1. 用 tools/import_glb.py 离线解析 GLB：把 “Idle” 动画第 0 帧烘焙到顶点（静态姿势，
-     不做运行时骨骼动画），导出为 OBJ（3,812 三角）。
-  2. 归一化到身高 1.0、脚底 y=0、x/z 居中（`--height 1.0`），运行时按敌人定义放大到 4.60 m。
-  3. UV **不翻转**（`--no-uv-flip`）：这只模型由 FBX 转出，UV 已是左下原点（与工程 GL 采样一致）；
-     按默认翻 V 会采到图集里的空白像素，整只变白 —— 实测后改用原样导入。
-  4. 贴图 images[0] 原样导出为 elite_texture.png（32×32，3,567 字节），未改色、未缩放、
-     未重压缩，也没有替换成引擎调色板。
-  5. 未重拓扑，未修改原作者的授权说明。
-  6. 运行时只叠 8 件引擎内低模装饰（见 docs/ASSETS.md 1.4），不做材质替换、不染色本体贴图。
+本仓库内的改动（CC-BY 允许修改，但需保留署名并说明改动）：
+  1. tools/import_glb.py 离线解析 GLB，烘焙 “Idle” 第 0 帧到顶点（静态姿势），导出 OBJ（5,670 三角）。
+  2. 归一化到身高 1.0、脚底 y=0、x/z 居中；运行时按精英档位 2.30 × 体型 2.0 放大 → 4.60 m。
+  3. UV 按 GLB 原样（自动判定的 --no-uv-flip 路径），贴图未改色、未缩放、未重压缩。
+  4. 未重拓扑；运行时只叠 8 件引擎内低模装饰（视缝 / 肩甲 / 腰带 / 胸核），不改本体贴图。
+  5. 原作者的署名说明未做任何修改或删除。
 
-渲染约定：模型本地正面 +Z（导入后实测），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180；
-朝向玩家由 Enemy::yawDeg 的平滑转向（限速 + 4° 死区）负责。
-贴图 32×32 ≤ 64 px，沿用贴图上传的最近邻过滤（避免相邻色块糊在一起）。
+渲染约定：模型本地正面 +Z（胸口与头部朝 +Z），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180。

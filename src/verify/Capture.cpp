@@ -393,7 +393,8 @@ bool App::exportEliteShots(const std::string& outDir, int width, int height) {
         mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
         mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(0.0f, 0.0f, 6.0f));
         mGame->debugFinishSpawnAnims();
-        const Camera cam = makeCam(glm::vec3(2.60f, 3.30f, -0.30f), glm::vec3(0.0f, 2.35f, 6.0f), 52.0f);
+        // V1.10.23：精英换成宝箱怪（3.5 m 宽）/ 巨臂（6.6 m 臂展），机位拉远一档
+        const Camera cam = makeCam(glm::vec3(3.40f, 3.50f, -1.60f), glm::vec3(0.0f, 2.30f, 6.0f), 52.0f);
         char name[96];
         std::snprintf(name, sizeof(name), "elite_%s.png", levelTag[li]);
         ok = shoot(cam, name) && ok;
@@ -407,7 +408,7 @@ bool App::exportEliteShots(const std::string& outDir, int width, int height) {
     mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
     mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(0.0f, 0.0f, 6.0f));
     mGame->debugFinishSpawnAnims();
-    ok = shoot(makeCam(glm::vec3(0.0f, 2.70f, -1.40f), glm::vec3(0.0f, 2.30f, 6.0f), 46.0f),
+    ok = shoot(makeCam(glm::vec3(0.0f, 2.90f, -2.60f), glm::vec3(0.0f, 2.30f, 6.0f), 46.0f),
                "elite_front.png") && ok;
 
     // ③ 战斗构图：第三关（庭院）巨人贴身压迫 + 小怪围上来，第一人称含 HUD
@@ -436,6 +437,84 @@ bool App::exportEliteShots(const std::string& outDir, int width, int height) {
 
     mGame->chooseLevel(savedLevel);
     logInfo("精英分模型截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
+    return ok;
+}
+
+// V1.10.23：首领四关换本体（Mech / 雪怪 / 重甲骷髅 / 巨骨战锤）——四关近景 + 正面 + 战斗构图
+bool App::exportBossShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    const int savedLevel = mGame->levelIndex();
+    bool ok = true;
+
+    auto makeCam = [](const glm::vec3& eye, const glm::vec3& target, float fovDeg) {
+        Camera cam;
+        cam.position = eye;
+        const glm::vec3 dir = glm::normalize(target - eye);
+        cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+        cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+        cam.fovYDeg = fovDeg;
+        return cam;
+    };
+    auto shoot = [&](const Camera& cam, const std::string& file) {
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        scene.camera = cam;
+        mPipeline.render(scene, width, height, mParams);
+        return mPipeline.savePng(outDir + "/" + file);
+    };
+
+    // ① 四关近景：首领 8.64 m，机位比精英再拉远、抬高
+    const char* levelTag[4] = {"l1_city", "l2_lab", "l3_courtyard", "l4_marsh"};
+    for (int li = 0; li < levelDefCount() && li < 4; ++li) {
+        mGame->chooseLevel(li);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+        mGame->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, 6.0f), false);
+        mGame->debugFinishSpawnAnims();
+        const Camera cam = makeCam(glm::vec3(9.60f, 7.60f, -6.60f), glm::vec3(0.0f, 4.60f, 6.0f), 52.0f);
+        char name[96];
+        std::snprintf(name, sizeof(name), "boss_%s.png", levelTag[li]);
+        ok = shoot(cam, name) && ok;
+        logInfo("[首领截图] 第 %d 关（%s）→ %s", li + 1,
+                enemyThemeName(levelDefs()[static_cast<size_t>(li)].theme), name);
+    }
+
+    // ② 正面构图：第三关（重甲骷髅）正对镜头
+    mGame->chooseLevel(2);
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+    mGame->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, 6.0f), false);
+    mGame->debugFinishSpawnAnims();
+    ok = shoot(makeCam(glm::vec3(0.0f, 5.40f, -8.60f), glm::vec3(0.0f, 4.40f, 6.0f), 46.0f),
+               "boss_front.png") && ok;
+
+    // ③ 战斗构图：第一关首领 + 小怪，第一人称含 HUD
+    mGame->chooseLevel(0);
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);
+    for (int i = 0; i < 210; ++i) mGame->update(1.0f / 60.0f, GameInput{});
+    mGame->debugClearEnemies();
+    mGame->debugSpawnBossAt(glm::vec3(0.60f, 0.0f, 2.40f), false);
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(-3.40f, 0.0f, 6.20f));
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(3.80f, 0.0f, 6.60f));
+    mGame->debugFinishSpawnAnims();
+    mGame->debugFaceEnemiesToPlayer();
+    for (int i = 0; i < 6; ++i) mGame->update(1.0f / 60.0f, GameInput{});
+    {
+        int fbW = 0;
+        int fbH = 0;
+        glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+        const int uiW = (fbW > 0) ? fbW : width;
+        const int uiH = (fbH > 0) ? fbH : height;
+        ok = captureUiFrame(outDir + "/boss_combat.png", uiW, uiH) && ok;
+    }
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("首领分模型截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
     return ok;
 }
 

@@ -121,17 +121,16 @@ void buildGrunt(Builder& b, const EnemyPalette& pal) {
     b.add(EnemyMeshKind::Cube, {0.30f, 1.31f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
 }
 
-// —— V1.10.22：精英 · 守卫者按关卡分本体 ——
-//    第一/二关（街区 / 实验室）= Quaternius「Mech」机械守卫（狗头机兵，宽肩双机械臂）；
-//    第三/四关（庭院 / 雾沼）= Quaternius「Giant」巨人（V1.10.19 那版用的块状巨躯）。
+// —— V1.10.23：精英 · 守卫者按关卡分本体（玩家从第二轮候选对比表选定）——
+//    第一/二关（街区 / 实验室）= Quaternius「Mimic」宝箱怪（1024² 图集，11,377 三角）；
+//    第三/四关（庭院 / 雾沼）= Quaternius「Big arm」巨臂（512² 图集，CC-BY 3.0，5,670 三角）。
 //    要求「保持模型原貌、不加厚甲」，所以每只只挂 8 件小体量强调件：
-//    视缝/领口灯、左右肩甲、腰带、带扣、胸板、胸核、背脊条，颜色一律取关卡主题色。
-//    坐标是「归一化身高 1.0、正面 +Z、脚底 y=0、x/z 居中」的模型空间，两只分别按各自实测轮廓摆放：
-//      Giant（bbox x±0.380 / z±0.262）：眼线 y≈0.88、前额 z≈0.25；肩 y≈0.79、|x|≈0.32；
-//        腰 y≈0.40、前表面 z≈+0.07、背 z≈-0.24；躯干前表面 z≈+0.06。
-//      Mech（bbox x±0.443 / z±0.334）：胸 y 0.45–0.60、前表面 z≈0.30；肩 y≈0.66、|x|≈0.36；
-//        腰 y≈0.35；颈口 y≈0.70、前表面 z≈0.10；背 z≈-0.28。
-//    面数预算：两套各 8 件、全部方块（12 三角/件）= 96 三角，不足本体的 3%。
+//      宝箱怪：锁扣 + 锁孔 + 2 道箱箍 + 箱盖描边 + 2 个铰链 + 背灯（保留箱子剪影）；
+//      巨臂：视缝 + 双肩甲 + 腰带 + 带扣 + 胸板 + 胸核 + 背灯。
+//    坐标是「归一化身高 1.0、正面 +Z、脚底 y=0、x/z 居中」的模型空间，按两只各自实测切片摆放：
+//      Mimic （bbox x±0.380 / z±0.270）：箱面 y 0.35–0.60、前表面 z≈+0.27、箱盖顶 y≈0.80、背 z≈-0.24。
+//      Bigarm（bbox x±0.719 / z±0.210）：头前 z≈+0.19、肩 y≈0.72、腰 y≈0.45。
+//    面数预算：两套各 8 件、全部方块（12 三角/件）= 96 三角，不足本体的 2%。
 void buildEliteArmor(Builder& b, LevelTheme theme) {
     // 直接取关卡主题色（不用 enemyPalette 的精英暗红压暗），四关一眼能分：
     // 街区钢灰 + 危险橙 / 实验室冷钢蓝 + 毒绿 / 庭院砂岩 + 暖金 / 雾沼苔绿 + 荧光青
@@ -141,27 +140,28 @@ void buildEliteArmor(Builder& b, LevelTheme theme) {
     const glm::vec3 accent = c.accent;
     const glm::vec3 glow = c.glow;
 
-    const bool mech = theme == LevelTheme::City || theme == LevelTheme::Lab;
-    if (mech) {
-        // —— 机械守卫：胸板 + 胸核、左右肩甲、腰带 + 带扣、领口灯、背灯 ——
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, 0.180f}, {0.170f, 0.100f, 0.016f}, dark);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, 0.192f}, {0.048f, 0.048f, 0.010f}, glow, 1.0f);
-        b.add(EnemyMeshKind::Cube, {-0.345f, 0.665f, 0.000f}, {0.150f, 0.060f, 0.240f}, dark);
-        b.add(EnemyMeshKind::Cube, {0.345f, 0.665f, 0.000f}, {0.150f, 0.060f, 0.240f}, dark);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.300f, 0.240f}, {0.460f, 0.030f, 0.014f}, accent, 0.2f);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.300f, 0.252f}, {0.080f, 0.030f, 0.010f}, glow, 0.5f);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.700f, 0.100f}, {0.130f, 0.018f, 0.010f}, glow, 0.8f);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, -0.280f}, {0.100f, 0.060f, 0.014f}, accent);
+    const bool mimic = theme == LevelTheme::City || theme == LevelTheme::Lab;
+    if (mimic) {
+        // —— 宝箱怪（第一/二关）：保留箱子剪影，只加贴合箱面的薄装饰 ——
+        // 实测分层：箱体正面在 y 0.30–0.50（z≈+0.27，即咬合的嘴），y 0.55 往上箱盖向后收（z≤0.12），
+        // 背面 z≈-0.26。所以锁扣放在箱体下缘、箱箍贴在两侧箱角、铰链贴在后上沿。
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, 0.050f}, {0.280f, 0.020f, 0.012f}, accent);      // 箱盖缝描边
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.315f, 0.255f}, {0.070f, 0.070f, 0.012f}, accent);      // 锁扣
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.315f, 0.263f}, {0.028f, 0.028f, 0.010f}, glow, 1.0f);  // 锁孔
+        b.add(EnemyMeshKind::Cube, {-0.180f, 0.600f, -0.255f}, {0.048f, 0.048f, 0.026f}, steel);   // 铰链
+        b.add(EnemyMeshKind::Cube, {0.180f, 0.600f, -0.255f}, {0.048f, 0.048f, 0.026f}, steel);    // 铰链
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.400f, -0.258f}, {0.070f, 0.045f, 0.012f}, glow, 0.3f); // 背灯
     } else {
-        // —— 巨人：发光视缝、左右肩甲、腰带 + 带扣、胸板 + 胸核、背脊条 ——
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.876f, 0.250f}, {0.160f, 0.012f, 0.010f}, glow, 0.9f);
-        b.add(EnemyMeshKind::Cube, {-0.292f, 0.792f, -0.030f}, {0.150f, 0.070f, 0.220f}, dark);
-        b.add(EnemyMeshKind::Cube, {0.292f, 0.792f, -0.030f}, {0.150f, 0.070f, 0.220f}, dark);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.400f, -0.055f}, {0.440f, 0.050f, 0.240f}, dark);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.400f, 0.068f}, {0.075f, 0.045f, 0.012f}, accent);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.650f, 0.056f}, {0.120f, 0.080f, 0.018f}, dark);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.650f, 0.068f}, {0.048f, 0.048f, 0.010f}, glow, 1.0f);
-        b.add(EnemyMeshKind::Cube, {0.0f, 0.640f, -0.238f}, {0.180f, 0.100f, 0.012f}, accent);
+        // —— 巨臂（第三/四关）：发光视缝 + 双肩甲 + 腰带带扣 + 胸板胸核 + 背灯 ——
+        // bbox x±0.719（长臂外缘）/ z±0.210：头前 z≈+0.19、肩 y≈0.72、腰 y≈0.45
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.900f, 0.198f}, {0.075f, 0.018f, 0.010f}, glow, 0.9f);
+        b.add(EnemyMeshKind::Cube, {-0.330f, 0.745f, 0.0f}, {0.110f, 0.050f, 0.170f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.330f, 0.745f, 0.0f}, {0.110f, 0.050f, 0.170f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.450f, 0.0f}, {0.360f, 0.050f, 0.240f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.450f, 0.125f}, {0.070f, 0.040f, 0.012f}, accent);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.620f, 0.175f}, {0.120f, 0.080f, 0.016f}, dark);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.620f, 0.188f}, {0.050f, 0.050f, 0.010f}, glow, 1.0f);
+        b.add(EnemyMeshKind::Cube, {0.0f, 0.620f, -0.195f}, {0.100f, 0.060f, 0.014f}, accent, 0.2f);
     }
 }
 
@@ -492,8 +492,8 @@ const char* enemyModelStyleName(EnemyType type) {
         case EnemyType::Shooter: return "远程轻装·长枪护目镜";
         case EnemyType::Bomber:  return "自爆体·燃料罐炸弹";
         case EnemyType::Shield:  return "近战重甲·塔盾钉锤";
-        case EnemyType::Elite:   return "精英·圆头双黑眼天线";
-        case EnemyType::Boss:    return "首领·熔炉核心巨躯";
+        case EnemyType::Elite:   return "精英·宝箱怪 / 巨臂（按关卡）";
+        case EnemyType::Boss:    return "首领·四关换本体（Mech / 雪怪 / 骷髅 / 巨骨战锤）";
         default: break;
     }
     return "未知";

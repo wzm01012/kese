@@ -31,20 +31,23 @@ bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCou
 // V1.10.16：突袭体换成网上下载、自带贴图的 Quaternius 僵尸（CC0，GLB 由 tools/import_glb.py 转 OBJ），
 // 贴图是全彩图集（512×512），其余五类仍是 OGA 包的 3–6×1 调色板贴图。
 // V1.10.19：精英「守卫者」换成同系列的 Quaternius 巨人（Poly Pizza，CC0，原生 32×32 图集，GLB 由 tools/import_glb.py 转 OBJ）。
-// V1.10.22：精英按关卡分模型——第一/二关 Mech（机械守卫）、第三/四关 Giant（巨人）。
-// 两只都是 Quaternius CC0、自带 32×32 图集、归一化身高 1.0，走完全相同的导入与缩放路径。
+// V1.10.22：精英按关卡分模型——第一/二关 Mech、第三/四关 Giant（V1.10.23 起被下面这套替换）。
+// V1.10.23：按玩家从第二轮候选对比表的选定——第一/二关 Mimic 宝箱怪（1024² 图集），
+// 第三/四关 Big arm 巨臂（CC-BY 3.0，512² 图集，署名见 assets/enemies/elite_LICENSE.txt 与游戏内致谢）。
+// 两只都归一化身高 1.0，档位 2.30 × 体型 2.0 = 4.60 m，走完全相同的导入与缩放路径。
 const EnemyAssetDef kEnemyAssets[6] = {
     {"grunt", "grunt.obj", "grunt_texture.png", 2.05f, 180.0f},     // 突袭体（近战，大头僵尸）
     {"shooter", "shooter.obj", "shooter_palette.png", 2.80f, 180.0f}, // 狙击体（远程）
     {"bomber", "bomber.obj", "bomber_palette.png", 1.65f, 180.0f},   // 自爆体
     {"shield", "shield.obj", "shield_palette.png", 2.03f, 180.0f},   // 盾卫
-    {"elite", "elite.obj", "elite_texture.png", 2.30f, 180.0f},     // 守卫者（精英，第三/四关 = Quaternius 巨人）
+    {"elite", "elite.obj", "elite_texture.png", 2.30f, 180.0f},     // 守卫者（精英，第三/四关 = Quaternius Big arm）
     {"boss", "boss.obj", "boss_palette.png", 2.16f, 180.0f},       // 熔炉之核（首领）
 };
 
-// 精英的第二套本体：第一/二关的机械守卫。身高档位与巨人一致（2.30 × 2.0 = 4.60 m），
-// 保证一二关与三四关的精英体量接近，只有剪影不同。
-const EnemyAssetDef kEliteMechAsset = {"elite_mech", "elite_mech.obj", "elite_mech_texture.png", 2.30f, 180.0f};
+// 精英的第二套本体：第一/二关的 Mimic 宝箱怪（V1.10.23 替换掉 V1.10.22 的 Mech）。
+// 身高档位与巨臂一致（2.30 × 2.0 = 4.60 m），保证两套精英体量接近，只有剪影不同。
+// 原 Mech 的 OBJ / 图集继续保留，供第一关首领（boss_mech）复用，不重复入库。
+const EnemyAssetDef kEliteMechAsset = {"elite_mimic", "elite_mimic.obj", "elite_mimic_texture.png", 2.30f, 180.0f};
 
 // V1.10.23：首领「熔炉之核」也按关卡分本体（玩家指定）。四只都归一化到身高 1.0，
 // 档位 2.16 × 体型 4.0 = 8.64 m（与原首领一致），只有剪影不同，避免第四关明显更大。
@@ -263,8 +266,8 @@ void AssetLibrary::uploadGpu() {
 
     // V1.10.13：敌人模型上传（与武器同一条 OBJ → Mesh 路径，只取第一个子网格）
     mEnemyMeshes.clear();
-    mEnemyMeshes.resize(7);
-    for (int i = 0; i < 7; ++i) {
+    mEnemyMeshes.resize(static_cast<size_t>(enemyArtCount()));
+    for (int i = 0; i < enemyArtCount(); ++i) {
         ModelData& model = mEnemyModels[static_cast<size_t>(i)];
         if (!model.valid()) continue;
         auto mesh = std::make_unique<Mesh>();
@@ -284,8 +287,8 @@ void AssetLibrary::uploadGpu() {
     // V1.10.14：敌人贴图上传。调色板（≤64 px）必须最近邻，否则相邻色块会糊；
     // V1.10.16 的 512×512 全彩图集用线性过滤，近景才看得清脸部细节。
     mEnemyTextures.clear();
-    mEnemyTextures.resize(7);
-    for (int i = 0; i < 7; ++i) {
+    mEnemyTextures.resize(static_cast<size_t>(enemyArtCount()));
+    for (int i = 0; i < enemyArtCount(); ++i) {
         const ImageData& pal = mEnemyPalettes[static_cast<size_t>(i)];
         if (!pal.valid()) continue;
         const bool nearest = std::max(pal.width, pal.height) <= 64;
