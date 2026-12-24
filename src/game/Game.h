@@ -474,8 +474,8 @@ public:
     static int cityDustCount() { return 32; }
     // V1.10.31：第一关黄昏半球环境光（比 V1.10.29 回补一档，但保持暖暗、不发白）
     // V1.10.32：再提一档（天空 0.52 / 地面 0.24），目标同机位平均亮度街口 ≈100、店面 ≈75
-    static glm::vec3 cityAmbientSky() { return glm::vec3(0.50f, 0.44f, 0.45f); }
-    static glm::vec3 cityAmbientGround() { return glm::vec3(0.22f, 0.19f, 0.18f); }
+    static glm::vec3 cityAmbientSky() { return glm::vec3(0.44f, 0.39f, 0.40f); }
+    static glm::vec3 cityAmbientGround() { return glm::vec3(0.19f, 0.16f, 0.15f); }
 
     // V1.10.14：截图用——直接给场上敌人设置受击闪白，验证贴图在闪白时仍正常
     void debugFlashEnemies(float v) {

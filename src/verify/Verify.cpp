@@ -3019,12 +3019,14 @@ void testCityAtmosphere() {
     city.rebuild(p);
 
     const glm::vec3 light = city.lightColor();
+    const glm::vec3 lightDir = city.lightDir();   // 入射方向（朝下为负 y）
     const float intensity = city.lightIntensity();
     const glm::vec3 sky = city.clearColor();
-    // V1.10.32：再提一档（主光 ×1.44、环境光 0.50/0.22、天空亮度 1.76），目标是同机位平均亮度
-    // 街口 ≈100 / 店面 ≈75；上限卡在 V1.10.28 白天（天空 2.14、街口实测 106）之下，不能回到发白。
+    // V1.10.33：太阳仰角抬到 46°（原来 27°），楼影变短、更多街面与迎光面被直射；
+    // 为了守住「整体亮度维持 V1.10.32 这档」，主光降到 ×1.24、环境光 0.44/0.19 回补。
+    // 判据：同机位平均亮度目标仍是街口 ≈100 / 店面 ≈75；上限卡在 V1.10.28 白天（天空 2.14）之下。
     const bool warm = light.r > light.g && light.g > light.b && light.r - light.b >= 0.25f;
-    const bool dimmer = intensity >= 1.40f && intensity <= 1.60f;
+    const bool dimmer = intensity >= 1.15f && intensity <= 1.35f;
     const float skyLum = sky.r + sky.g + sky.b;
     const bool duskSky = sky.r > sky.b && skyLum >= 1.70f && skyLum <= 1.95f;
     // 半球环境光：再回补后仍偏暖（天空合计 1.30–1.55、地面 0.55–0.70、蓝分量不超过红分量）
@@ -3032,8 +3034,12 @@ void testCityAtmosphere() {
     const glm::vec3 ambGround = Game::cityAmbientGround();
     const float ambSkyLum = ambSky.r + ambSky.g + ambSky.b;
     const float ambGroundLum = ambGround.r + ambGround.g + ambGround.b;
-    const bool ambientSane = ambSkyLum >= 1.30f && ambSkyLum <= 1.55f && ambSky.r >= ambSky.b &&
-                             ambGroundLum >= 0.55f && ambGroundLum <= 0.70f;
+    const bool ambientSane = ambSkyLum >= 1.15f && ambSkyLum <= 1.35f && ambSky.r >= ambSky.b &&
+                             ambGroundLum >= 0.45f && ambGroundLum <= 0.60f;
+    // V1.10.33：太阳仰角「抬高」必须可断言——入射光朝下的分量 ≥ 0.65（≈41°），
+    // 明显高于 V1.10.32 的 27°（0.45），否则影子又会变长、暗区回来。
+    const bool sunHigh = lightDir.y <= -0.65f && p.citySunElevDeg >= 40.0f && p.citySunElevDeg <= 55.0f &&
+                         p.citySunYawDeg >= 90.0f && p.citySunYawDeg <= 150.0f;
     const int glows = city.cityGlowCount();
     const bool glowBudget = glows >= 20 && glows <= 60;
     const bool fog = Game::cityFogDensity() > 0.0f && Game::cityFogDensity() <= 0.030f && Game::cityFogStart() >= 5.0f &&
@@ -3056,17 +3062,19 @@ void testCityAtmosphere() {
     lab.rebuild(labP);
     const bool othersUntouched = lab.clearColor().b >= lab.clearColor().r && lab.cityGlowCount() == 0;
 
-    const bool ok = GameParams{}.cityAtmosphere && warm && dimmer && duskSky && ambientSane && glowBudget && fog &&
-                    dustBudget && backToDay && othersUntouched;
+    const bool ok = GameParams{}.cityAtmosphere && warm && dimmer && duskSky && ambientSane && sunHigh && glowBudget &&
+                    fog && dustBudget && backToDay && othersUntouched;
     check("第一关黄昏氛围（光/雾/尘）", ok,
-          "主光 %.2f/%.2f/%.2f 强度 %.2f（暖=%s，强度 1.40–1.60=%s），天空 %.2f/%.2f/%.2f 亮度 %.2f"
-          "（黄昏 1.7–1.95=%s）；环境光 天 %.2f/%.2f/%.2f 地 %.2f/%.2f/%.2f（合理=%s）；"
+          "主光 %.2f/%.2f/%.2f 强度 %.2f（暖=%s，强度 1.15–1.35=%s），天空 %.2f/%.2f/%.2f 亮度 %.2f"
+          "（黄昏 1.7–1.95=%s）；太阳 仰角 %.0f° 方位 %.0f°（光向下分量 %.2f，抬升=%s）；"
+          "环境光 天 %.2f/%.2f/%.2f 地 %.2f/%.2f/%.2f（合理=%s）；"
           "光晕 %d 个（预算内=%s），雾 密度 %.3f/m 自 %.0f m 起=%s，空气尘 %d 颗（克制=%s）；"
           "关开关回到白天=%s，其它关卡不受影响=%s",
           static_cast<double>(light.r), static_cast<double>(light.g), static_cast<double>(light.b),
           static_cast<double>(intensity), warm ? "是" : "否", dimmer ? "是" : "否", static_cast<double>(sky.r),
           static_cast<double>(sky.g), static_cast<double>(sky.b), static_cast<double>(skyLum), duskSky ? "是" : "否",
-          static_cast<double>(ambSky.r), static_cast<double>(ambSky.g), static_cast<double>(ambSky.b),
+          static_cast<double>(p.citySunElevDeg), static_cast<double>(p.citySunYawDeg), static_cast<double>(-lightDir.y),
+          sunHigh ? "是" : "否", static_cast<double>(ambSky.r), static_cast<double>(ambSky.g), static_cast<double>(ambSky.b),
           static_cast<double>(ambGround.r), static_cast<double>(ambGround.g), static_cast<double>(ambGround.b),
           ambientSane ? "是" : "否", glows,
           glowBudget ? "是" : "否", static_cast<double>(Game::cityFogDensity()),

@@ -20,6 +20,13 @@ struct GameParams {
     // （自检与对比截图用），其它关卡不受影响。
     bool cityAtmosphere = true;
 
+    // —— V1.10.33：第一关黄昏太阳方位（度）——
+    // yaw  = 绕 Y 轴方位角（0° = 太阳在 -Z 方向的正前方，顺时针增大）
+    // elev = 太阳仰角；抬高仰角 → 楼影变短、更多街面 / 路口 / 楼体迎光面被直射，背光暗区变少
+    // 默认 120° / 46°：从东南偏南照过来，街谷两侧立面和大部分路面都能吃到光
+    float citySunYawDeg = 120.0f;
+    float citySunElevDeg = 46.0f;
+
     // —— 规格固定项（面板只读显示）——
     int   magSize        = 24;
     float reloadTime     = 1.1f;

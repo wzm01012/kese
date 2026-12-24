@@ -99,9 +99,16 @@ void Room::rebuild(const GameParams& params) {
             if (params.cityAtmosphere) {
                 // V1.10.29：黄昏——低角度暖橙主光（太阳贴近街谷尽头）+ 压暗偏暖的天空，
                 // 配合薄雾把远处楼体压灰，近处保留暖色高光；环境光由 Game::buildScene 调暗。
-                mLightDir = glm::normalize(glm::vec3(-0.66f, -0.42f, 0.50f));
+                // V1.10.33：太阳方位改成可调参数（GameParams::citySunYawDeg / citySunElevDeg）。
+                // 先按方位 / 仰角算出「指向太阳」的单位向量，再取反得到入射光方向。
+                // 仰角从 27° 抬到 46°，楼影明显变短，街面与迎光面被直射的比例上升。
+                const float sunYaw = glm::radians(params.citySunYawDeg);
+                const float sunElev = glm::radians(params.citySunElevDeg);
+                const glm::vec3 toSun{std::cos(sunElev) * std::sin(sunYaw), std::sin(sunElev),
+                                      std::cos(sunElev) * std::cos(sunYaw)};
+                mLightDir = -glm::normalize(toSun);
                 mLightColor = glm::vec3(1.0f, 0.75f, 0.52f);
-                mLightIntensity = 1.44f;   // V1.10.32：1.25 → 1.50（看清楚路和怪，仍低于白天 1.30 的白感）
+                mLightIntensity = 1.24f;   // V1.10.32：1.25 → 1.50（看清楚路和怪，仍低于白天 1.30 的白感）
                 mClearColor = glm::vec3(0.68f, 0.55f, 0.53f);   // 天空亮度 1.80，偏暖不返蓝
             } else {
                 // 参考图的氛围光：午后偏西的暖白日光 + 偏蓝的天空（城市街谷）
