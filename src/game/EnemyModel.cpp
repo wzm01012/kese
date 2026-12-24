@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <vector>
 
 namespace kese {
@@ -403,6 +404,12 @@ const EnemyModel& enemyModelTemplate(EnemyType type, LevelTheme theme) {
 }
 
 const EnemyModel& eliteDecorationOverlay(LevelTheme theme) {
+    // 预览开关（KESE_NO_ELITE_DECOR=1）：只出本体、不叠装饰件，供候选模型对比图使用；
+    // 正常游戏不设该变量，行为与之前完全一致。
+    if (std::getenv("KESE_NO_ELITE_DECOR") != nullptr) {
+        static const EnemyModel kNone{};
+        return kNone;
+    }
     static const std::vector<EnemyModel> kOverlays = [] {
         std::vector<EnemyModel> v;
         v.reserve(static_cast<size_t>(LevelTheme::Count));

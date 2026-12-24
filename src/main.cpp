@@ -17,6 +17,7 @@ void printUsage() {
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-map <目录>     导出第一关街区的俯瞰 / 街道实景 / 转角店铺跑图截图\n"
         "  --shot-enemies <目录> 导出六类敌人模型特写 + 四关实景（主题配色）\n"
+        "  --shot-candidates <目录> 预览候选模型：每只按统一机位 / 身高 4.60 m 渲一张（只出图，不改资产）\n"
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
         "  --shot-fire <目录>    导出开火瞬间截图并断言准心区无白色方块（含 UI，窗口=截图分辨率）\n"
@@ -37,6 +38,7 @@ int main(int argc, char** argv) {
     bool shopShotMode = false;
     bool fireShotMode = false;
     bool enemyShotMode = false;
+    bool candShotMode = false;   // V1.10.19 预览：候选模型对比图（不改游戏内守卫）
     bool panelOpen = false;
     bool noShadows = false;
     bool safeRender = false;
@@ -69,6 +71,9 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-enemies" && i + 1 < argc) {
             enemyShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-candidates" && i + 1 < argc) {
+            candShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-res" && i + 1 < argc) {
             const char* spec = argv[++i];
@@ -109,7 +114,8 @@ int main(int argc, char** argv) {
     app.params().safeRender = safeRender;
     app.setGlInfoOnly(glInfo);
 
-    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || enemyShotMode) {
+    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || enemyShotMode ||
+        candShotMode) {
         // 商店 / 开火 / 街区跑图截图要把 UI 合成进图，窗口必须等于截图分辨率（其它模式用 640×360 离屏即可）
         const bool needsWindowMatch = shopShotMode || fireShotMode || mapShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
@@ -129,6 +135,8 @@ int main(int argc, char** argv) {
             ok = app.exportVolleyShots(shotDir, shotWidth, shotHeight);
         } else if (mapShotMode) {
             ok = app.exportMapShots(shotDir, shotWidth, shotHeight);
+        } else if (candShotMode) {
+            ok = app.exportCandidateShots(shotDir, shotWidth, shotHeight);
         } else if (enemyShotMode) {
             ok = app.exportEnemyShots(shotDir, shotWidth, shotHeight);
         } else {

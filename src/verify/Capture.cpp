@@ -1,6 +1,10 @@
 #include "app/App.h"
 #include "core/Log.h"
 #include "game/EnemyModel.h"
+#include "gfx/ModelLoader.h"
+#include "gfx/Texture.h"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cstdio>
 #include <algorithm>
@@ -10,6 +14,7 @@
 #include <GLFW/glfw3.h>
 #include "stb_image_write.h"
 #include <filesystem>
+#include <memory>
 #include <string>
 
 namespace kese {
@@ -775,5 +780,97 @@ bool App::dumpDebugTextures(const std::string& outDir) {
     save(rt.depthTex, "dbg_depth.png", 1, 1.0f / 25.0f, 0.0f);
     save(rt.outlineTex, "dbg_outline.png", 4, 1.0f, 0.0f);
     return true;
+}
+
+// V1.10.19 预览：候选模型对比图（只出图，不改任何游戏资产 / 判定）
+// 目录约定：<candDir>/<名字>/model.obj + model_texture.png；输出 <candDir>/shots/<名字>.png
+// 每只都按「身高 4.60 m、脚底接地、水平居中、正面朝镜头」摆到同一个位置，
+// 机位 / 光照 / 背景全部沿用第一关街区的现有场景，保证可比。
+bool App::exportCandidateShots(const std::string& candDir, int width, int height) {
+    std::filesystem::create_directories(candDir + "/shots");
+    mGame->chooseLevel(0);
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+
+    Camera cam;
+    // 统一机位：比游戏内精英特写再退 2.8 m，装下 4.6 m 身高 + 前后 2 m 的纵深（透视近大远小）
+    cam.position = glm::vec3(0.0f, 3.20f, -2.70f);
+    const glm::vec3 aim = glm::vec3(0.0f, 2.30f, 6.0f);
+    const glm::vec3 dir = glm::normalize(aim - cam.position);
+    cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+    cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+    cam.fovYDeg = 50.0f;
+
+    std::vector<std::string> names;
+    for (const auto& e : std::filesystem::directory_iterator(candDir)) {
+        if (e.is_directory() && std::filesystem::exists(e.path() / "model.obj")) {
+            names.push_back(e.path().filename().string());
+        }
+    }
+    std::sort(names.begin(), names.end());
+    if (names.empty()) {
+        logError("[候选预览] %s 下没有 <名字>/model.obj", candDir.c_str());
+        return false;
+    }
+
+    bool ok = true;
+    for (const std::string& name : names) {
+        const std::string base = candDir + "/" + name;
+        ModelData model;
+        std::string err;
+        if (!loadObjModel(base + "/model.obj", model, &err)) {
+            logWarn("[候选预览] %s 载入失败：%s", name.c_str(), err.c_str());
+            ok = false;
+            continue;
+        }
+        std::vector<std::unique_ptr<Mesh>> meshes;
+        for (const ModelMeshData& mm : model.meshes) {
+            std::vector<Vertex> verts;
+            verts.reserve(mm.vertices.size());
+            for (const ModelVertex& mv : mm.vertices) verts.push_back({mv.pos, mv.normal, mv.uv});
+            auto mesh = std::make_unique<Mesh>();
+            mesh->upload(verts, mm.indices);
+            meshes.push_back(std::move(mesh));
+        }
+        std::unique_ptr<Texture> tex;
+        ImageData img;
+        if (loadImageFile(base + "/model_texture.png", img)) {
+            tex = std::make_unique<Texture>();
+            // 与资产库一致：≤64 px 的调色板用最近邻，大图用线性
+            const bool nearest = std::max(img.width, img.height) <= 64;
+            if (!tex->createFromImage(img, nearest)) tex.reset();
+        }
+
+        // 统一到身高 4.60 m、脚底 y=0、水平居中，再转 180° 让本地 +Z 正面对镜头
+        const glm::vec3 mn = model.boundsMin;
+        const glm::vec3 mx = model.boundsMax;
+        const float h = std::max(mx.y - mn.y, 1.0e-4f);
+        const float s = 4.60f / h;
+        glm::mat4 xf = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 6.0f));
+        xf = glm::rotate(xf, glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        xf = glm::translate(xf, glm::vec3(-(mn.x + mx.x) * 0.5f, -mn.y, -(mn.z + mx.z) * 0.5f));
+        xf = glm::scale(xf, glm::vec3(s));
+
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        scene.camera = cam;
+        for (const auto& mesh : meshes) {
+            if (!mesh->valid()) continue;
+            RenderObject o;
+            o.mesh = mesh.get();
+            o.albedo = tex ? tex.get() : nullptr;
+            o.model = xf;
+            o.color = glm::vec4(1.0f);
+            scene.opaque.push_back(o);
+        }
+        mPipeline.render(scene, width, height, mParams);
+        const std::string out = candDir + "/shots/" + name + ".png";
+        ok = mPipeline.savePng(out) && ok;
+        logInfo("[候选预览] %s（%d 三角，包围盒 x[%.2f,%.2f] y[%.2f,%.2f] z[%.2f,%.2f]，缩放 %.3f）→ %s",
+                name.c_str(), model.triangleCount, mn.x, mx.x, mn.y, mx.y, mn.z, mx.z, s, out.c_str());
+    }
+    return ok;
 }
 } // namespace kese

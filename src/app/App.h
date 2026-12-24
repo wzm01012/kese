@@ -56,6 +56,9 @@ public:
     bool exportFireShots(const std::string& outDir, int width, int height);
     // V1.10.12：敌人模型特写（近战 / 远程 / 自爆 / 盾卫 / 精英 / 首领）+ 四关实景
     bool exportEnemyShots(const std::string& outDir, int width, int height);
+    // V1.10.19 预览：把候选目录里每只模型按统一机位 / 身高 4.60 m / 同一光照各渲一张
+    //（只做预览，不参与游戏逻辑；候选文件不在 assets/enemies 下，暂未启用）
+    bool exportCandidateShots(const std::string& candDir, int width, int height);
     bool dumpDebugTextures(const std::string& outDir);
     void rebuildRoomIfNeeded();
 
