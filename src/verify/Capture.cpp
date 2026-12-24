@@ -228,18 +228,18 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
         const char* label;
     };
     const CloseupCase closeups[] = {
-        {EnemyType::Grunt, 1.20f, 1.35f, 2.60f, 0.95f, 45.0f, "enemy_melee_grunt.png",
-         "近战 · 突袭体（板甲 + 砍刀）"},
+        {EnemyType::Grunt, 1.40f, 1.55f, 2.40f, 0.95f, 45.0f, "enemy_melee_grunt.png",
+         "近战 · 突袭体（壮硕巨躯 + 重拳）"},
         {EnemyType::Shooter, 2.40f, 1.45f, 3.10f, 0.95f, 45.0f, "enemy_ranged_shooter.png",
-         "远程 · 狙击体（轻装 + 长枪）"},
+         "远程 · 狙击体（瘦高长袍 + 尖顶）"},
         {EnemyType::Bomber, 1.40f, 1.05f, 3.00f, 0.75f, 45.0f, "enemy_bomber.png",
-         "自爆体（燃料罐 + 引信）"},
+         "自爆体（尖刺圆壳 + 爆裂体）"},
         {EnemyType::Shield, 2.40f, 1.55f, 2.80f, 1.00f, 46.0f, "enemy_shield.png",
-         "盾卫（塔盾 + 钉头锤）"},
-        {EnemyType::Elite, 3.80f, 3.00f, 2.40f, 2.00f, 46.0f, "enemy_elite.png",
-         "精英 · 守卫者（披风 + 双角 + 巨斧）"},
-        {EnemyType::Boss, 5.80f, 7.50f, -1.50f, 4.30f, 50.0f, "enemy_boss.png",
-         "首领 · 街区碾压者（熔炉核心巨躯）"},
+         "盾卫（圆盾躯体 + 覆面头盔）"},
+        {EnemyType::Elite, 6.40f, 4.60f, -0.60f, 2.20f, 46.0f, "enemy_elite.png",
+         "精英 · 守卫者（宽肩巨臂，剪影压场）"},
+        {EnemyType::Boss, 10.5f, 9.20f, -5.00f, 4.40f, 50.0f, "enemy_boss.png",
+         "首领 · 熔炉之核（巨型石躯）"},
     };
     for (const CloseupCase& c : closeups) {
         mGame->chooseLevel(0);

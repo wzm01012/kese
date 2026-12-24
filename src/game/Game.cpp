@@ -493,13 +493,27 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
         if (!e.alive) continue;
         if (!inAttackRange(e.pos)) continue;   // V1.8：攻击范围圈外不结算（射线直接穿过）
         // V1.10.12：命中胶囊按当前类型模型的高度与碰撞半径取值，保证“打得到看到的身体”；
-        // 近战 / 远程 / 精英 / 首领的模型尺寸不同，胶囊不再固定 1.72 m × 0.44 m。
+        // V1.10.13：若该类型使用第三方模型，胶囊高度 / 半径改为跟模型包围盒走
+        //（半径额外按模型水平宽度收敛，并夹在碰撞半径 1.75 倍以内，避免隔空命中）。
         const EnemyArchetype& arch = enemyArchetype(e.type);
-        const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
+        const ModelData* enemyArt = mAssets ? mAssets->enemyModel(static_cast<int>(e.type)) : nullptr;
+        float bodyHeight = 0.0f;
+        float hitRadius = 0.0f;
+        if (enemyArt != nullptr) {
+            const EnemyAssetDef& def = enemyAssetDef(static_cast<int>(e.type));
+            bodyHeight = def.height * e.scale;
+            const glm::vec3 msize = enemyArt->size();
+            const float horizontal = (msize.x + msize.z) * 0.5f * (def.height / std::max(msize.y, 1.0e-3f));
+            hitRadius = std::max(std::max(0.44f * e.scale, arch.radius), 0.42f * horizontal * e.scale);
+            hitRadius = std::min(hitRadius, arch.radius * 1.75f);
+        } else {
+            const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
+            bodyHeight = model.height * e.scale;
+            hitRadius = std::max(0.44f * e.scale, arch.radius);
+        }
         const glm::vec3 feet = e.pos + glm::vec3(0.0f, 0.18f * e.scale, 0.0f);
         const glm::vec3 head =
-            e.pos + glm::vec3(0.0f, std::max(model.height - 0.06f, 1.0f) * e.scale, 0.0f);
-        const float hitRadius = std::max(0.44f * e.scale, arch.radius);
+            e.pos + glm::vec3(0.0f, std::max(bodyHeight - 0.06f, 1.0f), 0.0f);
         float th = 0.0f;
         if (!rayCapsule(origin, dir, feet, head, hitRadius, th)) continue;
         if (th > range) continue;
@@ -3471,36 +3485,65 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                                       ? glm::clamp(e.stateTime / glm::max(mParams.enemyWindup, 0.01f), 0.0f, 1.0f)
                                       : 0.0f;
             // V1.10.12：按敌人类型 + 关卡主题拼装低多边形模型。
-            // 同一类型跨关卡共用骨架，只换配色；受击闪白 / 前摇变红按部件统一染色，
-            // 碰撞半径与命中胶囊仍取 Enemy::radius / 模型高度（见 castShot）。
-            const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
-            const float scale = e.scale * (0.35f + 0.65f * e.spawnAnim);
-            glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+            // V1.10.13：优先用资产库的第三方 CC0 敌人模型（docs/ASSETS.md），
+            // 缺失时回退到引擎内拼装；受击闪白 / 前摇变红两套染色对两种来源一致。
+            const int typeIdx = static_cast<int>(e.type);
+            const Mesh* importedMesh = mAssets ? mAssets->enemyMesh(typeIdx) : nullptr;
+            const ModelData* importedData = importedMesh ? mAssets->enemyModel(typeIdx) : nullptr;
+            const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
+            const glm::mat4 rot =
+                glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+            if (importedMesh != nullptr && importedData != nullptr) {
+                const EnemyAssetDef& def = enemyAssetDef(typeIdx);
+                const glm::vec3 msize = importedData->size();
+                const float targetH = def.height * e.scale * (0.35f + 0.65f * e.spawnAnim);
+                const float ms = targetH / std::max(msize.y, 1.0e-3f);
+                const glm::vec3 mc = (importedData->boundsMin + importedData->boundsMax) * 0.5f;
+                glm::vec3 bodyColor = glm::mix(glm::vec3(pal.armor), glm::vec3(pal.accent), 0.12f);
+                bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
+                if (e.hitFlash > 0.0f) bodyColor = glm::mix(bodyColor, glm::vec3(1.0f), 0.65f);
 
-            for (int pi = 0; pi < model.count; ++pi) {
-                const EnemyModelPart& part = model.parts[pi];
-                glm::vec3 partColor = part.color;
-                partColor = glm::mix(partColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
-                if (e.hitFlash > 0.0f) partColor = glm::mix(partColor, glm::vec3(1.0f), 0.65f);
-
-                RenderObject piece;
-                piece.mesh = &enemyPartMesh(part.mesh);
-                piece.color = glm::vec4(partColor, 1.0f);
-                piece.emissive = part.emissive;
-                piece.specular = 0.08f;   // 敌人用哑光装甲：避免高光把配色洗白
-                // 只让体积较大的装甲件投影，护目镜 / 发光件 / 刀刃不进阴影 pass（软渲省一半以上开销）
-                const float volume = part.size.x * part.size.y * part.size.z;
-                piece.castShadow = (part.emissive <= 0.0f && volume >= 0.02f);
+                RenderObject body;
+                body.mesh = importedMesh;
+                body.color = glm::vec4(bodyColor, 1.0f);
+                body.specular = 0.08f;
+                body.castShadow = true;
                 glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos);
                 m = m * rot;
-                m = glm::scale(m, glm::vec3(scale));
-                m = glm::translate(m, part.center);
-                if (part.yawDeg != 0.0f) {
-                    m = glm::rotate(m, glm::radians(part.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                if (def.yawDeg != 0.0f) m = glm::rotate(m, glm::radians(def.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                m = glm::scale(m, glm::vec3(ms));
+                m = glm::translate(m, glm::vec3(-mc.x, -importedData->boundsMin.y, -mc.z));
+                body.model = m;
+                out.opaque.push_back(body);
+            } else {
+                const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
+                const float scale = e.scale * (0.35f + 0.65f * e.spawnAnim);
+
+                for (int pi = 0; pi < model.count; ++pi) {
+                    const EnemyModelPart& part = model.parts[pi];
+                    glm::vec3 partColor = part.color;
+                    partColor = glm::mix(partColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
+                    if (e.hitFlash > 0.0f) partColor = glm::mix(partColor, glm::vec3(1.0f), 0.65f);
+
+                    RenderObject piece;
+                    piece.mesh = &enemyPartMesh(part.mesh);
+                    piece.color = glm::vec4(partColor, 1.0f);
+                    piece.emissive = part.emissive;
+                    piece.specular = 0.08f;   // 敌人用哑光装甲：避免高光把配色洗白
+                    // 只让体积较大的装甲件投影，护目镜 / 发光件 / 刀刃不进阴影 pass（软渲省一半以上开销）
+                    const float volume = part.size.x * part.size.y * part.size.z;
+                    piece.castShadow = (part.emissive <= 0.0f && volume >= 0.02f);
+                    glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos);
+                    m = m * rot;
+                    m = glm::scale(m, glm::vec3(scale));
+                    m = glm::translate(m, part.center);
+                    if (part.yawDeg != 0.0f) {
+                        m = glm::rotate(m, glm::radians(part.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                    }
+                    m = glm::scale(m, part.size);
+                    piece.model = m;
+                    out.opaque.push_back(piece);
                 }
-                m = glm::scale(m, part.size);
-                piece.model = m;
-                out.opaque.push_back(piece);
             }
 
             if (windupT > 0.0f) {

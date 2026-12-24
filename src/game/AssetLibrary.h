@@ -22,6 +22,18 @@ struct WeaponAssetDef {
 const WeaponAssetDef& weaponAssetDef(int weaponId);
 int weaponAssetCount();
 
+// V1.10.13：敌人模型（第三方 CC0 低模，见 docs/ASSETS.md）。索引顺序与 EnemyType 一致。
+// 只取几何，不取贴图：渲染时按关卡配色平色着色，保持低模风格与体积可控。
+struct EnemyAssetDef {
+    const char* key = "";       // 资产名（日志 / 自检）
+    const char* model = "";     // assets/enemies/<model>
+    float height = 1.0f;        // 目标身高（米，Enemy::scale = 1 时）
+    float yawDeg = 0.0f;        // 模型本地面朝修正（源模型朝向 +Z / -Z 不一）
+};
+
+const EnemyAssetDef& enemyAssetDef(int typeIndex);
+int enemyAssetCount();
+
 // 资产库：CPU 解析（OBJ / PNG）与 GL 上传分离。
 // 自检环境没有 GL 上下文，只调 load()；游戏启动时再调 uploadGpu()。
 class AssetLibrary {
@@ -38,6 +50,11 @@ public:
     const Mesh* weaponMesh(int weaponId) const;
     int weaponModelCount() const { return mModelCount; }
     int weaponMeshCount() const;
+
+    // V1.10.13：敌人模型（6 类，第三方 CC0）
+    const ModelData* enemyModel(int typeIndex) const;
+    const Mesh* enemyMesh(int typeIndex) const;
+    int enemyModelCount() const { return mEnemyModelCount; }
     int weaponIconCount() const { return mWeaponIconCount; }
     const ImageData* weaponIconImage(int weaponId) const;
     const Texture* weaponIcon(int weaponId) const;
@@ -60,6 +77,7 @@ private:
     bool mGpuReady = false;
     bool mLoaded = false;
     int mModelCount = 0;
+    int mEnemyModelCount = 0;
     int mWeaponIconCount = 0;
     int mItemIconCount = 0;
     int mStatIconCount = 0;
@@ -67,6 +85,8 @@ private:
 
     std::vector<ModelData> mModels;
     std::vector<std::unique_ptr<Mesh>> mMeshes;
+    std::vector<ModelData> mEnemyModels;
+    std::vector<std::unique_ptr<Mesh>> mEnemyMeshes;
     std::vector<ImageData> mWeaponIcons;
     std::vector<std::unique_ptr<Texture>> mWeaponTextures;
     std::vector<ImageData> mItemIcons;

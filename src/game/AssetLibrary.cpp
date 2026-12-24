@@ -24,7 +24,28 @@ const WeaponAssetDef kWeaponAssets[kWeaponCount] = {
 
 bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCount; }
 
+// V1.10.13：敌人模型（第三方 CC0，来源与许可见 docs/ASSETS.md）
+// 选取原则：按定位挑剪影——近战壮硕、远程长袍瘦高、自爆圆胖、盾卫带圆盾、
+// 精英宽肩、首领最巨型；四关只换配色，模型本身共用。
+const EnemyAssetDef kEnemyAssets[6] = {
+    {"grunt", "grunt.obj", 1.82f, 180.0f},     // 突袭体（近战）
+    {"shooter", "shooter.obj", 1.71f, 180.0f}, // 狙击体（远程）
+    {"bomber", "bomber.obj", 1.46f, 180.0f},   // 自爆体
+    {"shield", "shield.obj", 1.81f, 180.0f},   // 盾卫
+    {"elite", "elite.obj", 2.05f, 180.0f},     // 守卫者（精英）
+    {"boss", "boss.obj", 2.16f, 180.0f},       // 熔炉之核（首领）
+};
+
+bool inEnemyRange(int typeIndex) { return typeIndex >= 0 && typeIndex < 6; }
+
 } // namespace
+
+const EnemyAssetDef& enemyAssetDef(int typeIndex) {
+    if (!inEnemyRange(typeIndex)) return kEnemyAssets[0];
+    return kEnemyAssets[typeIndex];
+}
+
+int enemyAssetCount() { return 6; }
 
 const WeaponAssetDef& weaponAssetDef(int weaponId) {
     if (!inWeaponRange(weaponId)) return kWeaponAssets[0];
@@ -47,6 +68,8 @@ bool AssetLibrary::load(const std::string& assetRoot) {
     mWeaponIcons.assign(kWeaponCount, ImageData{});
     mModels.clear();
     mModels.resize(kWeaponCount);
+    mEnemyModels.assign(6, ModelData{});
+    mEnemyModelCount = 0;
 
     // —— 8 把武器模型 ——
     for (int i = 0; i < kWeaponCount; ++i) {
@@ -63,6 +86,23 @@ bool AssetLibrary::load(const std::string& assetRoot) {
         model.name = def.model;
         mModels[static_cast<size_t>(i)] = std::move(model);
         ++mModelCount;
+    }
+
+    // —— 6 类敌人模型（V1.10.13，第三方 CC0；只取几何，不加载贴图）——
+    for (int i = 0; i < 6; ++i) {
+        const EnemyAssetDef& def = enemyAssetDef(i);
+        const std::string path = assetRoot + "/assets/enemies/" + def.model;
+        std::string err;
+        ModelData model;
+        if (!loadObjModel(path, model, &err)) {
+            ++mMissing;
+            logWarn("敌人模型缺失：%s（%s），该类型回退到引擎内拼装模型", def.model, err.c_str());
+            continue;
+        }
+        // 不做 normalizeModel：敌人按「身高」缩放，保留缩放前的包围盒比例
+        model.name = def.model;
+        mEnemyModels[static_cast<size_t>(i)] = std::move(model);
+        ++mEnemyModelCount;
     }
 
     // —— 8 个武器图标 ——
@@ -154,6 +194,26 @@ void AssetLibrary::uploadGpu() {
         if (tex->createFromImage(img)) mWeaponTextures[static_cast<size_t>(i)] = std::move(tex);
     }
 
+    // V1.10.13：敌人模型上传（与武器同一条 OBJ → Mesh 路径，只取第一个子网格）
+    mEnemyMeshes.clear();
+    mEnemyMeshes.resize(6);
+    for (int i = 0; i < 6; ++i) {
+        ModelData& model = mEnemyModels[static_cast<size_t>(i)];
+        if (!model.valid()) continue;
+        auto mesh = std::make_unique<Mesh>();
+        std::vector<Vertex> vertices;
+        vertices.reserve(model.meshes[0].vertices.size());
+        for (const ModelVertex& mv : model.meshes[0].vertices) {
+            Vertex v;
+            v.pos = mv.pos;
+            v.normal = mv.normal;
+            v.uv = mv.uv;
+            vertices.push_back(v);
+        }
+        mesh->upload(vertices, model.meshes[0].indices);
+        if (mesh->valid()) mEnemyMeshes[static_cast<size_t>(i)] = std::move(mesh);
+    }
+
     mItemTextures.clear();
     mItemTextures.resize(mItemIcons.size());
     for (size_t i = 0; i < mItemIcons.size(); ++i) {
@@ -171,8 +231,8 @@ void AssetLibrary::uploadGpu() {
     }
 
     mGpuReady = true;
-    logInfo("资产库：GPU 上传完成（模型 %d，武器图标 %d，道具图标 %d，属性图标 %d）", weaponMeshCount(),
-            static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()),
+    logInfo("资产库：GPU 上传完成（模型 %d，敌人模型 %d，武器图标 %d，道具图标 %d，属性图标 %d）", weaponMeshCount(),
+            mEnemyModelCount, static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()),
             static_cast<int>(mStatTextures.size()));
 }
 
@@ -181,6 +241,10 @@ void AssetLibrary::shutdown() {
         if (mesh) mesh->destroy();
     }
     mMeshes.clear();
+    for (auto& mesh : mEnemyMeshes) {
+        if (mesh) mesh->destroy();
+    }
+    mEnemyMeshes.clear();
     for (auto& tex : mWeaponTextures) {
         if (tex) tex->destroy();
     }
@@ -206,6 +270,19 @@ const Mesh* AssetLibrary::weaponMesh(int weaponId) const {
     if (!inWeaponRange(weaponId)) return nullptr;
     if (!mGpuReady || mMeshes.empty()) return nullptr;
     const auto& mesh = mMeshes[static_cast<size_t>(weaponId)];
+    return (mesh && mesh->valid()) ? mesh.get() : nullptr;
+}
+
+const ModelData* AssetLibrary::enemyModel(int typeIndex) const {
+    if (!inEnemyRange(typeIndex)) return nullptr;
+    const ModelData& m = mEnemyModels[static_cast<size_t>(typeIndex)];
+    return m.valid() ? &m : nullptr;
+}
+
+const Mesh* AssetLibrary::enemyMesh(int typeIndex) const {
+    if (!inEnemyRange(typeIndex)) return nullptr;
+    if (!mGpuReady || mEnemyMeshes.empty()) return nullptr;
+    const auto& mesh = mEnemyMeshes[static_cast<size_t>(typeIndex)];
     return (mesh && mesh->valid()) ? mesh.get() : nullptr;
 }
 
@@ -259,6 +336,7 @@ const Texture* AssetLibrary::statIcon(int index) const {
 int AssetLibrary::totalTriangles() const {
     int n = 0;
     for (const ModelData& m : mModels) n += m.triangleCount;
+    for (const ModelData& m : mEnemyModels) n += m.triangleCount;
     return n;
 }
 

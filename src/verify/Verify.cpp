@@ -3878,7 +3878,7 @@ void testCityScene() {
     const int lots = c.openLotCount();
     const float openArea = c.openArea();
     bool lotsWalkable = true;
-    const glm::vec3 lotProbes[] = {{-21.7f, 0.0f, -12.5f}, {16.2f, 0.0f, -9.2f},
+    const glm::vec3 lotProbes[] = {{-20.0f, 0.0f, -12.6f}, {16.2f, 0.0f, -9.2f},
                                    {21.6f, 0.0f, 12.6f},  {-16.2f, 0.0f, 12.6f}};
     for (const glm::vec3& p : lotProbes) {
         if (blocked(p)) lotsWalkable = false;
@@ -3936,6 +3936,42 @@ void testCityScene() {
     }
     const bool enemiesOk = aliveEnemies > 0 && enemiesInside && enemiesClear;
 
+    // V1.10.13：车辆精简后必须不重叠、不进后巷、不压出生点与出怪点
+    const std::vector<glm::vec4>& carRects = c.carFootprints();
+    const float cs = w / 48.0f;   // 场景缩放（默认 1）
+    auto worldRect = [&](const glm::vec4& r) {
+        return glm::vec4(r.x * cs, r.y * cs, r.z * cs, r.w * cs);
+    };
+    bool carsApart = true;
+    for (size_t i = 0; i < carRects.size(); ++i) {
+        const glm::vec4 a = worldRect(carRects[i]);
+        for (size_t j = i + 1; j < carRects.size(); ++j) {
+            const glm::vec4 b = worldRect(carRects[j]);
+            if (a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w) carsApart = false;
+        }
+    }
+    // 后巷矩形（局部 x -16.0..-14.2，z -16.8..-8.1）与车辆占地不能相交
+    const glm::vec4 alley(-16.0f * cs, -16.8f * cs, -14.2f * cs, -8.1f * cs);
+    bool carsOffAlley = true;
+    for (const glm::vec4& r : carRects) {
+        const glm::vec4 a = worldRect(r);
+        if (a.x < alley.z && alley.x < a.z && a.y < alley.w && alley.y < a.w) carsOffAlley = false;
+    }
+    // 出生点 / 出怪点留空：点到矩形距离 ≥ 2 m
+    auto pointClear = [&](const glm::vec3& p) {
+        for (const glm::vec4& r : carRects) {
+            const glm::vec4 a = worldRect(r);
+            const float dx = std::max(std::max(a.x - p.x, 0.0f), p.x - a.z);
+            const float dz = std::max(std::max(a.y - p.z, 0.0f), p.z - a.w);
+            if (std::sqrt(dx * dx + dz * dz) < 2.0f) return false;
+        }
+        return true;
+    };
+    bool carsClearSpawns = pointClear(f.room.playerSpawn());
+    for (int i = 0; i < spawns; ++i) {
+        if (!pointClear(f.room.enemySpawn(i))) carsClearSpawns = false;
+    }
+
     // 关卡入口提示：章名 + 难度都出现在波次横幅里
     const std::string banner = f.game->bannerText();
     const bool bannerOk = banner.find(levelDefs()[0].name) != std::string::npos &&
@@ -3947,7 +3983,8 @@ void testCityScene() {
 
     const bool ok = city && pieces >= 700 && solids >= 40 && std::abs(w - 48.0f) < 0.1f &&
                     std::abs(d - 34.0f) < 0.1f && spawns == 4 && buildings >= 8 && windows >= 85 &&
-                    shops >= 2 && zebra == 4 && lamps >= 12 && cars >= 6 && trees >= 6 && bins >= 4 && themeOk &&
+                    shops >= 2 && zebra == 4 && lamps >= 12 && cars >= 3 && cars <= 8 && trees >= 6 && bins >= 4 &&
+                    themeOk && carsApart && carsOffAlley && carsClearSpawns &&
                     daylight && spawnWalkable && spawnsOk && clamped && pushedOut && shopPathClear &&
                     shopInnerOpen && shopRearSolid && lots == 4 && openArea >= 170.0f && lotsWalkable &&
                     edgeEnclosed && mouthsClosed && perimeterSeam && plazaLaneClear && runOk && enemiesOk &&
@@ -3956,7 +3993,8 @@ void testCityScene() {
           "静态件 %d / 碰撞盒 %d / 楼体 %d / 窗 %d / 可进入店铺 %d / 斑马线 %d / 路灯 %d / 车辆 %d / 行道树 %d / "
           "垃圾箱 %d；空地 %d 块 / 原楼体占地 %.1f ㎡；尺寸 %.0fx%.0f，出怪点 %d；天空亮度 %.2f 白天=%s；"
           "出生点可走=%s，出怪点均在马路=%s；越界夹回=%s，墙内推出=%s；店铺跑道畅通=%s，室内可站=%s，后墙实心=%s；"
-          "空地可走=%s，边缘围合=%s，四路口封口=%s，外圈无缝=%s，广场东西通道=%s；2s 跑动 %.1fm 不出界=%s；"
+          "空地可走=%s，边缘围合=%s，四路口封口=%s，外圈无缝=%s，广场东西通道=%s；车不重叠=%s，巷内无车=%s，"
+          "出生/出怪点留空=%s；2s 跑动 %.1fm 不出界=%s；"
           "敌人 %d 只均在界内且不穿墙=%s；入口横幅含章名+难度=%s；切回第二关=%s",
           pieces, solids, buildings, windows, shops, zebra, lamps, cars, trees, bins, lots,
           static_cast<double>(openArea), static_cast<double>(w), static_cast<double>(d), spawns,
@@ -3964,7 +4002,8 @@ void testCityScene() {
           spawnsOk ? "是" : "否", clamped ? "是" : "否", pushedOut ? "是" : "否", shopPathClear ? "是" : "否",
           shopInnerOpen ? "是" : "否", shopRearSolid ? "是" : "否", lotsWalkable ? "是" : "否",
           edgeEnclosed ? "是" : "否", mouthsClosed ? "是" : "否", perimeterSeam ? "是" : "否",
-          plazaLaneClear ? "是" : "否", static_cast<double>(moved), runOk ? "是" : "否", aliveEnemies,
+          plazaLaneClear ? "是" : "否", carsApart ? "是" : "否", carsOffAlley ? "是" : "否",
+          carsClearSpawns ? "是" : "否", static_cast<double>(moved), runOk ? "是" : "否", aliveEnemies,
           enemiesOk ? "是" : "否", bannerOk ? "是" : "否", backToLab ? "是" : "否");
 }
 
@@ -4022,6 +4061,54 @@ void testWeaponAssets() {
           validModels, weaponAssetCount(), minTriangles < (1 << 30) ? minTriangles : 0, triangles, normalized,
           weaponAssetCount(), weaponIcons, weaponAssetCount(), iconSizeOk ? "是" : "否", itemIcons, itemTotal,
           lib.gpuReady() ? "否" : "是");
+}
+
+// 71.1 V1.10.13：六类敌人模型（第三方 CC0）离线解析 + 许可记录 + 缺失回退
+void testEnemyAssets() {
+    const std::string root = assetRootForTest();
+    int loaded = 0;
+    int triangles = 0;
+    bool budgetOk = true;
+    bool shapesOk = true;
+    bool namesOk = true;
+    for (int i = 0; i < enemyAssetCount(); ++i) {
+        const EnemyAssetDef& def = enemyAssetDef(i);
+        if (!def.model || !*def.model || def.height < 1.0f || def.height > 2.5f) namesOk = false;
+        ModelData model;
+        std::string err;
+        if (!loadObjModel(root + "/assets/enemies/" + def.model, model, &err)) continue;
+        ++loaded;
+        triangles += model.triangleCount;
+        if (model.triangleCount < 100 || model.triangleCount > 2600) budgetOk = false;
+        const glm::vec3 sz = model.size();
+        // 站立模型：高度 1–8 个源单位，水平尺寸不超过身高的 2 倍（排除横躺 / 畸形资产）
+        if (sz.y < 1.0f || sz.y > 8.0f || sz.x > sz.y * 2.0f || sz.z > sz.y * 2.0f) shapesOk = false;
+    }
+    // 许可文件必须与素材同目录（docs/ASSETS.md 指向它）
+    std::FILE* fp = std::fopen((root + "/assets/enemies/SOURCE-CREDITS.txt").c_str(), "rb");
+    bool license = false;
+    if (fp) {
+        char buf[4096] = {};
+        const size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
+        std::fclose(fp);
+        const std::string text(buf, buf + n);
+        license = text.find("CC0") != std::string::npos;
+    }
+    // 体型阶梯：精英 > 近战，首领 > 精英（剪影可辨识）
+    const bool tiersOk = enemyAssetDef(4).height > enemyAssetDef(0).height &&
+                         enemyAssetDef(5).height > enemyAssetDef(4).height;
+    // 资产缺失时查询返回空（渲染层回退引擎内拼装）
+    AssetLibrary missing;
+    missing.load("/nonexistent-kese-assets-dir");
+    const bool fallback = missing.enemyModel(0) == nullptr && missing.enemyMesh(0) == nullptr &&
+                          missing.enemyModel(-1) == nullptr;
+    const bool ok = loaded == enemyAssetCount() && loaded == 6 && triangles < 8000 && budgetOk && shapesOk &&
+                    namesOk && license && tiersOk && fallback;
+    check("敌人模型资产：CC0 + 许可记录", ok,
+          "模型 %d/6（共 %d 三角形，单只 ≤2600=%s），站姿比例=%s，字段=%s，许可文件含 CC0=%s，体型阶梯=%s，"
+          "缺失时回退=%s",
+          loaded, triangles, budgetOk ? "是" : "否", shapesOk ? "是" : "否", namesOk ? "是" : "否",
+          license ? "是" : "否", tiersOk ? "是" : "否", fallback ? "是" : "否");
 }
 
 // 72. 8 把武器一一映射到不同模型文件，显示长度/偏航都在合理范围
@@ -4724,6 +4811,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEnemyModels();
     testEnemyModelRender();
     testWeaponAssets();
+    testEnemyAssets();
     testWeaponAssetMapping();
     testViewmodelPlan();
     testViewmodelSwitch();

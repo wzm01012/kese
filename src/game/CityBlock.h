@@ -40,6 +40,8 @@ public:
     int crosswalkCount() const { return mCrosswalkCount; }
     int lampCount() const { return mLampCount; }
     int carCount() const { return mCarCount; }
+    // V1.10.13：每辆车的水平占地矩形（x0, z0, x1, z1，未缩放），自检用来断言不重叠 / 不进巷子
+    const std::vector<glm::vec4>& carFootprints() const { return mCarRects; }
     int treeCount() const { return mTreeCount; }
     int binCount() const { return mBinCount; }
     // V1.10.9：拆楼后腾出的可走空地（停车场 / 口袋公园 / 广场扩建）数量与面积（㎡，未缩放）
@@ -134,6 +136,7 @@ private:
     int mCrosswalkCount = 0;
     int mLampCount = 0;
     int mCarCount = 0;
+    std::vector<glm::vec4> mCarRects;
     int mTreeCount = 0;
     int mBinCount = 0;
     int mLotCount = 0;      // 腾出来的空地块数

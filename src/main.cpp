@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1.10.12 循环启动完成：六类敌人模型全部重做（近战重甲持械 / 远程轻装长枪 / 自爆体燃料罐 / 盾卫塔盾 / 精英披风双角 / 首领熔炉巨躯）+ 四关主题配色（街区 / 实验室 / 庭院 / 雾沼）+ 第一关 BOSS「街区碾压者」+ 四关任选 / 商店锁定 / 28 件道具 / 10 波");
+    kese::logInfo("V1.10.13 循环启动完成：六类敌人改用第三方 CC0 低模（50+ Monsters Pack 3D / isaiah658，见 docs/ASSETS.md）+ 四关主题配色 + 第一关车辆精简（5 辆、不重叠、巷内禁停）+ 第一关 BOSS「街区碾压者」+ 四关任选 / 商店锁定 / 28 件道具 / 10 波");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

@@ -101,6 +101,7 @@ void CityBlock::build(const GameParams& params) {
     mCrosswalkCount = 0;
     mLampCount = 0;
     mCarCount = 0;
+    mCarRects.clear();
     mTreeCount = 0;
     mBinCount = 0;
     mLotCount = 0;
@@ -831,8 +832,7 @@ void CityBlock::buildOpenLots() {
         }
         addBox(glm::vec3(x0 + 0.35f, 0.108f, (z0 + z1) * 0.5f), glm::vec3(0.12f, 0.02f, z1 - z0 - 2.4f), kLineWhite,
                false, 0.12f);
-        addCar(glm::vec3(-21.6f, 0.10f, -14.0f), 90.0f, glm::vec4(0.520f, 0.190f, 0.180f, 1.0f));
-        addCar(glm::vec3(-21.6f, 0.10f, -10.9f), 90.0f, glm::vec4(0.700f, 0.700f, 0.660f, 1.0f));
+        addCar(glm::vec3(-21.6f, 0.10f, -13.2f), 0.0f, glm::vec4(0.520f, 0.190f, 0.180f, 1.0f));
         // 大垃圾箱 + 落叶堆
         addBox(glm::vec3(-23.1f, 0.92f, -15.9f), glm::vec3(1.30f, 1.24f, 1.85f), glm::vec4(0.300f, 0.400f, 0.320f, 1.0f),
                true, 0.25f);
@@ -872,8 +872,7 @@ void CityBlock::buildOpenLots() {
             addBox(glm::vec3((x0 + x1) * 0.5f - 0.2f, 0.108f, lz), glm::vec3(4.2f, 0.02f, 0.12f), kLineWhite, false,
                    0.12f);
         }
-        addCar(glm::vec3(17.2f, 0.10f, -13.9f), 270.0f, glm::vec4(0.250f, 0.330f, 0.440f, 1.0f));
-        addCar(glm::vec3(17.2f, 0.10f, -10.7f), 270.0f, glm::vec4(0.720f, 0.480f, 0.200f, 1.0f));
+        addCar(glm::vec3(17.2f, 0.10f, -12.3f), 270.0f, glm::vec4(0.720f, 0.480f, 0.200f, 1.0f));
         addBoundaryWall(glm::vec3((x0 + x1) * 0.5f, 1.30f, z0 + 0.18f), glm::vec3(4.9f, 2.6f, 0.36f));
         // 临街侧的花池（中间留出入口）
         for (int s = -1; s <= 1; s += 2) {
@@ -1234,15 +1233,12 @@ void CityBlock::addBin(const glm::vec3& base, int seed) {
 //  停放车辆
 // ============================================================================
 void CityBlock::buildCars() {
-    // 沿大道两侧的路边停车带
-    addCar(glm::vec3(-5.45f, 0.0f, -13.6f), 0.0f, glm::vec4(0.520f, 0.190f, 0.180f, 1.0f));
-    addCar(glm::vec3(-5.45f, 0.0f, -10.4f), 0.0f, glm::vec4(0.230f, 0.330f, 0.420f, 1.0f));
-    addCar(glm::vec3(5.45f, 0.0f, 11.6f), 180.0f, glm::vec4(0.720f, 0.700f, 0.660f, 1.0f));
-    addCar(glm::vec3(5.45f, 0.0f, 14.7f), 180.0f, glm::vec4(0.240f, 0.420f, 0.330f, 1.0f));
-    // 沿街道两侧
-    addCar(glm::vec3(-17.6f, 0.0f, -4.05f), 90.0f, glm::vec4(0.330f, 0.300f, 0.280f, 1.0f));
-    addCar(glm::vec3(13.9f, 0.0f, -4.05f), 90.0f, glm::vec4(0.700f, 0.480f, 0.200f, 1.0f));
-    addCar(glm::vec3(-13.2f, 0.0f, 4.05f), 270.0f, glm::vec4(0.260f, 0.300f, 0.360f, 1.0f));
+    // V1.10.13：车辆精简到 3 辆（原 7 辆），只沿大道 / 街道各停一两辆；
+    // 车位间距 ≥5.4 m（车身 4.2 m），不再出现前后车重叠；
+    // 后巷（x -16.0..-14.2）与巷口一律不放车。
+    addCar(glm::vec3(-5.65f, 0.0f, -13.6f), 0.0f, glm::vec4(0.520f, 0.190f, 0.180f, 1.0f));
+    addCar(glm::vec3(5.65f, 0.0f, 13.6f), 180.0f, glm::vec4(0.720f, 0.700f, 0.660f, 1.0f));
+    addCar(glm::vec3(-18.2f, 0.0f, -4.05f), 90.0f, glm::vec4(0.330f, 0.300f, 0.280f, 1.0f));
 }
 
 void CityBlock::addCar(const glm::vec3& base, float yawDeg, const glm::vec4& body) {
@@ -1283,6 +1279,10 @@ void CityBlock::addCar(const glm::vec3& base, float yawDeg, const glm::vec4& bod
     const bool alongZ = std::abs(std::abs(yawDeg) - 90.0f) > 45.0f;
     addSolidBox(glm::vec3(base.x, 0.8f, base.z),
                 alongZ ? glm::vec3(1.85f, 1.6f, 4.25f) : glm::vec3(4.25f, 1.6f, 1.85f));
+    // V1.10.13：记录占地矩形，供 --verify 断言「车与车不重叠 / 不进后巷 / 不压出生点」
+    const float hx = (alongZ ? 1.85f : 4.25f) * 0.5f;
+    const float hz = (alongZ ? 4.25f : 1.85f) * 0.5f;
+    mCarRects.push_back(glm::vec4(base.x - hx, base.z - hz, base.x + hx, base.z + hz));
     ++mCarCount;
 }
 
