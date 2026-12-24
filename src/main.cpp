@@ -10,12 +10,12 @@ namespace {
 
 void printUsage() {
     std::printf(
-        "kese V1（默认无参数直接进入正式循环：启动先选关（废弃实验区 / 阳光庭院 / 雾沼湿地），一关 10 波 /"
-        " 波次倒计时与掉落，阵亡或通关结束）\n"
-        "  --verify              只跑逻辑层验收自检（不开窗口，100 项）\n"
+        "kese V1（默认无参数直接进入正式循环：启动先选关（街区十字路口 / 废弃实验区 / 阳光庭院 / 雾沼湿地），"
+        "一关 10 波 / 波次倒计时与掉落，阵亡或通关结束）\n"
+        "  --verify              只跑逻辑层验收自检（不开窗口，104 项）\n"
         "  --stability <秒>      自动交战稳定性测试（含内存采样）\n"
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
-        "  --shot-map <目录>     导出第三关雾沼湿地的俯视 / 地面 / 木桥跑图截图\n"
+        "  --shot-map <目录>     导出第一关街区的俯瞰 / 街道实景 / 转角店铺跑图截图\n"
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
         "  --shot-fire <目录>    导出开火瞬间截图并断言准心区无白色方块（含 UI，窗口=截图分辨率）\n"
@@ -105,8 +105,8 @@ int main(int argc, char** argv) {
     app.setGlInfoOnly(glInfo);
 
     if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode) {
-        // 商店 / 开火截图要把 UI 合成进图，窗口必须等于截图分辨率（其它模式用 640×360 离屏即可）
-        const bool needsWindowMatch = shopShotMode || fireShotMode;
+        // 商店 / 开火 / 街区跑图截图要把 UI 合成进图，窗口必须等于截图分辨率（其它模式用 640×360 离屏即可）
+        const bool needsWindowMatch = shopShotMode || fireShotMode || mapShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
         const int capH = needsWindowMatch ? shotHeight : 360;
         if (!app.init(capW, capH, "kese v0 capture", true)) return 2;
@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1.10.7 循环启动完成：开局选关（废弃实验区 / 阳光庭院 / 雾沼湿地）/ 商店货架锁定 / 右上角货币与倒计时 / 枪口圆球火光 / 28 件道具 / 品质四档（白紫金红）/ 10 波 / 波末结算→属性→商店");
+    kese::logInfo("V1.10.8 循环启动完成：第一关街区十字路口（简单难度）+ 旧三关顺延 / 开局选关四关任选 / 商店货架锁定 / 右上角货币与倒计时 / 枪口圆球火光 / 28 件道具 / 品质四档（白紫金红）/ 10 波 / 波末结算→属性→商店");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

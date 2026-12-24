@@ -119,11 +119,12 @@ bool App::exportCompareSequence(const std::string& outDir, int width, int height
 }
 
 // V1.10.3：新地图跑图截图——俯视看水量与悬崖围合，地面视角看边界，桥机位看跨水木桥
+// V1.10.8：改为拍第一关城市街区——俯瞰看路网 / 街区布局，地面看街道实景，转角看店铺立面
 bool App::exportMapShots(const std::string& outDir, int width, int height) {
     std::filesystem::create_directories(outDir);
 
     const int savedLevel = mGame->levelIndex();
-    mGame->chooseLevel(2);   // 第三关 · 雾沼湿地
+    mGame->chooseLevel(0);   // 第一关 · 街区十字路口
 
     auto makeCam = [](const glm::vec3& pos, const glm::vec3& target, float fovDeg) {
         Camera cam;
@@ -156,13 +157,25 @@ bool App::exportMapShots(const std::string& outDir, int width, int height) {
     };
 
     bool ok = true;
-    // 俯视：整块沼泽场地（草地 / 泥地为主体，少量水塘 + 溪流 + 木桥，四周悬崖）
-    ok = shoot(makeCam(glm::vec3(0.0f, 37.0f, 1.4f), glm::vec3(0.0f, 0.0f, 0.0f), 60.0f), "marsh_top.png") && ok;
-    // 地面视角：玩家出生点平视，前方是泥径、芦苇与远处悬崖
-    ok = shoot(makeCam(glm::vec3(0.0f, 1.62f, 15.2f), glm::vec3(0.8f, 1.10f, -12.0f), 60.0f), "marsh_ground.png") && ok;
-    // 木桥机位：斜看跨溪木板桥与两岸芦苇
-    ok = shoot(makeCam(glm::vec3(0.4f, 1.55f, 0.2f), glm::vec3(5.4f, 0.35f, -4.6f), 58.0f), "marsh_bridge.png") &&
-               ok;
+    // 俯瞰 / 布局图：整块街区 + 十字路口 + 四排楼体的相对位置
+    ok = shoot(makeCam(glm::vec3(0.5f, 41.0f, 4.0f), glm::vec3(0.0f, 0.0f, -0.5f), 64.0f), "city_top.png") && ok;
+    // 街道实景：玩家出生点平视北望，能看到大道、斑马线、路灯与两侧楼体
+    ok = shoot(makeCam(glm::vec3(0.0f, 1.62f, 15.2f), glm::vec3(0.4f, 3.4f, -14.0f), 62.0f), "city_ground.png") &&
+         ok;
+    // 转角机位：站在路口看西北角店铺（招牌 / 雨棚 / 橱窗 / 门洞）与斑马线、路缘
+    ok = shoot(makeCam(glm::vec3(-4.4f, 1.66f, 1.8f), glm::vec3(-12.4f, 2.7f, -8.4f), 62.0f), "city_corner.png") && ok;
+
+    // 关卡入口：进关横幅（章名 + 难度）与四关选关面板（第一关带「简单难度」角标）
+    // 注意：UI 截图必须按真实 framebuffer 尺寸出图，否则高 DPI 缩放会截到空白区域
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    const int uiW = (fbW > 0) ? fbW : width;
+    const int uiH = (fbH > 0) ? fbH : height;
+    mGame->chooseLevel(0);
+    ok = captureUiFrame(outDir + "/city_entry.png", uiW, uiH) && ok;
+    mGame->beginStartupSelect();
+    ok = captureUiFrame(outDir + "/city_select.png", uiW, uiH) && ok;
 
     mGame->chooseLevel(savedLevel);   // 恢复原关卡，避免影响后续逻辑
     logInfo("地图跑图截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
@@ -212,7 +225,7 @@ bool App::exportVolleyShots(const std::string& outDir, int width, int height) {
     const int savedLevel = mGame->levelIndex();
     bool ok = true;
     for (const VolleyCase& c : cases) {
-        mGame->chooseLevel(0);   // 第一关场地更大，远距离机位不会被墙挡住
+        mGame->chooseLevel(1);   // 实验室场地，远距离机位不会被楼体挡住
         mGame->debugEnableRooms(false);
         mGame->debugSetSpawning(false);
         mGame->debugClearEnemies();
@@ -382,7 +395,7 @@ bool App::exportShopShots(const std::string& outDir, int width, int height) {
     };
 
     const int savedLevel = mGame->levelIndex();
-    mGame->chooseLevel(0);   // 第一关（炼金实验室）：暗背景更适合看卡片与 HUD
+    mGame->chooseLevel(1);   // 第二关（炼金实验室）：暗背景更适合看卡片与 HUD
     mGame->debugEnableRooms(false);
     mGame->debugSetSpawning(false);
     mGame->debugClearEnemies();
@@ -451,7 +464,7 @@ bool App::exportFireShots(const std::string& outDir, int width, int height) {
     }
 
     const int savedLevel = mGame->levelIndex();
-    mGame->chooseLevel(0);
+    mGame->chooseLevel(1);   // 实验室（暗背景）拍开火瞬间
     mGame->debugEnableRooms(false);
     mGame->debugSetSpawning(false);
     mGame->debugClearEnemies();

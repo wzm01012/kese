@@ -44,15 +44,21 @@ const ZoneDef& zoneDef(int zone);
 //  每个关卡 = 一套场景主题 + 一组难度倍率 + 起始等级 / 额外货币。
 //  关卡只影响「这一局」的起点，波次表仍然是同一份 10 波（保留现有全部玩法）。
 // ============================================================================
-enum class LevelTheme { Lab = 0, Courtyard, Marsh, Count };
+enum class LevelTheme { Lab = 0, Courtyard, Marsh, City, Count };
 
 struct LevelDef {
     const char* name = "";
     const char* tagline = "";
+    const char* difficulty = "";   // V1.10.8：难度档名（简单 / 标准 / 高压 / 极限），关卡入口与选关面板展示
     LevelTheme theme = LevelTheme::Lab;
     float hpMul = 1.0f;         // 敌人生命倍率（叠在层倍率 / 逐波成长之上）
     float dmgMul = 1.0f;        // 敌人伤害倍率
     float goldMul = 1.0f;       // 货币掉落倍率
+    // V1.10.8：刷怪节奏倍率（第一关按「简单」一档整体压低压力）
+    float budgetMul = 1.0f;     // 每波刷怪总数倍率
+    float gapMul = 1.0f;        // 批间隔倍率（越大越慢）
+    float atkMul = 1.0f;        // 同时进攻数倍率
+    float timeMul = 1.0f;       // 每波限时倍率
     int startLevel = 1;         // 开局等级
     int startGoldBonus = 0;     // 开局额外货币
 };

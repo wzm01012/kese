@@ -549,7 +549,9 @@ private:
 
     // 房间：预算式连续涌入（GDD v0.9 §1.5）
     void startRoom(int index);
-    void buildSpawnPlan();
+    // V1.10.8：按当前关卡的难度倍率缩放波次（刷怪总数 / 批间隔 / 同时进攻数 / 限时）
+    RoomNode scaledNode(int index) const;
+    void buildSpawnPlan(const RoomNode& node);
     // wholeBatch = 进节点首帧整批刷出；其余批按 spawnPerFrame 分摊到多帧（V1.4.3）
     void spawnBatch(bool wholeBatch = false);
     void spawnElite();
@@ -713,6 +715,8 @@ private:
     float mSpawnTimer = 0.0f;    // 距离下一批的冷却
     int mSpawnPlanIndex = 0;
     int mSpawnSide = 0;
+    // V1.10.8：当前波次按关卡难度缩放后的副本（刷怪预算 / 批间隔 / 同时进攻数 / 限时都读它）
+    RoomNode mNodeScaled;
     bool mSpawningEnabled = true;
     int mNextEnemyUid = 1;
     std::vector<EnemyType> mSpawnPlan;

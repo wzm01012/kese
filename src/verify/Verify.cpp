@@ -53,6 +53,9 @@ struct Fixture {
     Fixture() {
         room.rebuild(params);
         game = std::make_unique<Game>(room, params);
+        // V1.10.8：默认关改成第一关街区（简单难度），这里把基线用例固定在第二关
+        // 「废弃实验区」（倍率全 1），旧断言数值与行为保持不变；第一关另有专门用例。
+        game->chooseLevel(1);
         game->debugEnableRooms(false);   // 单元测试默认关掉房间状态机
         game->debugClearEnemies();
         game->debugMods().critAdd = 0.0f;   // 去掉暴击随机，伤害可精确断言
@@ -3193,27 +3196,34 @@ void testShootFeel() {
           f.game->activeSlot().occupied() ? f.game->activeSlot().weaponId : -1);
 }
 
-// 66. 关卡自选（V1.8）：随时可切换、不需要先通关；后两关更硬并带起始等级 / 额外货币
+// 66. 关卡自选（V1.8 / V1.10.8）：随时可切换、不需要先通关；四关按难度递增，第一关最简单
 void testLevelSelect() {
     const auto& levels = levelDefs();
-    const bool tableOk = levelDefCount() == 3 && std::string(levels[0].name).size() > 0 &&
-                         levels[1].hpMul > levels[0].hpMul && levels[1].dmgMul > levels[0].dmgMul &&
-                         levels[1].startLevel > levels[0].startLevel &&
-                         levels[2].hpMul > levels[1].hpMul && levels[2].dmgMul > levels[1].dmgMul &&
-                         levels[2].startLevel > levels[1].startLevel && levels[2].theme == LevelTheme::Marsh;
+    const bool tableOk = levelDefCount() == 4 && std::string(levels[0].name).size() > 0 &&
+                         levels[0].theme == LevelTheme::City &&
+                         std::string(levels[0].name).find("街区") != std::string::npos &&
+                         std::string(levels[0].difficulty) == "简单" && levels[0].hpMul < 1.0f &&
+                         levels[0].dmgMul < 1.0f && levels[0].budgetMul < 1.0f && levels[0].gapMul > 1.0f &&
+                         levels[0].atkMul < 1.0f && levels[0].timeMul > 1.0f && levels[0].startLevel == 1 &&
+                         levels[1].theme == LevelTheme::Lab && levels[1].hpMul > levels[0].hpMul &&
+                         levels[1].dmgMul > levels[0].dmgMul && levels[1].startLevel >= levels[0].startLevel &&
+                         levels[2].theme == LevelTheme::Courtyard && levels[2].hpMul > levels[1].hpMul &&
+                         levels[2].dmgMul > levels[1].dmgMul && levels[2].startLevel > levels[1].startLevel &&
+                         levels[3].theme == LevelTheme::Marsh && levels[3].hpMul > levels[2].hpMul &&
+                         levels[3].dmgMul > levels[2].dmgMul && levels[3].startLevel > levels[2].startLevel;
 
-    // 战斗刚开始（没有任何通关进度）就能选第二关：面板打开 → 选关 → 直接以第二关起点重开
+    // 战斗刚开始（没有任何通关进度）就能选第四关：面板打开 → 选关 → 直接以该关起点重开
     Fixture f;
     f.game->debugEnableRooms(true);
     const bool noProgress = !f.game->victory() && f.game->roomIndex() == 0;
     f.game->openLevelSelect();
     GameInput pick;
-    pick.levelChoice = 1;
+    pick.levelChoice = 3;
     f.game->update(kDt, pick);
-    const bool switched = noProgress && !f.game->levelSelectOpen() && f.game->levelIndex() == 1 &&
+    const bool switched = noProgress && !f.game->levelSelectOpen() && f.game->levelIndex() == 3 &&
                           f.game->roomIndex() == 0 && f.game->wavePhase() == 0 && f.game->roomTotal() == 10;
-    const bool startOk = f.game->level() == levels[1].startLevel &&
-                         f.game->currency() == economyTuning().startGold + levels[1].startGoldBonus;
+    const bool startOk = f.game->level() == levels[3].startLevel &&
+                         f.game->currency() == economyTuning().startGold + levels[3].startGoldBonus;
 
     // 取消不换关
     Fixture c;
@@ -3222,11 +3232,12 @@ void testLevelSelect() {
     GameInput cancel;
     cancel.levelSelectCancel = true;
     c.game->update(kDt, cancel);
-    const bool cancelOk = !c.game->levelSelectOpen() && c.game->levelIndex() == 0;
+    const bool cancelOk = !c.game->levelSelectOpen() && c.game->levelIndex() == 1;
 
-    // 第二关的怪更硬更疼：同一波突袭体血量 / 伤害 = 第一关 × 关卡倍率
+    // 第一关（简单）→ 第二关（标准）：同一波同一只突袭体，血量 / 伤害更高，且刷怪更密
     Fixture a;
     a.game->debugEnableRooms(true);
+    a.game->chooseLevel(0);
     a.game->debugStartRoom(0);
     float hp0 = 0.0f;
     float dmg0 = 0.0f;
@@ -3237,6 +3248,10 @@ void testLevelSelect() {
             break;
         }
     }
+    const int budgetEasy = a.game->enemiesTotal();
+    const int atkEasy = a.game->attackersCap();
+    const float timeEasy = a.game->waveTimeLimit();
+
     Fixture b;
     b.game->debugEnableRooms(true);
     b.game->chooseLevel(1);
@@ -3250,23 +3265,31 @@ void testLevelSelect() {
             break;
         }
     }
-    const bool harder = hp0 > 0.0f && std::abs(hp1 - hp0 * levels[1].hpMul) < 0.01f &&
-                        std::abs(dmg1 - dmg0 * levels[1].dmgMul) < 0.01f;
+    const bool harder = hp0 > 0.0f && std::abs(hp1 - hp0 * levels[1].hpMul / levels[0].hpMul) < 0.01f &&
+                        std::abs(dmg1 - dmg0 * levels[1].dmgMul / levels[0].dmgMul) < 0.01f;
+    const int budgetNormal = b.game->enemiesTotal();
+    const int atkNormal = b.game->attackersCap();
+    const float timeNormal = b.game->waveTimeLimit();
+    const bool lighter = budgetEasy < budgetNormal && atkEasy < atkNormal && timeEasy > timeNormal;
 
     // 选回第一关：等级 / 货币回到第一关起点，10 波流程不变
     b.game->chooseLevel(0);
     const bool backOk = b.game->levelIndex() == 0 && b.game->level() == 1 &&
                         b.game->currency() == economyTuning().startGold && b.game->roomTotal() == 10;
 
-    const bool ok = tableOk && switched && startOk && cancelOk && harder && backOk;
-    check("关卡自选 / 第二关难度", ok,
-          "关卡 %d 个：%s（生命 ×%.2f）→ %s（生命 ×%.2f，起始 LV %d +%d 货币）→ %s（生命 ×%.2f，起始 LV %d）；"
-          "未通关即可选=%s，取消不换关=%s，第二关突袭体 %.1f 血 / %.2f 伤（第一关 %.1f / %.2f），10 波不变=%s",
-          levelDefCount(), levels[0].name, static_cast<double>(levels[0].hpMul), levels[1].name,
-          static_cast<double>(levels[1].hpMul), levels[1].startLevel, levels[1].startGoldBonus, levels[2].name,
-          static_cast<double>(levels[2].hpMul), levels[2].startLevel, switched ? "是" : "否", cancelOk ? "是" : "否",
-          static_cast<double>(hp1), static_cast<double>(dmg1), static_cast<double>(hp0), static_cast<double>(dmg0),
-          backOk ? "是" : "否");
+    const bool ok = tableOk && switched && startOk && cancelOk && harder && lighter && backOk;
+    check("关卡自选 / 四关难度阶梯", ok,
+          "关卡 %d 个：%s（%s，生命 ×%.2f / 刷怪 ×%.2f）→ %s（%s，×%.2f）→ %s（%s，×%.2f）→ %s（%s，×%.2f）；"
+          "未通关即可选第四关=%s，起始 LV %d +%d，取消不换关=%s；第一关突袭体 %.1f 血 / %.2f 伤 vs 第二关 %.1f / %.2f；"
+          "第一关刷怪 %d 只 / 同时进攻 %d / 限时 %.0fs vs 第二关 %d / %d / %.0fs；选回第一关=%s",
+          levelDefCount(), levels[0].name, levels[0].difficulty, static_cast<double>(levels[0].hpMul),
+          static_cast<double>(levels[0].budgetMul), levels[1].name, levels[1].difficulty,
+          static_cast<double>(levels[1].hpMul), levels[2].name, levels[2].difficulty,
+          static_cast<double>(levels[2].hpMul), levels[3].name, levels[3].difficulty,
+          static_cast<double>(levels[3].hpMul), switched ? "是" : "否", levels[3].startLevel,
+          levels[3].startGoldBonus, cancelOk ? "是" : "否", static_cast<double>(hp0), static_cast<double>(dmg0),
+          static_cast<double>(hp1), static_cast<double>(dmg1), budgetEasy, atkEasy, static_cast<double>(timeEasy),
+          budgetNormal, atkNormal, static_cast<double>(timeNormal), backOk ? "是" : "否");
 }
 
 // 67. 攻击范围圈（V1.8）：圈外敌人不结算伤害；范围道具/属性把圈变大后同一目标才吃伤害
@@ -3407,12 +3430,12 @@ void testStartupLevelSelect() {
                         std::abs(f.game->waveTimeLeft() - wave0) < 0.001f &&
                         f.game->enemies().size() == enemies0;
 
-    // 选第二关 → 面板关闭、进入阳光庭院、正式开打
+    // 选第三关 → 面板关闭、进入阳光庭院、正式开打
     GameInput pick;
-    pick.levelChoice = 1;
+    pick.levelChoice = 2;
     f.game->update(kDt, pick);
     const bool picked = !f.game->levelSelectOpen() && !f.game->startupSelect() &&
-                        f.game->levelIndex() == 1 && f.room.courtyardScene();
+                        f.game->levelIndex() == 2 && f.room.courtyardScene();
 
     // 开打后时间会推进
     GameInput run;
@@ -3427,7 +3450,7 @@ void testStartupLevelSelect() {
     const bool mPanelClosable = !f.game->levelSelectOpen();
 
     const bool ok = opened && stillOpen && paused && picked && running && mPanelClosable;
-    check("开局选关", ok, "启动面板开=%s，Esc 关不掉=%s，战斗暂停=%s，选第二关=%s（庭院场景=%s），开打后时间推进=%s，"
+    check("开局选关", ok, "启动面板开=%s，Esc 关不掉=%s，战斗暂停=%s，选第三关=%s（庭院场景=%s），开打后时间推进=%s，"
           "游戏内 M 面板可关闭=%s",
           opened ? "是" : "否", stillOpen ? "是" : "否", paused ? "是" : "否", picked ? "是" : "否",
           f.room.courtyardScene() ? "是" : "否", running ? "是" : "否", mPanelClosable ? "是" : "否");
@@ -3438,16 +3461,16 @@ void testCourtyardScene() {
     Fixture f;
     f.game->debugEnableRooms(true);
 
-    // 第二关：庭院几何（静态件数 / 碰撞盒 / 出怪点 / 尺寸）
-    f.game->chooseLevel(1);
+    // 第三关：庭院几何（静态件数 / 碰撞盒 / 出怪点 / 尺寸）
+    f.game->chooseLevel(2);
     const bool courtyard = f.room.courtyardScene();
     const int pieces = f.room.courtyard().pieceCount();
     const int solids = f.room.courtyard().solidCount();
     const float w = f.room.width();
     const float d = f.room.depth();
     const int spawns = f.room.enemySpawnCount();
-    const bool themeOk = levelDefs()[1].theme == LevelTheme::Courtyard &&
-                         std::string(levelDefs()[1].name).find("庭院") != std::string::npos;
+    const bool themeOk = levelDefs()[2].theme == LevelTheme::Courtyard &&
+                         std::string(levelDefs()[2].name).find("庭院") != std::string::npos;
 
     SceneView scene;
     // 注意：不能在 --verify 里调 buildScene（会创建 GL 网格），直接读房间的光照参数
@@ -3464,8 +3487,8 @@ void testCourtyardScene() {
     const float skyLum = skyColor.r + skyColor.g + skyColor.b;
     const bool bright = skyLum > 1.8f;
 
-    // 切回第一关：恢复暗色炼金实验室
-    f.game->chooseLevel(0);
+    // 切回第二关：恢复暗色炼金实验室
+    f.game->chooseLevel(1);
     const glm::vec3 labSky = f.room.clearColor();
     const float labLum = labSky.r + labSky.g + labSky.b;
     const bool backToLab = !f.room.courtyardScene() && labLum < 0.4f;
@@ -3473,7 +3496,7 @@ void testCourtyardScene() {
     const bool ok = courtyard && pieces >= 400 && solids >= 8 && std::abs(w - 48.0f) < 0.1f &&
                     std::abs(d - 34.0f) < 0.1f && spawns == 4 && themeOk && torches >= 6 && shafts >= 3 &&
                     pools >= 4 && warm && bright && backToLab;
-    check("第二关：阳光庭院场景", ok,
+    check("第三关：阳光庭院场景", ok,
           "静态件 %d / 碰撞盒 %d / 出怪点 %d / 尺寸 %.0fx%.0f / 火把 %d / 光束 %d / 光斑 %d；"
           "主光 (%.2f,%.2f,%.2f)×%.2f 暖色=%s，天空亮度 %.2f 明亮=%s；关卡主题=%s；切回第一关=%s",
           pieces, solids, spawns, static_cast<double>(w), static_cast<double>(d), torches, shafts, pools,
@@ -3482,11 +3505,11 @@ void testCourtyardScene() {
           bright ? "是" : "否", themeOk ? "庭院" : "异常", backToLab ? "是" : "否");
 }
 
-// 71. 第三关场景（V1.10.3）：雾沼湿地——水少、草地/泥地为主、悬崖碰撞围合、跨水木桥
+// 71. 第四关场景（V1.10.3）：雾沼湿地——水少、草地/泥地为主、悬崖碰撞围合、跨水木桥
 void testMarshScene() {
     Fixture f;
     f.game->debugEnableRooms(true);
-    f.game->chooseLevel(2);
+    f.game->chooseLevel(3);
 
     const bool marsh = f.room.marshScene();
     const int pieces = f.room.marsh().pieceCount();
@@ -3499,8 +3522,8 @@ void testMarshScene() {
     const float w = f.room.width();
     const float d = f.room.depth();
     const int spawns = f.room.enemySpawnCount();
-    const bool themeOk = levelDefs()[2].theme == LevelTheme::Marsh &&
-                         std::string(levelDefs()[2].name).find("沼") != std::string::npos;
+    const bool themeOk = levelDefs()[3].theme == LevelTheme::Marsh &&
+                         std::string(levelDefs()[3].name).find("沼") != std::string::npos;
 
     // 光照：阴天冷绿漫射（g 最高、强度适中、天空偏暗而不是实验室的紫黑）
     const glm::vec3 keyColor = f.room.lightColor();
@@ -3535,15 +3558,15 @@ void testMarshScene() {
     }
     const bool enemiesOk = aliveEnemies > 0 && enemiesInside;
 
-    // 切回第一关：恢复暗色实验室，不残留沼泽
-    f.game->chooseLevel(0);
+    // 切回第二关：恢复暗色实验室，不残留沼泽
+    f.game->chooseLevel(1);
     const bool backToLab = !f.room.marshScene() && !f.room.courtyardScene();
 
     const bool ok = marsh && pieces >= 450 && solids >= 12 && std::abs(w - 48.0f) < 0.1f &&
                     std::abs(d - 34.0f) < 0.1f && spawns == 4 && themeOk && waters >= 8 && waters <= 16 &&
                     ripples >= 3 && reeds >= 80 && bridges == 1 && cliffs >= 30 && overcast && darkSky &&
                     rightBlocked && backBlocked && clamped && enemiesOk && backToLab;
-    check("第三关：雾沼湿地场景", ok,
+    check("第四关：雾沼湿地场景", ok,
           "静态件 %d / 碰撞盒 %d / 水塘+溪流段 %d / 涟漪 %d / 芦苇 %d / 木桥 %d / 悬崖段 %d；尺寸 %.0fx%.0f，"
           "出怪点 %d；主光 (%.2f,%.2f,%.2f)×%.2f 阴天=%s，天空亮度 %.2f 偏暗=%s；悬崖右边界=%s，后边界=%s，"
           "越界夹回=%s；2s 实跑敌人 %d 只均在界内=%s；切回第一关=%s",
@@ -3552,6 +3575,133 @@ void testMarshScene() {
           static_cast<double>(keyIntensity), overcast ? "是" : "否", static_cast<double>(skyLum),
           darkSky ? "是" : "否", rightBlocked ? "是" : "否", backBlocked ? "是" : "否", clamped ? "是" : "否",
           aliveEnemies, enemiesInside ? "是" : "否", backToLab ? "是" : "否");
+}
+
+// ============================================================================
+//  72. 第一关场景（V1.10.8）：城市街区——路网 / 人行道与路缘 / 成排砖楼店铺 /
+//      路口斑马线 / 街灯车辆垃圾箱行道树 / 可走进去的店铺内部
+// ============================================================================
+void testCityScene() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->chooseLevel(0);
+
+    const bool city = f.room.cityScene();
+    const CityBlock& c = f.room.city();
+    const int pieces = c.pieceCount();
+    const int solids = c.solidCount();
+    const int buildings = c.buildingCount();
+    const int windows = c.windowCount();
+    const int shops = c.enterableCount();
+    const int zebra = c.crosswalkCount();
+    const int lamps = c.lampCount();
+    const int cars = c.carCount();
+    const int trees = c.treeCount();
+    const int bins = c.binCount();
+    const float w = f.room.width();
+    const float d = f.room.depth();
+    const int spawns = f.room.enemySpawnCount();
+    const bool themeOk = levelDefs()[0].theme == LevelTheme::City &&
+                         std::string(levelDefs()[0].name).find("街区") != std::string::npos &&
+                         std::string(levelDefs()[0].difficulty) == "简单";
+
+    // 光照：白天（天空亮、主光暖白且强度高）
+    const glm::vec3 light = f.room.lightColor();
+    const float intensity = f.room.lightIntensity();
+    const glm::vec3 sky = f.room.clearColor();
+    const float skyLum = sky.r + sky.g + sky.b;
+    const bool daylight = skyLum > 1.8f && intensity > 1.2f && light.r >= light.b;
+
+    // 出生点在南侧马路中央；4 个出怪点全部落在马路上（不被碰撞推开）
+    glm::vec3 ps = f.room.playerSpawn();
+    const glm::vec3 psBefore = ps;
+    f.room.resolveCircle(ps, 0.35f);
+    const bool spawnWalkable =
+        glm::length(ps - psBefore) < 0.02f && std::abs(ps.x) < 6.6f && std::abs(ps.z) < 17.0f;
+    bool spawnsOk = true;
+    for (int i = 0; i < spawns; ++i) {
+        glm::vec3 sp = f.room.enemySpawn(i);
+        const glm::vec3 orig = sp;
+        f.room.resolveCircle(sp, 0.45f);
+        const bool onRoad = std::abs(sp.x) < 6.6f || std::abs(sp.z) < 5.3f;
+        if (glm::length(sp - orig) > 0.02f || !onRoad) spawnsOk = false;
+    }
+
+    // 碰撞：越界被夹回；站进楼体里会被推到人行道一侧（不穿墙）
+    glm::vec3 outside(100.0f, 0.0f, 100.0f);
+    f.room.resolveCircle(outside, 0.35f);
+    const bool clamped = outside.x <= 23.7f && outside.z <= 16.7f;
+    glm::vec3 inWall(-21.0f, 0.0f, -9.0f);
+    f.room.resolveCircle(inWall, 0.35f);
+    const bool pushedOut = inWall.z > -8.0f || inWall.x > -19.4f || inWall.x < -24.1f;
+
+    // 可进出的空间：从人行道一路走进街角店铺内部（x=-11.75 门洞中心线），室内不卡
+    auto blocked = [&](const glm::vec3& p) {
+        for (const Aabb& b : f.room.solids()) {
+            if (p.y + 1.8f <= b.min.y || p.y >= b.max.y - 0.02f) continue;
+            if (p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z) return true;
+        }
+        return false;
+    };
+    bool shopPathClear = true;
+    for (float z = -6.0f; z >= -9.2f; z -= 0.4f) {
+        if (blocked(glm::vec3(-11.75f, 0.0f, z))) shopPathClear = false;
+    }
+    const bool shopInnerOpen = !blocked(glm::vec3(-11.75f, 0.0f, -9.6f));
+    const bool shopRearSolid = blocked(glm::vec3(-11.75f, 0.0f, -13.0f));
+
+    // 实跑 2 秒：玩家沿街能跑动（不卡住）且不出界；敌人正常刷出、不穿墙、不跑出场外
+    f.game->debugStartRoom(0);
+    GameInput sim;
+    sim.move.y = 1.0f;
+    const glm::vec3 runStart = f.game->player().pos;
+    for (int i = 0; i < 120; ++i) f.game->update(kDt, sim);
+    const glm::vec3 runEnd = f.game->player().pos;
+    const float moved = glm::length(runEnd - runStart);
+    const bool runOk = moved > 6.0f && std::abs(runEnd.x) <= 23.6f && std::abs(runEnd.z) <= 16.6f;
+
+    int aliveEnemies = 0;
+    bool enemiesInside = true;
+    bool enemiesClear = true;
+    for (const Enemy& e : f.game->enemies()) {
+        if (!e.alive) continue;
+        ++aliveEnemies;
+        if (std::abs(e.pos.x) > 23.4f || std::abs(e.pos.z) > 16.9f) enemiesInside = false;
+        for (const Aabb& b : f.room.solids()) {
+            if (e.pos.y + 1.6f <= b.min.y || e.pos.y >= b.max.y - 0.02f) continue;
+            if (e.pos.x > b.min.x + 0.05f && e.pos.x < b.max.x - 0.05f && e.pos.z > b.min.z + 0.05f &&
+                e.pos.z < b.max.z - 0.05f) {
+                enemiesClear = false;
+            }
+        }
+    }
+    const bool enemiesOk = aliveEnemies > 0 && enemiesInside && enemiesClear;
+
+    // 关卡入口提示：章名 + 难度都出现在波次横幅里
+    const std::string banner = f.game->bannerText();
+    const bool bannerOk = banner.find(levelDefs()[0].name) != std::string::npos &&
+                          banner.find("简单难度") != std::string::npos;
+
+    // 切回第二关：恢复暗色实验室，不残留街区
+    f.game->chooseLevel(1);
+    const bool backToLab = !f.room.cityScene() && f.room.clearColor().r < 0.2f;
+
+    const bool ok = city && pieces >= 700 && solids >= 40 && std::abs(w - 48.0f) < 0.1f &&
+                    std::abs(d - 34.0f) < 0.1f && spawns == 4 && buildings >= 10 && windows >= 100 &&
+                    shops >= 2 && zebra == 4 && lamps >= 12 && cars >= 6 && trees >= 6 && bins >= 4 && themeOk &&
+                    daylight && spawnWalkable && spawnsOk && clamped && pushedOut && shopPathClear &&
+                    shopInnerOpen && shopRearSolid && runOk && enemiesOk && bannerOk && backToLab;
+    check("第一关：城市街区场景", ok,
+          "静态件 %d / 碰撞盒 %d / 楼体 %d / 窗 %d / 可进入店铺 %d / 斑马线 %d / 路灯 %d / 车辆 %d / 行道树 %d / "
+          "垃圾箱 %d；尺寸 %.0fx%.0f，出怪点 %d；天空亮度 %.2f 白天=%s；出生点可走=%s，出怪点均在马路=%s；"
+          "越界夹回=%s，墙内推出=%s；店铺跑道畅通=%s，室内可站=%s，后墙实心=%s；2s 跑动 %.1fm 不出界=%s；"
+          "敌人 %d 只均在界内且不穿墙=%s；入口横幅含章名+难度=%s；切回第二关=%s",
+          pieces, solids, buildings, windows, shops, zebra, lamps, cars, trees, bins, static_cast<double>(w),
+          static_cast<double>(d), spawns, static_cast<double>(skyLum), daylight ? "是" : "否",
+          spawnWalkable ? "是" : "否", spawnsOk ? "是" : "否", clamped ? "是" : "否", pushedOut ? "是" : "否",
+          shopPathClear ? "是" : "否", shopInnerOpen ? "是" : "否", shopRearSolid ? "是" : "否",
+          static_cast<double>(moved), runOk ? "是" : "否", aliveEnemies, enemiesOk ? "是" : "否",
+          bannerOk ? "是" : "否", backToLab ? "是" : "否");
 }
 
 // ============================================================================
@@ -4305,6 +4455,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testStartupLevelSelect();
     testCourtyardScene();
     testMarshScene();
+    testCityScene();
     testWeaponAssets();
     testWeaponAssetMapping();
     testViewmodelPlan();

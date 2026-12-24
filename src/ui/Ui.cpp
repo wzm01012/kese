@@ -938,9 +938,12 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
 
     const auto& levels = levelDefs();
     const int n = static_cast<int>(levels.size());
-    const float cardW = 360.0f;
-    const float cardH = 190.0f;
-    const float gap = 24.0f;
+    const float gap = 22.0f;
+    // V1.10.8：关卡增至四关，卡片宽度按屏幕自适应（窄屏也不会挤出画面）
+    const float cardW = std::clamp((screen.x - 96.0f - gap * static_cast<float>(std::max(n - 1, 0))) /
+                                       static_cast<float>(std::max(n, 1)),
+                                   240.0f, 380.0f);
+    const float cardH = 198.0f;
     const float totalW = cardW * static_cast<float>(n) + gap * static_cast<float>(std::max(n - 1, 0));
     const float x0 = screen.x * 0.5f - totalW * 0.5f;
     const float y0 = screen.y * 0.5f - cardH * 0.5f + 16.0f;
@@ -948,7 +951,7 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 58.0f), IM_COL32(240, 246, 252, 250),
                  game.startupSelect() ? "kese · 选择关卡开始" : "关卡选择");
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 32.0f), IM_COL32(178, 194, 210, 235),
-                 game.startupSelect() ? "三关任选 · 不需要先通关 · 进游戏后按 M 可随时切换"
+                 game.startupSelect() ? "四关任选（第一关简单 → 第四关极限）· 不需要先通关 · 进游戏后按 M 可随时切换"
                                       : "随时可切换 · 不需要先通关 · 选中立即以该关起点重开本局");
 
     for (int i = 0; i < n; ++i) {
@@ -967,36 +970,56 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
         char head[64];
         std::snprintf(head, sizeof(head), "按 %d%s", i + 1, current ? " · 当前关卡" : "");
         dl->AddText(ImVec2(a.x + 16.0f, a.y + 16.0f), accent, head);
-        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.10f, ImVec2(a.x + 16.0f, a.y + 40.0f),
+        // V1.10.8：难度角标（章名之外，难度一眼可见）
+        const std::string diff = (lv.difficulty != nullptr && lv.difficulty[0] != '\0') ? lv.difficulty : "标准";
+        const ImU32 diffCol = (diff == "简单")   ? IM_COL32(112, 205, 144, 255)
+                              : (diff == "高压") ? IM_COL32(240, 176, 110, 255)
+                              : (diff == "极限") ? IM_COL32(240, 120, 110, 255)
+                                                 : IM_COL32(126, 178, 236, 255);
+        char chip[32];
+        std::snprintf(chip, sizeof(chip), "%s难度", diff.c_str());
+        const ImVec2 chipSize = ImGui::CalcTextSize(chip);
+        const ImVec2 chipA(b.x - 16.0f - chipSize.x - 14.0f, a.y + 12.0f);
+        const ImVec2 chipB(b.x - 16.0f, a.y + 34.0f);
+        dl->AddRectFilled(chipA, chipB, diffCol, 4.0f);
+        dl->AddText(ImVec2(chipA.x + 7.0f, chipA.y + 2.0f), IM_COL32(16, 20, 24, 245), chip);
+
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.10f, ImVec2(a.x + 16.0f, a.y + 42.0f),
                     IM_COL32(240, 246, 252, 250), lv.name, nullptr, cardW - 32.0f);
-        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.90f, ImVec2(a.x + 16.0f, a.y + 78.0f),
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.88f, ImVec2(a.x + 16.0f, a.y + 82.0f),
                     IM_COL32(196, 208, 222, 235), lv.tagline, nullptr, cardW - 32.0f);
 
-        // 关卡缩略配色条：一眼区分「暗色实验室 / 暖阳庭院 / 绿褐沼泽」
+        // 关卡缩略配色条：一眼区分「街区砖楼 / 暗色实验室 / 暖阳庭院 / 绿褐沼泽」
+        const bool city = (lv.theme == LevelTheme::City);
         const bool sunny = (lv.theme == LevelTheme::Courtyard);
         const bool marsh = (lv.theme == LevelTheme::Marsh);
-        const ImU32 barA = sunny ? IM_COL32(226, 196, 128, 255)
-                                 : (marsh ? IM_COL32(120, 142, 88, 255) : IM_COL32(96, 74, 132, 255));
-        const ImU32 barB = sunny ? IM_COL32(122, 168, 92, 255)
-                                 : (marsh ? IM_COL32(74, 104, 82, 255) : IM_COL32(196, 96, 150, 255));
-        dl->AddRectFilled(ImVec2(a.x + 16.0f, a.y + 160.0f), ImVec2(a.x + cardW * 0.5f - 2.0f, a.y + 172.0f),
+        const ImU32 barA = city    ? IM_COL32(212, 156, 118, 255)
+                           : sunny ? IM_COL32(226, 196, 128, 255)
+                           : marsh ? IM_COL32(120, 142, 88, 255)
+                                   : IM_COL32(96, 74, 132, 255);
+        const ImU32 barB = city    ? IM_COL32(116, 172, 214, 255)
+                           : sunny ? IM_COL32(122, 168, 92, 255)
+                           : marsh ? IM_COL32(74, 104, 82, 255)
+                                   : IM_COL32(196, 96, 150, 255);
+        dl->AddRectFilled(ImVec2(a.x + 16.0f, a.y + 168.0f), ImVec2(a.x + cardW * 0.5f - 2.0f, a.y + 180.0f),
                           barA, 2.0f);
-        dl->AddRectFilled(ImVec2(a.x + cardW * 0.5f + 2.0f, a.y + 160.0f), ImVec2(b.x - 16.0f, a.y + 172.0f),
+        dl->AddRectFilled(ImVec2(a.x + cardW * 0.5f + 2.0f, a.y + 168.0f), ImVec2(b.x - 16.0f, a.y + 180.0f),
                           barB, 2.0f);
 
         char line[160];
-        std::snprintf(line, sizeof(line), "敌人生命 ×%.2f · 伤害 ×%.2f · 货币 ×%.2f", static_cast<double>(lv.hpMul),
-                      static_cast<double>(lv.dmgMul), static_cast<double>(lv.goldMul));
-        dl->AddText(ImVec2(a.x + 16.0f, a.y + 122.0f),
+        std::snprintf(line, sizeof(line), "敌人生命 ×%.2f · 伤害 ×%.2f · 刷怪 ×%.2f", static_cast<double>(lv.hpMul),
+                      static_cast<double>(lv.dmgMul), static_cast<double>(lv.budgetMul));
+        dl->AddText(ImVec2(a.x + 16.0f, a.y + 126.0f),
                     (lv.hpMul > 1.001f || lv.dmgMul > 1.001f) ? IM_COL32(240, 176, 130, 240)
-                                                             : IM_COL32(150, 200, 170, 235),
+                                                             : IM_COL32(150, 205, 170, 235),
                     line);
         std::snprintf(line, sizeof(line), "起始 LV %d · 额外货币 +%d · 10 波", lv.startLevel, lv.startGoldBonus);
-        dl->AddText(ImVec2(a.x + 16.0f, a.y + 144.0f), IM_COL32(170, 190, 208, 225), line);
+        dl->AddText(ImVec2(a.x + 16.0f, a.y + 147.0f), IM_COL32(170, 190, 208, 225), line);
     }
 
-    textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 34.0f), IM_COL32(168, 180, 194, 215),
-                 game.startupSelect() ? "按 1 / 2 / 3 或点击开始游戏" : "按 1 / 2 / 3 或点击选择 · Esc / M 取消");
+    char hint[96];
+    std::snprintf(hint, sizeof(hint), game.startupSelect() ? "按 1 – %d 或点击开始游戏" : "按 1 – %d 或点击选择 · Esc / M 取消", n);
+    textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 34.0f), IM_COL32(168, 180, 194, 215), hint);
 }
 
 // V1.8 攻击范围圈（HUD）：把脚下的世界空间圆环投影成屏幕折线，随道具/属性实时变大

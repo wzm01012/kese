@@ -3,6 +3,7 @@
 #include <vector>
 #include "core/Params.h"
 #include "game/AlchemyLab.h"
+#include "game/CityBlock.h"
 #include "game/Courtyard.h"
 #include "game/Marsh.h"
 #include "gfx/Scene.h"
@@ -17,8 +18,8 @@ struct RoomPiece {
     bool castShadow = true;
 };
 
-// 关卡场景主题（V1.8.1 / V1.10.3）：暗色炼金实验室 / 阳光庭院 / 雾沼湿地
-enum class RoomTheme { LabDark = 0, CourtyardSun, MarshWild };
+// 关卡场景主题（V1.8.1 / V1.10.3 / V1.10.8）：暗色炼金实验室 / 阳光庭院 / 雾沼湿地 / 城市街区
+enum class RoomTheme { LabDark = 0, CourtyardSun, MarshWild, CityStreet };
 
 // 关卡场景：默认 = V0.2 的炼金实验室（48×34×11.5 m，含 4 个出怪点），
 // V1.8.1 起第二关切到同尺寸的阳光庭院（同一套碰撞 / 出生点布局）；
@@ -33,9 +34,12 @@ public:
     // 自检用：当前是否是阳光庭院（第二关）
     bool courtyardScene() const { return mLabScene && mTheme == RoomTheme::CourtyardSun; }
     const Courtyard& courtyard() const { return mCourtyard; }
-    // 自检用：当前是否是雾沼湿地（第三关）
+    // 自检用：当前是否是雾沼湿地（第四关）
     bool marshScene() const { return mLabScene && mTheme == RoomTheme::MarshWild; }
     const Marsh& marsh() const { return mMarsh; }
+    // 自检用：当前是否是城市街区（第一关）
+    bool cityScene() const { return mLabScene && mTheme == RoomTheme::CityStreet; }
+    const CityBlock& city() const { return mCity; }
 
     const std::vector<Aabb>& solids() const { return mSolids; }
     const std::vector<RoomPiece>& pieces() const { return mPieces; }
@@ -74,6 +78,7 @@ private:
     AlchemyLab mLab;
     Courtyard mCourtyard;
     Marsh mMarsh;
+    CityBlock mCity;
     RoomTheme mTheme = RoomTheme::LabDark;
     bool mLabScene = true;
     glm::vec3 mPlayerSpawn{0.0f, 0.0f, 7.0f};

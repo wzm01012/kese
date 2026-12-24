@@ -86,6 +86,23 @@ void Room::rebuild(const GameParams& params) {
     mLabScene = params.labScene;
 
     if (mLabScene) {
+        if (mTheme == RoomTheme::CityStreet) {
+            mCity.build(params);
+            mWidth = mCity.width();
+            mDepth = mCity.depth();
+            mHeight = mCity.height();
+            mCity.collectSolids(mSolids);
+            mPlayerSpawn = mCity.playerSpawn();
+            mEnemySpawns.reserve(static_cast<size_t>(mCity.spawnCount()));
+            for (int i = 0; i < mCity.spawnCount(); ++i) mEnemySpawns.push_back(mCity.spawn(i));
+            mCompareSubject = mCity.compareSubject();
+            // 参考图的氛围光：午后偏西的暖白日光 + 偏蓝的天空（城市街谷）
+            mLightDir = glm::normalize(glm::vec3(-0.52f, -0.74f, 0.42f));
+            mLightColor = glm::vec3(1.0f, 0.94f, 0.84f);
+            mLightIntensity = 1.30f;
+            mClearColor = glm::vec3(0.55f, 0.71f, 0.88f);
+            return;
+        }
         if (mTheme == RoomTheme::MarshWild) {
             mMarsh.build(params);
             mWidth = mMarsh.width();
@@ -220,7 +237,9 @@ glm::vec3 Room::enemySpawn(int index) const {
 void Room::buildRenderObjects(std::vector<RenderObject>& opaque, std::vector<RenderObject>& transparent, float time,
                               const glm::vec3& cameraPos) const {
     if (mLabScene) {
-        if (mTheme == RoomTheme::MarshWild) {
+        if (mTheme == RoomTheme::CityStreet) {
+            mCity.buildRenderObjects(opaque, transparent, time, cameraPos);
+        } else if (mTheme == RoomTheme::MarshWild) {
             mMarsh.buildRenderObjects(opaque, transparent, time, cameraPos);
         } else if (mTheme == RoomTheme::CourtyardSun) {
             mCourtyard.buildRenderObjects(opaque, transparent, time, cameraPos);

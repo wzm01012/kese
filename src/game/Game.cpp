@@ -217,10 +217,13 @@ const char* Game::levelName() const { return currentLevel().name; }
 
 // V1.8.1：关卡主题 → 房间场景（炼金实验室 / 阳光庭院），切关时重建房间几何与光照
 // V1.10.3：新增第三关雾沼湿地（悬崖围合的沼泽场地）
+// V1.10.8：新增第一关城市街区（十字路口 / 砖楼店铺），原三关顺延
 void Game::applyLevelScene() {
     const LevelDef& level = currentLevel();
     RoomTheme theme = RoomTheme::LabDark;
-    if (level.theme == LevelTheme::Courtyard) {
+    if (level.theme == LevelTheme::City) {
+        theme = RoomTheme::CityStreet;
+    } else if (level.theme == LevelTheme::Courtyard) {
         theme = RoomTheme::CourtyardSun;
     } else if (level.theme == LevelTheme::Marsh) {
         theme = RoomTheme::MarshWild;
@@ -236,7 +239,7 @@ void Game::chooseLevel(int index) {
     applyLevelScene();
     reset();   // 选关立即以该关起点重开本局（不需要先通关）
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "进入 %s", levelName());
+    std::snprintf(buf, sizeof(buf), "进入 %s · %s难度", levelName(), currentLevel().difficulty);
     setBanner(buf, 3.0f);
 }
 
@@ -1873,14 +1876,26 @@ void Game::setNotice(const char* text, float seconds) {
     mNoticeTimer = seconds;
 }
 
+// V1.10.8：按当前关卡的难度倍率缩放波次数据。第一关（简单）整体压低刷怪总数、
+// 放慢批间隔、减少同时进攻数并放宽限时；其余关卡倍率全为 1，行为与旧版完全一致。
+RoomNode Game::scaledNode(int index) const {
+    const auto& nodes = roomNodes();
+    RoomNode node;
+    if (nodes.empty()) return node;
+    node = nodes[static_cast<size_t>(std::clamp(index, 0, static_cast<int>(nodes.size()) - 1))];
+    const LevelDef& level = currentLevel();
+    node.budget = std::max(1, static_cast<int>(std::lround(static_cast<float>(node.budget) * level.budgetMul)));
+    node.gap = std::max(0.15f, node.gap * level.gapMul);
+    node.atk = std::max(1, static_cast<int>(std::lround(static_cast<float>(node.atk) * level.atkMul)));
+    node.duration = std::max(5.0f, node.duration * level.timeMul);
+    return node;
+}
+
 // GDD v0.9 §1.3：按编成权重把 budget 铺成一条"出怪序列"，再按批取用
-void Game::buildSpawnPlan() {
+void Game::buildSpawnPlan(const RoomNode& node) {
     mSpawnPlan.clear();
     mSpawnPlanIndex = 0;
     mSpawnSide = 0;
-    const auto& nodes = roomNodes();
-    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return;
-    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
 
     int weightSum = 0;
     for (const SpawnEntry& s : node.mix) weightSum += std::max(s.count, 0);
@@ -1927,7 +1942,9 @@ void Game::buildSpawnPlan() {
 void Game::startRoom(int index) {
     const auto& nodes = roomNodes();
     mRoomIndex = std::clamp(index, 0, static_cast<int>(nodes.size()) - 1);
-    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    // V1.10.8：按当前关卡难度缩放后的波次副本（预算 / 批间隔 / 同时进攻数 / 限时）
+    const RoomNode node = scaledNode(mRoomIndex);
+    mNodeScaled = node;
     const bool zoneChanged = (node.zone != mZone);
     mZone = node.zone;
     (void)zoneChanged;
@@ -1973,7 +1990,7 @@ void Game::startRoom(int index) {
     mPlayer.hp = mPlayer.maxHp;
     mPlayer.shield = mMods.shieldMax;
 
-    buildSpawnPlan();
+    buildSpawnPlan(node);
     // V1.7：额外精英占用编成最前面的名额（总数 / 预算不变，精英占比随波次上升）
     for (int i = 0; i < extraElites && i < static_cast<int>(mSpawnPlan.size()); ++i) {
         mSpawnPlan[static_cast<size_t>(i)] = EnemyType::Elite;
@@ -1986,9 +2003,11 @@ void Game::startRoom(int index) {
     // 波次边界：按新节点的同屏数评估一次降级（刚进节点通常回开描边/阴影）
     evaluatePerformance();
 
-    char buf[160];
-    std::snprintf(buf, sizeof(buf), "第 %d/%d 波 · %s（%s）· 限时 %d 秒", mRoomIndex + 1, roomNodeCount(), node.name,
-                  zoneDef(mZone).name, static_cast<int>(mWaveLimit));
+    char buf[220];
+    // V1.10.8：波次横幅带上章名 + 难度，进关第一眼就能看清自己在哪一关、什么难度
+    std::snprintf(buf, sizeof(buf), "%s · %s难度 · 第 %d/%d 波 · %s · 限时 %d 秒", levelName(),
+                  currentLevel().difficulty, mRoomIndex + 1, roomNodeCount(), node.name,
+                  static_cast<int>(mWaveLimit));
     setBanner(buf, mParams.spawnBannerTime);
 }
 
@@ -2018,7 +2037,10 @@ glm::vec3 Game::sampleSpawnPoint(EnemyType type) const {
         } else {
             p = glm::vec3(randomRange(-hw * 0.82f, hw * 0.82f), 0.0f, randomRange(-hd * 0.82f, hd * 0.82f));
         }
+        const glm::vec3 raw = p;
         mRoom.resolveCircle(p, 0.45f);
+        // V1.10.8：采样点被碰撞体推开说明落到楼体 / 车 / 灯柱里了，换一个点重采（不把怪刷进墙里）
+        if (glm::length(p - raw) > 0.05f) continue;
         p.y = 0.0f;
 
         const float dx = p.x - mPlayer.pos.x;
@@ -2063,9 +2085,8 @@ void Game::spawnPendingBoss() {
 
 void Game::spawnBatch(bool wholeBatch) {
     if (!mSpawningEnabled) return;
-    const auto& nodes = roomNodes();
-    if (mRoomIndex < 0 || mRoomIndex >= static_cast<int>(nodes.size())) return;
-    const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+    // V1.10.8：批次 / 间隔 / 预算都读按关卡难度缩放后的副本
+    const RoomNode& node = mNodeScaled;
     if (mSpawnBudget <= 0) return;
 
     // 当前批还没刷完：接着刷（V1.4.3：一批怪分摊到多帧，避免一帧内建一堆敌人/拖慢 AI）
