@@ -35,6 +35,10 @@ struct HudLayout {
     LayRect itemGrid;
     LayRect hint;
     LayRect fps;
+    // V1.10.6：右上角「醒目状态组」= 货币 + 本波剩余时间（大字号，靠右上角不挡准心）
+    LayRect statusCluster;
+    LayRect currencyPill;
+    LayRect timerPill;
 };
 
 inline HudLayout computeHudLayout(float sw, float sh) {
@@ -65,6 +69,14 @@ inline HudLayout computeHudLayout(float sw, float sh) {
 
     l.hint = { 36.0f, 12.0f, std::min(560.0f, sw - 72.0f), 58.0f };
     l.fps = { sw - 36.0f - 300.0f, 12.0f, 300.0f, 56.0f };
+
+    // 状态组贴在右上角：渲染模式 / FPS 两行之下，与底部武器栏、左下道具格都不相交
+    const float pillW = 172.0f;
+    const float pillX = sw - margin - pillW;
+    const float pillTop = l.hint.y + l.hint.h + 8.0f;   // 操作提示行之下
+    l.currencyPill = { pillX, pillTop, pillW, 46.0f };
+    l.timerPill = { pillX, l.currencyPill.bottom() + gap, pillW, 66.0f };
+    l.statusCluster = { pillX, pillTop, pillW, l.timerPill.bottom() - pillTop };
     return l;
 }
 

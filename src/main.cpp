@@ -17,6 +17,7 @@ void printUsage() {
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-map <目录>     导出第三关雾沼湿地的俯视 / 地面 / 木桥跑图截图\n"
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
+        "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"
         "  --width/--height      窗口尺寸（默认 1280x720）\n"
         "  --panel               启动时打开参数面板\n"
@@ -31,6 +32,7 @@ int main(int argc, char** argv) {
     bool screenshotMode = false;
     bool mapShotMode = false;
     bool volleyShotMode = false;
+    bool shopShotMode = false;
     bool panelOpen = false;
     bool noShadows = false;
     bool safeRender = false;
@@ -54,6 +56,9 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-volley" && i + 1 < argc) {
             volleyShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-shop" && i + 1 < argc) {
+            shopShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-res" && i + 1 < argc) {
             const char* spec = argv[++i];
@@ -94,15 +99,20 @@ int main(int argc, char** argv) {
     app.params().safeRender = safeRender;
     app.setGlInfoOnly(glInfo);
 
-    if (screenshotMode || mapShotMode || volleyShotMode) {
-        if (!app.init(640, 360, "kese v0 capture", true)) return 2;
+    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode) {
+        // 商店截图要把 UI 合成进图，窗口必须等于截图分辨率（其它模式用 640×360 离屏即可）
+        const int capW = shopShotMode ? shotWidth : 640;
+        const int capH = shopShotMode ? shotHeight : 360;
+        if (!app.init(capW, capH, "kese v0 capture", true)) return 2;
         if (app.glInfoOnly()) {
             app.shutdown();
             return 0;
         }
         if (noShadows) app.params().shadows = false;
         bool ok = true;
-        if (volleyShotMode) {
+        if (shopShotMode) {
+            ok = app.exportShopShots(shotDir, shotWidth, shotHeight);
+        } else if (volleyShotMode) {
             ok = app.exportVolleyShots(shotDir, shotWidth, shotHeight);
         } else if (mapShotMode) {
             ok = app.exportMapShots(shotDir, shotWidth, shotHeight);
@@ -127,7 +137,7 @@ int main(int argc, char** argv) {
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
 
-    kese::logInfo("V1.10.5 循环启动完成：开局选关（废弃实验区 / 阳光庭院 / 雾沼湿地）/ 攻击范围圈 / 28 件道具 / 品质四档（白紫金红）/ 10 波 / 波末结算→属性→商店");
+    kese::logInfo("V1.10.6 循环启动完成：开局选关（废弃实验区 / 阳光庭院 / 雾沼湿地）/ 商店货架锁定 / 右上角货币与倒计时 / 28 件道具 / 品质四档（白紫金红）/ 10 波 / 波末结算→属性→商店");
 
     int code = 0;
     if (stabilitySeconds > 0.0f) {

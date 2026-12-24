@@ -321,6 +321,9 @@ public:
     bool buyShopItem(int index);
     bool rerollShop();
     void continueAfterShop();
+    // V1.10.6：货架锁定——锁住的卡片跨回合保留、不被刷新覆盖，买走 / 手动解锁后释放
+    bool toggleShopLock(int index);
+    int shopLockedCount() const;
 
     // —— 武器获取（V1.5：暂存区已删除，直接入槽 / 升阶 / 满槽替换）——
     AcquireResult acquireWeapon(WeaponId id, int tier = 0);
@@ -575,6 +578,9 @@ private:
     void openShop();
     void finalizePurchase(int index);
     void buildShopItems();
+    // V1.10.6：锁定卡是否还买得到 / 跨回合后重算武器的装备动作
+    bool shopItemBuyable(const ShopItem& it) const;
+    void refreshShopItemAction(ShopItem& it) const;
     void finishCurrentCard();
     int shopNodesPassed() const;
     int weaponRefundValue(int weaponId, int tier) const;
@@ -664,6 +670,9 @@ private:
     // 商店
     bool mShopOpen = false;
     ShopItem mShopItems[4];
+    // V1.10.6：锁定卡快照（mShopLocked[i] = 第 i 格是否锁定；mShopRestore[i] = 锁定时冻结的卡片）
+    bool mShopLocked[4] = {false, false, false, false};
+    ShopItem mShopRestore[4];
     int mShopRerolls = 0;
     int mShopRerollPrice = 0;
     int mShopFreeRerolls = 0;   // 本次进店剩余免费刷新次数
@@ -681,6 +690,7 @@ private:
         bool fromShop = false;  // 商店购买触发：取消时退款并恢复货架
         int shopIndex = -1;
         int shopPrice = 0;
+        bool shopLocked = false;   // V1.10.6：取消替换时把锁定状态一并还原
     } mPendingWeapon;
     bool mReplaceOpen = false;
     std::string mNoticeText;         // V1.4.4：操作提示（货币不足 / 武器槽已满）

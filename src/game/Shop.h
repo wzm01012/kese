@@ -89,6 +89,7 @@ struct ShopItem {
     int price = 0;
     int rarity = 1;
     bool sold = false;
+    bool locked = false;   // V1.10.6：玩家锁定 → 跨回合保留在货架上（价格冻结）
     int action = 0;        // 武器：0 装填空槽 / 1 升阶 / 2 需选替换
     int targetSlot = -1;   // 武器：升阶所在槽
     std::string name;

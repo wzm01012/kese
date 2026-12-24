@@ -49,6 +49,8 @@ public:
     bool exportMapShots(const std::string& outDir, int width, int height);
     // V1.10.4：弹幕可见性验证——固定机位 + 固定步长，同一场景渲染「有弹幕 / 无弹幕」两张图做像素差分
     bool exportVolleyShots(const std::string& outDir, int width, int height);
+    // V1.10.6：商店锁定 / 战斗 HUD 交付截图（场景 + ImGui 合成，窗口必须等于截图分辨率）
+    bool exportShopShots(const std::string& outDir, int width, int height);
     bool dumpDebugTextures(const std::string& outDir);
     void rebuildRoomIfNeeded();
 

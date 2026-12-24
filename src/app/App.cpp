@@ -718,6 +718,7 @@ int App::runDemo() {
             if (mUi.levelChoice() >= 0) mGame->chooseLevel(mUi.levelChoice());
             if (mUi.cardReroll()) mGame->rerollCards();
             if (mUi.shopBuy() >= 0) mGame->buyShopItem(mUi.shopBuy());
+            if (mUi.shopLock() >= 0) mGame->toggleShopLock(mUi.shopLock());
             if (mUi.shopReroll()) mGame->rerollShop();
             if (mUi.shopContinue()) mGame->continueAfterShop();
             if (mUi.settleContinue()) mGame->continueAfterSettle();

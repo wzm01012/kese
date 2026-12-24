@@ -168,6 +168,11 @@ void Game::reset() {
     mShopFreeRerolls = 0;
     mShopNextRoom = -1;
     mShopNextIsBoss = false;
+    // V1.10.6：新开一局清空货架锁定
+    for (int i = 0; i < 4; ++i) {
+        mShopLocked[i] = false;
+        mShopRestore[i] = ShopItem{};
+    }
     mPendingWeapon = PendingWeapon{};
     mReplaceOpen = false;
     mNoticeText.clear();
@@ -2267,13 +2272,44 @@ void Game::buildShopItems() {
 
     for (int i = 0; i < 4; ++i) mShopItems[i] = ShopItem{};
 
+    // V1.10.6：锁定卡先还原（价格冻结在锁定那一刻），锁着的格子不参与本次抽取
+    std::vector<int> lockedWeaponIds;
+    std::vector<const CardDef*> lockedDefs;
+    for (int i = 0; i < 4; ++i) {
+        if (!mShopLocked[i]) continue;
+        ShopItem& held = mShopRestore[i];
+        // 已不可能再买（武器满阶 / 道具满层 / 机制已拥有）→ 自动解锁，这一格重新上货
+        if (!shopItemBuyable(held)) {
+            mShopLocked[i] = false;
+            held = ShopItem{};
+            continue;
+        }
+        refreshShopItemAction(held);
+        held.sold = false;
+        held.locked = true;
+        mShopItems[i] = held;
+        if (held.kind == ShopItemKind::Weapon) lockedWeaponIds.push_back(held.weaponId);
+        else if (held.def) lockedDefs.push_back(held.def);
+    }
+
     std::vector<CardChoice> weaponPool = buildWeaponCards();
+    // 锁定卡已占住货源：同一种武器 / 同一张道具不再重复上架（避免同屏两张同名卡）
+    weaponPool.erase(std::remove_if(weaponPool.begin(), weaponPool.end(),
+                                    [&](const CardChoice& c) {
+                                        return std::find(lockedWeaponIds.begin(), lockedWeaponIds.end(),
+                                                         c.weaponId) != lockedWeaponIds.end();
+                                    }),
+                     weaponPool.end());
+    auto isLockedDef = [&](const CardDef* d) {
+        return std::find(lockedDefs.begin(), lockedDefs.end(), d) != lockedDefs.end();
+    };
     // 道具池：层数未满的可叠加道具（V1.10.4 四档品质）
     std::vector<const CardDef*> itemPool[kQualityCount];
     for (const CardDef& d : passiveItems()) {
         const int idx = itemIndex(d);
         const int stack = (idx >= 0 && idx < static_cast<int>(mItemStacks.size())) ? mItemStacks[static_cast<size_t>(idx)] : 0;
         if (stack >= d.stackMax) continue;   // 满层不再进池（GDD v0.8 §4.3）
+        if (isLockedDef(&d)) continue;
         itemPool[clampQuality(d.rarity) - 1].push_back(&d);
     }
     // 机制卡：唯一，已获得的不再出现
@@ -2281,7 +2317,7 @@ void Game::buildShopItems() {
     for (const CardDef& d : mechCards()) {
         const bool owned = std::any_of(mOwnedMech.begin(), mOwnedMech.end(),
                                        [&](const std::string& id) { return id == d.id; });
-        if (!owned) mechPool.push_back(&d);
+        if (!owned && !isLockedDef(&d)) mechPool.push_back(&d);
     }
 
     auto takeIndex = [&](std::vector<const CardDef*>& pool) -> const CardDef* {
@@ -2322,6 +2358,7 @@ void Game::buildShopItems() {
     };
 
     for (int i = 0; i < t.shopItemCount; ++i) {
+        if (mShopLocked[i]) continue;   // V1.10.6：锁定格保留原货，不重新抽取
         ShopItem& it = mShopItems[i];
 
         // 货架构成（GDD v0.8 §4.5）：道具 50 / 武器 24 / 机制 8 / 消耗 18
@@ -2406,6 +2443,7 @@ bool Game::buyShopItem(int index) {
 
     if (it.kind == ShopItemKind::Weapon) {
         // V1.5：武器不再进暂存区，直接装备 / 同名升阶 / 满槽替换（替换时可选出售旧枪）
+        const bool wasLocked = it.locked;   // finalizePurchase 会清锁，先记下来给「取消替换」还原
         const AcquireResult r = acquireWeapon(static_cast<WeaponId>(it.weaponId), it.tier);
         if (r == AcquireResult::Invalid || r == AcquireResult::MaxTier) {
             setNotice(r == AcquireResult::MaxTier ? "该武器已满级（T4 传说），无法再升阶" : "该武器不可用");
@@ -2413,10 +2451,11 @@ bool Game::buyShopItem(int index) {
         }
         finalizePurchase(index);
         if (r == AcquireResult::NeedsReplace) {
-            // 记录来源，取消替换时退款并恢复货架
+            // 记录来源，取消替换时退款并恢复货架（含锁定状态）
             mPendingWeapon.fromShop = true;
             mPendingWeapon.shopIndex = index;
             mPendingWeapon.shopPrice = it.price;
+            mPendingWeapon.shopLocked = wasLocked;
             it.sold = true;   // 货架已售出（取消时 confirmReplace 会恢复）
             setNotice("武器槽已满：确认替换（1 出售旧枪 / 2 不出售 / 0 取消）", 3.0f);
         }
@@ -2443,11 +2482,104 @@ void Game::finalizePurchase(int index) {
     ShopItem& it = mShopItems[index];
     mCurrency = std::max(0, mCurrency - it.price);
     it.sold = true;
+    // V1.10.6：买走即解锁——本店显示「已售罄」，下次进店这一格重新上货（不会留下空槽）
+    it.locked = false;
+    mShopLocked[index] = false;
+    mShopRestore[index] = ShopItem{};
     if (mAudio) mAudio->play(Sfx::Switch, 0.6f);
+}
+
+// —— V1.10.6：货架锁定 ——
+// 规则：锁住的卡片跨回合留在原格（价格冻结在锁定那一刻），不进刷新池；
+// 玩家继续点同一格的锁图标 → 解锁；买走 → 自动解锁；货架只有 4 格，所以上限就是 4 件。
+bool Game::toggleShopLock(int index) {
+    if (!mShopOpen || index < 0 || index >= 4) return false;
+    ShopItem& it = mShopItems[index];
+    if (it.sold) {
+        setNotice("已售罄的卡片不能锁定");
+        return false;
+    }
+    char buf[192];
+    if (it.locked) {
+        it.locked = false;
+        mShopLocked[index] = false;
+        mShopRestore[index] = ShopItem{};
+        std::snprintf(buf, sizeof(buf), "已解锁：%s（下次刷新 / 进店会被换掉）", it.name.c_str());
+        setNotice(buf);
+    } else {
+        if (shopLockedCount() >= 4) {
+            setNotice("货架最多同时锁定 4 件");
+            return false;
+        }
+        it.locked = true;
+        mShopLocked[index] = true;
+        mShopRestore[index] = it;
+        mShopRestore[index].sold = false;
+        std::snprintf(buf, sizeof(buf), "已锁定：%s（%d 货币）· 之后每回合都留在货架，价格不变", it.name.c_str(),
+                      it.price);
+        setNotice(buf, 2.6f);
+    }
+    if (mAudio) mAudio->play(Sfx::Switch, 0.55f);
+    return true;
+}
+
+int Game::shopLockedCount() const {
+    int n = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (mShopLocked[i]) ++n;
+    }
+    return n;
+}
+
+// 锁定卡是否还值得留（买不到就别锁着占格）
+bool Game::shopItemBuyable(const ShopItem& it) const {
+    switch (it.kind) {
+        case ShopItemKind::Weapon: {
+            for (int s = 0; s < kMaxSlots; ++s) {
+                const WeaponSlot& slot = mWeapons.slots[s];
+                if (!slot.occupied() || slot.weaponId != it.weaponId) continue;
+                return slot.tier < kMaxTier - 1;   // 同名武器已满阶：再买也升不动
+            }
+            return true;
+        }
+        case ShopItemKind::Item: {
+            if (!it.def) return false;
+            const int idx = itemIndex(*it.def);
+            if (idx < 0 || idx >= static_cast<int>(mItemStacks.size())) return false;
+            return mItemStacks[static_cast<size_t>(idx)] < it.def->stackMax;
+        }
+        case ShopItemKind::Mech: {
+            if (!it.def) return false;
+            return std::none_of(mOwnedMech.begin(), mOwnedMech.end(),
+                                [&](const std::string& id) { return id == it.def->id; });
+        }
+        case ShopItemKind::Supply:
+            return true;
+    }
+    return true;
+}
+
+// 跨回合后玩家的槽位 / 阶数会变，锁定武器的「升阶 / 装空槽」提示要重算
+void Game::refreshShopItemAction(ShopItem& it) const {
+    if (it.kind != ShopItemKind::Weapon) return;
+    int ownedSlot = -1;
+    for (int s = 0; s < kMaxSlots; ++s) {
+        if (mWeapons.slots[s].occupied() && mWeapons.slots[s].weaponId == it.weaponId) {
+            ownedSlot = s;
+            break;
+        }
+    }
+    it.action = ownedSlot >= 0 ? 1 : 0;
+    it.targetSlot = ownedSlot;
 }
 
 bool Game::rerollShop() {
     if (!mShopOpen) return false;
+    // V1.10.6：4 格全锁时刷新没有任何可换的格子，直接拒绝且不扣钱
+    if (shopLockedCount() >= 4) {
+        setNotice("4 格全部锁定：先解锁再刷新（本次不扣钱）");
+        return false;
+    }
     if (mShopFreeRerolls > 0) {
         --mShopFreeRerolls;   // 免费刷新：不扣钱
     } else {
@@ -2557,6 +2689,11 @@ void Game::confirmReplace(int choice) {
             ShopItem& it = mShopItems[pending.shopIndex];
             it.sold = false;
             mCurrency += pending.shopPrice;
+            // V1.10.6：购买时清了锁，取消替换要把锁定状态一并还原
+            it.locked = pending.shopLocked;
+            mShopLocked[pending.shopIndex] = pending.shopLocked;
+            mShopRestore[pending.shopIndex] = pending.shopLocked ? it : ShopItem{};
+            if (pending.shopLocked) mShopRestore[pending.shopIndex].sold = false;
             setNotice("已取消替换：购买取消，货币已退回");
         }
         return;
@@ -2581,6 +2718,9 @@ void Game::debugForceShopWeapon(int index, WeaponId id, int tier) {
     const int t = std::clamp(tier, 0, kMaxTier - 1);
     ShopItem& it = mShopItems[index];
     it = ShopItem{};
+    // 强制改货：这一格的锁定一并解除（否则下次刷新会把测试用卡还原回去）
+    mShopLocked[index] = false;
+    mShopRestore[index] = ShopItem{};
     it.kind = ShopItemKind::Weapon;
     it.weaponId = static_cast<int>(id);
     it.tier = t;

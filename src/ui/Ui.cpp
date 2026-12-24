@@ -49,6 +49,49 @@ void qualityPips(ImDrawList* dl, const ImVec2& pos, int rarity, float pipW = 5.0
     }
 }
 
+// V1.10.6：锁图标（纯矢量绘制，不依赖字体字形）。
+// 已锁 = 锁梁闭合、锁体实心；未锁 = 锁梁向右上摆开、锁体空心——两态形状 + 颜色都不同。
+void drawLockGlyph(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool locked, ImU32 col, ImU32 cut) {
+    const float s = std::min(b.x - a.x, b.y - a.y);
+    const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+    const float bodyW = s * 0.58f;
+    const float bodyH = s * 0.40f;
+    const ImVec2 bodyMin(c.x - bodyW * 0.5f, c.y + s * 0.5f - bodyH);
+    const ImVec2 bodyMax(c.x + bodyW * 0.5f, c.y + s * 0.5f);
+    const float thick = std::max(1.6f, s * 0.085f);
+    const float r = s * 0.165f;
+    const float legH = s * 0.26f;
+    const float pivotX = bodyMin.x + bodyW * 0.28f;
+    const float ang = locked ? 0.0f : -0.52f;   // 未锁：锁梁整体外摆
+    const float ca = std::cos(ang);
+    const float sa = std::sin(ang);
+    auto pt = [&](float lx, float ly) {
+        return ImVec2(pivotX + lx * ca - ly * sa, bodyMin.y + lx * sa + ly * ca);
+    };
+
+    // 锁梁：左腿 → 上半圆 → 右腿（未锁时右腿短一截，悬在锁体之外）
+    dl->PathLineTo(pt(0.0f, 0.0f));
+    dl->PathLineTo(pt(0.0f, -legH));
+    const int kArc = 10;
+    for (int i = 1; i <= kArc; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kArc);
+        const float rad = 3.14159265f * t;
+        dl->PathLineTo(pt(r - r * std::cos(rad), -legH - r * std::sin(rad)));
+    }
+    dl->PathLineTo(pt(2.0f * r, locked ? 0.0f : -legH + s * 0.10f));
+    dl->PathStroke(col, 0, thick);
+
+    if (locked) {
+        dl->AddRectFilled(bodyMin, bodyMax, col, s * 0.10f);
+        dl->AddCircleFilled(ImVec2(c.x, bodyMin.y + bodyH * 0.42f), s * 0.055f, cut, 10);
+        dl->AddRectFilled(ImVec2(c.x - s * 0.022f, bodyMin.y + bodyH * 0.42f),
+                          ImVec2(c.x + s * 0.022f, bodyMin.y + bodyH * 0.72f), cut, 1.0f);
+    } else {
+        dl->AddRect(bodyMin, bodyMax, col, s * 0.10f, 0, thick * 0.85f);
+        dl->AddCircleFilled(ImVec2(c.x, bodyMin.y + bodyH * 0.42f), s * 0.05f, col, 10);
+    }
+}
+
 // 道具 id → passiveItems() 下标（商店卡片用）
 int itemIconIndex(const CardDef* def) {
     if (!def) return -1;
@@ -201,7 +244,8 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         if (game.noticeTimer() > 0.0f && game.noticeText()[0] != '\0') {
             const int alpha = static_cast<int>(240.0f * std::min(1.0f, game.noticeTimer() * 2.0f));
             const ImVec2 nsz = ImGui::CalcTextSize(game.noticeText());
-            const float ny = screen.y * 0.14f;
+            // V1.10.6：下移到 0.185h——原来 0.14h 会压住第二行的 WASD 操作提示（720p 下重叠 3px + 提示框）
+            const float ny = screen.y * 0.185f;
             dl->AddRectFilled(ImVec2(center.x - nsz.x * 0.5f - 16.0f, ny - 9.0f),
                               ImVec2(center.x + nsz.x * 0.5f + 16.0f, ny + nsz.y + 9.0f),
                               IM_COL32(26, 16, 10, static_cast<int>(alpha * 0.78f)), 4.0f);
@@ -333,15 +377,13 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         textWithShadow(dl, ImVec2(pos.x - 62.0f, pos.y - 5.0f), IM_COL32(150, 225, 250, 245), buf);
         std::snprintf(buf, sizeof(buf), "%.0f / %.0f", game.xp(), game.xpNeed());
         textWithShadow(dl, ImVec2(pos.x + barW + 12.0f, pos.y - 5.0f), IM_COL32(200, 215, 228, 220), buf);
-        // 槽位解锁提示：下一条槽在 LV4/7/10/13
-        std::snprintf(buf, sizeof(buf), "货币 %d", game.currency());
-        textWithShadow(dl, ImVec2(pos.x + barW + 12.0f, pos.y + 14.0f), IM_COL32(255, 214, 120, 240), buf);
+        // V1.10.6：货币挪到右上角大胶囊（见下方状态组），这里只留武器槽占用
         std::snprintf(buf, sizeof(buf), "武器槽 %d / %d", game.weapons().equipped, kMaxSlots);
         textWithShadow(dl, ImVec2(pos.x + barW - ImGui::CalcTextSize(buf).x, pos.y - 24.0f),
                        IM_COL32(185, 198, 212, 215), buf);
     }
 
-    // —— 波次 / 倒计时（V1.6：一关 10 回合，Brotato 节奏）——
+    // —— 波次标题 + 本波信息（V1.10.6：倒计时独立成大胶囊，见右上角状态组）——
     {
         char buf[224];
         if (game.waveEliteCount() > 0) {
@@ -353,28 +395,84 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         }
         textCentered(dl, ImVec2(center.x, 24.0f), IM_COL32(235, 240, 245, 245), buf);
 
-        const float left = std::max(game.waveTimeLeft(), 0.0f);
         const float limit = std::max(game.waveTimeLimit(), 1.0f);
-        const bool urgent = left <= 8.0f && !game.waveOvertime();
-        const ImU32 timeColor = game.waveOvertime() ? IM_COL32(255, 170, 90, 245)
-                                                    : (urgent ? IM_COL32(240, 96, 84, 245) : IM_COL32(196, 210, 226, 230));
-        const int leftSec = static_cast<int>(std::ceil(left));
         const int alive = game.enemiesAlive();
+        const int limitSec = static_cast<int>(limit);
         if (game.wavePhase() != 0) {
             std::snprintf(buf, sizeof(buf), "波次结束 · 击杀 %d · 经验 +%d · 货币 +%d", game.waveKills(),
                           game.waveXpEarned(), game.waveGoldEarned());
         } else if (game.waveOvertime()) {
             std::snprintf(buf, sizeof(buf), "加时 · 击败精英/首领后结算 · 同屏 %d", alive);
         } else if (game.pendingLevelUps() > 0) {
-            std::snprintf(buf, sizeof(buf), "剩余 %02d:%02d / 限时 %02d:%02d · 击杀 %d · 同屏 %d/%d · 待升级 ×%d",
-                          leftSec / 60, leftSec % 60, static_cast<int>(limit) / 60, static_cast<int>(limit) % 60,
-                          game.waveKills(), alive, game.spawnCap(), game.pendingLevelUps());
+            std::snprintf(buf, sizeof(buf), "击杀 %d · 同屏 %d/%d · 限时 %02d:%02d · 待升级 ×%d", game.waveKills(), alive,
+                          game.spawnCap(), limitSec / 60, limitSec % 60, game.pendingLevelUps());
         } else {
-            std::snprintf(buf, sizeof(buf), "剩余 %02d:%02d / 限时 %02d:%02d · 击杀 %d · 同屏 %d/%d", leftSec / 60,
-                          leftSec % 60, static_cast<int>(limit) / 60, static_cast<int>(limit) % 60, game.waveKills(),
-                          alive, game.spawnCap());
+            std::snprintf(buf, sizeof(buf), "击杀 %d · 同屏 %d/%d · 限时 %02d:%02d", game.waveKills(), alive,
+                          game.spawnCap(), limitSec / 60, limitSec % 60);
         }
-        textCentered(dl, ImVec2(center.x, 44.0f), timeColor, buf);
+        textCentered(dl, ImVec2(center.x, 44.0f), IM_COL32(196, 210, 226, 230), buf);
+    }
+
+    // —— V1.10.6：右上角醒目状态组（货币数量 / 本波剩余时间）——
+    // 大字号 + 深色胶囊 + 金币 / 进度条，贴右上角，不压准心也不和左下道具格打架。
+    {
+        // 货币
+        const ImVec2 ca(lay.currencyPill.x, lay.currencyPill.y);
+        const ImVec2 cb(lay.currencyPill.right(), lay.currencyPill.bottom());
+        dl->AddRectFilled(ca, cb, IM_COL32(30, 24, 12, 236), 7.0f);
+        dl->AddRect(ca, cb, IM_COL32(255, 200, 92, 230), 7.0f, 0, 2.0f);
+        const ImVec2 coin(ca.x + 24.0f, (ca.y + cb.y) * 0.5f);
+        dl->AddCircleFilled(coin, 12.0f, IM_COL32(255, 202, 92, 250), 22);
+        dl->AddCircle(coin, 12.0f, IM_COL32(132, 88, 22, 240), 22, 2.0f);
+        dl->AddCircle(coin, 7.0f, IM_COL32(132, 88, 22, 190), 18, 1.6f);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.70f, ImVec2(ca.x + 44.0f, ca.y + 3.0f),
+                    IM_COL32(214, 178, 112, 235), "货币");
+        char gold[32];
+        std::snprintf(gold, sizeof(gold), "%d", game.currency());
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.70f, ImVec2(ca.x + 43.0f, ca.y + 13.0f),
+                    IM_COL32(255, 228, 142, 255), gold);
+
+        // 本波剩余时间
+        const ImVec2 ta(lay.timerPill.x, lay.timerPill.y);
+        const ImVec2 tb(lay.timerPill.right(), lay.timerPill.bottom());
+        const float left = std::max(game.waveTimeLeft(), 0.0f);
+        const bool overtime = game.waveOvertime();
+        const bool urgent = left <= 8.0f && !overtime && game.wavePhase() == 0;
+        // 最后 8 秒红色呼吸（纯视觉，不影响判定）
+        const float pulse = 0.55f + 0.45f * static_cast<float>(std::sin(ImGui::GetTime() * 7.0));
+        const int redA = urgent ? static_cast<int>(170.0f + 85.0f * pulse) : 0;
+        const ImU32 timerEdge = overtime ? IM_COL32(255, 170, 90, 235)
+                                         : (urgent ? IM_COL32(255, 92, 80, redA) : IM_COL32(120, 178, 232, 215));
+        const ImU32 timerFill = overtime ? IM_COL32(52, 32, 16, 236)
+                                         : (urgent ? IM_COL32(54, 18, 16, 238) : IM_COL32(14, 20, 28, 236));
+        dl->AddRectFilled(ta, tb, timerFill, 7.0f);
+        dl->AddRect(ta, tb, timerEdge, 7.0f, 0, urgent ? 3.0f : 2.0f);
+
+        const char* label = overtime ? "加时 · 击败首领" : "本波剩余";
+        const ImU32 labelCol = overtime ? IM_COL32(255, 196, 130, 240)
+                                        : (urgent ? IM_COL32(255, 172, 160, 245) : IM_COL32(160, 196, 228, 235));
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.68f, ImVec2(ta.x + 10.0f, ta.y + 4.0f), labelCol,
+                    label);
+
+        char clock[32];
+        const int leftSec = static_cast<int>(std::ceil(left));
+        std::snprintf(clock, sizeof(clock), "%02d:%02d", leftSec / 60, leftSec % 60);
+        const ImU32 clockCol = overtime ? IM_COL32(255, 178, 96, 255)
+                                        : (urgent ? IM_COL32(255, 96, 84, 255) : IM_COL32(238, 246, 252, 255));
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.95f, ImVec2(ta.x + 11.0f, ta.y + 15.0f), clockCol,
+                    clock);
+
+        // 本波进度条（剩余 / 限时）
+        const float ratio = std::clamp(left / std::max(game.waveTimeLimit(), 1.0f), 0.0f, 1.0f);
+        const ImVec2 pA(ta.x + 10.0f, tb.y - 9.0f);
+        const ImVec2 pB(tb.x - 10.0f, tb.y - 5.0f);
+        dl->AddRectFilled(pA, pB, IM_COL32(28, 32, 40, 230), 2.0f);
+        if (ratio > 0.001f) {
+            dl->AddRectFilled(pA, ImVec2(pA.x + (pB.x - pA.x) * ratio, pB.y),
+                              overtime ? IM_COL32(255, 170, 90, 240)
+                                       : (urgent ? IM_COL32(255, 92, 80, 240) : IM_COL32(120, 205, 245, 235)),
+                              2.0f);
+        }
     }
 
     // —— 关卡 / 攻击距离（V1.8：关卡可自选，攻击范围有圈）——
@@ -768,6 +866,7 @@ void Ui::clearOverlayRequests() {
     mCardChoice = -1;
     mCardReroll = false;
     mShopBuy = -1;
+    mShopLock = -1;
     mShopReroll = false;
     mShopContinue = false;
     mSettleContinue = false;
@@ -953,11 +1052,17 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
     const float x0 = left + std::max(0.0f, (usableW - totalW) * 0.5f);
     const float y0 = screen.y * 0.5f - cardH * 0.5f - 20.0f;
 
-    char title[160];
-    std::snprintf(title, sizeof(title),
-                  "补给站 · 货币 %d · 武器槽 %d/%d    1-4 购买 · R 刷新（%d）· 空格 继续", game.currency(),
-                  game.weapons().equipped, kMaxSlots, game.shopRerollPrice());
-    textCentered(dl, ImVec2(x0 + totalW * 0.5f, y0 - 40.0f), IM_COL32(240, 246, 252, 250), title);
+    // 标题拆两行：小窗口（1024 宽）下单行长标题会顶出屏幕
+    char title[192];
+    std::snprintf(title, sizeof(title), "补给站 · 货币 %d · 武器槽 %d/%d · 已锁 %d/4", game.currency(),
+                  game.weapons().equipped, kMaxSlots, game.shopLockedCount());
+    textCentered(dl, ImVec2(x0 + totalW * 0.5f, y0 - 56.0f), IM_COL32(240, 246, 252, 250), title);
+    {
+        char sub[192];
+        std::snprintf(sub, sizeof(sub), "1-4 购买 · 点卡片右下角锁图标保留到后续回合 · R 刷新（%d）· 空格 继续",
+                      game.shopRerollPrice());
+        textCentered(dl, ImVec2(x0 + totalW * 0.5f, y0 - 34.0f), IM_COL32(186, 200, 216, 235), sub);
+    }
 
     const ShopItem* items = game.shopItems();
     for (int i = 0; i < n; ++i) {
@@ -980,10 +1085,17 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
 
         const bool affordable = game.currency() >= it.price;
         const bool canBuy = affordable;
+
+        // V1.10.6：右下角锁定按钮（锁图标）；点按钮 = 锁定 / 解锁，点卡片其余区域 = 购买
+        const ImVec2 lockB(b.x - 10.0f, b.y - 10.0f);
+        const ImVec2 lockA(lockB.x - 34.0f, lockB.y - 34.0f);
         const bool overCard = !it.sold && ImGui::IsMouseHoveringRect(a, b, false);
-        const bool hovered = overCard && canBuy;
-        // 武器满槽时仍可买：购买后弹「替换确认」（1 出售旧枪 / 2 不出售 / 0 取消并退款）
-        if (overCard && ImGui::IsMouseClicked(0)) {
+        const bool overLock = overCard && ImGui::IsMouseHoveringRect(lockA, lockB, false);
+        const bool hovered = overCard && canBuy && !overLock;
+        if (overLock && ImGui::IsMouseClicked(0)) {
+            mShopLock = i;
+        } else if (overCard && ImGui::IsMouseClicked(0)) {
+            // 武器满槽时仍可买：购买后弹「替换确认」（1 出售旧枪 / 2 不出售 / 0 取消并退款）
             if (!affordable) game.setNotice("货币不足：先清理场上的核心再买");
             else mShopBuy = i;
         }
@@ -994,8 +1106,14 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         dl->AddRect(a, b, it.sold ? IM_COL32(70, 74, 80, 180) : accent,
                     6.0f, 0, hovered ? 3.0f : 2.0f);
         if (!it.sold) dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 5.0f), accent, 4.0f);
+        // 锁定态：额外一圈琥珀内描边（品质色仍保留在外框 + 顶部条上，信息不丢）
+        if (it.locked) {
+            dl->AddRect(ImVec2(a.x + 4.0f, a.y + 4.0f), ImVec2(b.x - 4.0f, b.y - 4.0f),
+                        IM_COL32(255, 196, 96, 200), 4.0f, 0, 1.6f);
+        }
 
         // V1.9.0：卡片右上角资产图标（武器 / 道具；没有图标时只显示文字）
+        bool hasAssetIcon = false;
         {
             unsigned int tex = 0;
             if (it.kind == ShopItemKind::Weapon && hasIcon(mWeaponIcons, it.weaponId)) {
@@ -1007,8 +1125,10 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
             if (tex != 0) {
                 const ImVec2 ia(b.x - 56.0f, a.y + 13.0f);
                 dl->AddImage(iconTex(tex), ia, ImVec2(ia.x + 42.0f, ia.y + 42.0f));
+                hasAssetIcon = true;
             }
         }
+        const float textW = hasAssetIcon ? (cardW - 76.0f) : (cardW - 28.0f);
 
         char head[80];
         std::snprintf(head, sizeof(head), "%s · %s", kindName, qualityStyle(quality).name);
@@ -1023,7 +1143,7 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
         }
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.04f, ImVec2(a.x + 14.0f, a.y + 44.0f),
                     it.sold ? IM_COL32(120, 124, 130, 220) : IM_COL32(240, 246, 252, 250), it.name.c_str(),
-                    nullptr, cardW - 28.0f);
+                    nullptr, textW);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.88f, ImVec2(a.x + 14.0f, a.y + 84.0f),
                     IM_COL32(196, 208, 222, 235), it.desc.c_str(), nullptr, cardW - 28.0f);
 
@@ -1040,7 +1160,44 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
 
         char key[16];
         std::snprintf(key, sizeof(key), "[%d]", i + 1);
-        dl->AddText(ImVec2(b.x - 40.0f, b.y - 34.0f), IM_COL32(160, 172, 186, 220), key);
+        // 快捷键号挪到价格右边（右下角让给锁定按钮）
+        const float keyX = a.x + 14.0f + ImGui::CalcTextSize(price).x + 10.0f;
+        dl->AddText(ImVec2(keyX, b.y - 34.0f), IM_COL32(160, 172, 186, 220), key);
+
+        // 锁定按钮（未锁 = 深底 + 灰色开锁图标；已锁 = 琥珀底 + 实心闭锁图标 + 「已锁定」标签）
+        const bool lockInteractive = !it.sold;
+        const bool lockHover = lockInteractive && overLock;
+        if (lockInteractive) {
+            dl->AddRectFilled(lockA, lockB,
+                              it.locked ? (lockHover ? IM_COL32(92, 66, 20, 250) : IM_COL32(72, 52, 18, 240))
+                                        : (lockHover ? IM_COL32(44, 50, 60, 250) : IM_COL32(26, 30, 36, 235)),
+                              4.0f);
+            dl->AddRect(lockA, lockB,
+                        it.locked ? IM_COL32(255, 196, 96, 255)
+                                  : (lockHover ? IM_COL32(150, 200, 240, 230) : IM_COL32(104, 114, 128, 190)),
+                        4.0f, 0, it.locked ? 2.0f : 1.4f);
+            drawLockGlyph(dl, ImVec2(lockA.x + 7.0f, lockA.y + 6.0f), ImVec2(lockB.x - 7.0f, lockB.y - 7.0f),
+                          it.locked, it.locked ? IM_COL32(255, 214, 140, 255) : IM_COL32(176, 188, 202, 235),
+                          IM_COL32(72, 52, 18, 255));
+        } else {
+            dl->AddRect(lockA, lockB, IM_COL32(64, 68, 74, 150), 4.0f, 0, 1.2f);
+            drawLockGlyph(dl, ImVec2(lockA.x + 7.0f, lockA.y + 6.0f), ImVec2(lockB.x - 7.0f, lockB.y - 7.0f),
+                          false, IM_COL32(90, 94, 100, 170), IM_COL32(16, 18, 20, 255));
+        }
+
+        // 锁状态文字：贴在按钮上方（悬停时换成操作提示）
+        {
+            const char* tag = it.sold ? "已售罄"
+                                      : (it.locked ? (lockHover ? "点此解锁" : "已锁定 · 保留")
+                                                   : (lockHover ? "点此锁定" : ""));
+            if (tag[0] != '\0') {
+                const ImVec2 tsz = ImGui::CalcTextSize(tag);
+                const ImU32 col = it.sold ? IM_COL32(130, 134, 140, 200)
+                                          : (it.locked ? IM_COL32(255, 206, 120, 240) : IM_COL32(170, 200, 225, 235));
+                dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.82f,
+                            ImVec2(lockB.x - tsz.x * 0.82f, lockA.y - 16.0f), col, tag);
+            }
+        }
     }
 
     // 底部按钮：刷新 / 继续（居中在商品卡区域内）
@@ -1074,7 +1231,7 @@ void Ui::drawShopPanel(Game& game, const GameParams& params, const UiContext& ct
     dl->AddText(ImVec2(contA.x + (btnW - csz.x) * 0.5f, contA.y + 11.0f), IM_COL32(222, 244, 232, 245), clabel);
 
     textCentered(dl, ImVec2(btnCx, contB.y + 26.0f), IM_COL32(170, 180, 192, 210),
-                 "购买的强化立即生效；清房后的补给站每房只开一次");
+                 "锁定的商品跨回合留在货架上（价格冻结、最多 4 件），买走或再点锁图标即释放；清房后的补给站每房只开一次");
 
     // 右侧：本局属性面板（只列本作真实存在的属性）
     drawAttrPanel(game, params, panelA, panelB);

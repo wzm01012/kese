@@ -3,8 +3,10 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <cstring>
 #include <vector>
 #include <glad/glad.h>
+#include <GLFW/glfw3.h>
 #include "stb_image_write.h"
 #include <filesystem>
 #include <string>
@@ -319,6 +321,112 @@ bool App::exportVolleyShots(const std::string& outDir, int width, int height) {
 
     mGame->chooseLevel(savedLevel);
     logInfo("弹幕可见性截图%s：%s（%dx%d）", ok ? "完成" : "未通过", outDir.c_str(), width, height);
+    return ok;
+}
+
+// V1.10.6：交付截图——商店锁定前后 + 战斗 HUD。
+// 与其它 --shot-* 不同，这里必须把 ImGui（卡片 / HUD）也画进图里：
+// 场景先渲染进离屏 FBO，present 到默认帧缓冲，再叠 UI，最后直接读后缓冲存 PNG。
+bool App::exportShopShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    if (fbW < width || fbH < height) {
+        logWarn("商店截图需要窗口不小于截图分辨率（窗口 %dx%d，要求 %dx%d），请用 --width/--height 指定", fbW, fbH,
+                width, height);
+        return false;
+    }
+
+    auto shoot = [&](const std::string& file, bool drawBattleHud) {
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        mPipeline.render(scene, width, height, mParams);
+        mPipeline.present(width, height);
+
+        UiContext ctx;
+        ctx.width = width;
+        ctx.height = height;
+        ctx.fps = 60.0f;
+        ctx.frameMs = 16.0f;
+        ctx.mouseCaptured = true;
+        mUi.beginFrame();
+        mUi.drawHud(*mGame, mParams, ctx, drawBattleHud);
+        mUi.endFrame();
+        mUi.clearOverlayRequests();
+        glFinish();
+
+        std::vector<unsigned char> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0u);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glReadBuffer(GL_BACK);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+        std::vector<unsigned char> flipped(pixels.size());
+        const size_t stride = static_cast<size_t>(width) * 4u;
+        for (int y = 0; y < height; ++y) {
+            std::memcpy(&flipped[static_cast<size_t>(y) * stride],
+                        &pixels[static_cast<size_t>(height - 1 - y) * stride], stride);
+        }
+        const std::string path = outDir + "/" + file;
+        const bool wrote = stbi_write_png(path.c_str(), width, height, 4, flipped.data(), static_cast<int>(stride)) != 0;
+        logInfo("截图已保存：%s (%dx%d)%s", path.c_str(), width, height, wrote ? "" : "【写入失败】");
+        return wrote;
+    };
+
+    const int savedLevel = mGame->levelIndex();
+    mGame->chooseLevel(0);   // 第一关（炼金实验室）：暗背景更适合看卡片与 HUD
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugClearBullets();
+
+    // 攒一点货币，保证 4 张卡都能看清价格（买不起的卡会显示红价，正好做对照）
+    mGame->debugAddCurrency(96);
+    mGame->debugOpenShop();
+
+    // 抽到「至少一把武器 + 至少一件道具」的货架，方便同时展示两类卡的锁
+    for (int tries = 0; tries < 60; ++tries) {
+        bool hasWeapon = false;
+        bool hasItem = false;
+        for (int i = 0; i < 4; ++i) {
+            const ShopItem& it = mGame->shopItems()[i];
+            if (it.kind == ShopItemKind::Weapon && !it.sold) hasWeapon = true;
+            if (it.kind == ShopItemKind::Item && !it.sold) hasItem = true;
+        }
+        if (hasWeapon && hasItem) break;
+        mGame->debugOpenShop();
+    }
+
+    bool ok = true;
+    // 1) 锁定前：4 张卡都是「未锁」灰底开锁图标
+    ok = shoot("shop_lock_before.png", true) && ok;
+
+    // 2) 锁住一把武器 + 一件道具（跨回合保留）
+    int lockedWeapon = -1;
+    int lockedItem = -1;
+    for (int i = 0; i < 4; ++i) {
+        const ShopItem& it = mGame->shopItems()[i];
+        if (it.sold) continue;
+        if (it.kind == ShopItemKind::Weapon && lockedWeapon < 0) lockedWeapon = i;
+        else if (it.kind == ShopItemKind::Item && lockedItem < 0) lockedItem = i;
+    }
+    if (lockedWeapon >= 0) mGame->toggleShopLock(lockedWeapon);
+    if (lockedItem >= 0) mGame->toggleShopLock(lockedItem);
+    ok = shoot("shop_lock_after.png", true) && ok;
+    logInfo("[商店锁定截图] 锁定武器格 #%d / 道具格 #%d，货架已锁 %d 件", lockedWeapon + 1, lockedItem + 1,
+            mGame->shopLockedCount());
+
+    // 3) 战斗 HUD：货币 + 本波剩余时间（关店开下一波，倒计时走动几帧）
+    mGame->continueAfterShop();
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    for (int i = 0; i < 90; ++i) mGame->update(1.0f / 60.0f, GameInput{});
+    ok = shoot("hud_currency_timer.png", true) && ok;
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("商店 / HUD 截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
     return ok;
 }
 

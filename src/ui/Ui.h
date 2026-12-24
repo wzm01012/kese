@@ -60,6 +60,7 @@ public:
     int cardChoice() const { return mCardChoice; }
     bool cardReroll() const { return mCardReroll; }
     int shopBuy() const { return mShopBuy; }
+    int shopLock() const { return mShopLock; }
     bool shopReroll() const { return mShopReroll; }
     bool shopContinue() const { return mShopContinue; }
     bool settleContinue() const { return mSettleContinue; }
@@ -89,6 +90,7 @@ private:
     int mCardChoice = -1;
     bool mCardReroll = false;
     int mShopBuy = -1;
+    int mShopLock = -1;   // V1.10.6：点货架锁图标
     bool mShopReroll = false;
     bool mShopContinue = false;
     bool mSettleContinue = false;

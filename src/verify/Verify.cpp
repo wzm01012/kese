@@ -1269,9 +1269,113 @@ void testShopReroll() {
           firstPrice, secondPrice, thirdPrice, before - afterFirst, soldReset ? "是" : "否");
 }
 
-// 30. 武器获取（V1.5）：空槽直接装备 / 同名升阶 / T3 封顶，不再有暂存区
-void testWeaponAcquire() {
+// 82. V1.10.6 货架锁定：默认不锁 / 锁住跨回合保留 / 刷新不覆盖 / 买走解锁且下次进店不留空槽
+void testShopLock() {
     Fixture f;
+    f.game->debugAddCurrency(900);
+    f.game->debugOpenShop();
+
+    bool defaultUnlocked = true;
+    for (int i = 0; i < 4; ++i) {
+        if (f.game->shopItems()[i].locked) defaultUnlocked = false;
+    }
+    const ShopItem held = f.game->shopItems()[0];
+    const bool locked = f.game->toggleShopLock(0) && f.game->shopItems()[0].locked &&
+                        f.game->shopLockedCount() == 1;
+
+    // 刷新：锁住的格子原样保留（价格冻结），其余格子重新抽
+    const bool rerolled = f.game->rerollShop();
+    const ShopItem& afterReroll = f.game->shopItems()[0];
+    const bool keptOnReroll = rerolled && afterReroll.locked && afterReroll.kind == held.kind &&
+                              afterReroll.name == held.name && afterReroll.price == held.price && !afterReroll.sold;
+
+    // 下一回合的补给站：锁住的卡还在、还没售罄，其余格子照常上新
+    f.game->debugOpenShop();
+    const ShopItem& nextRound = f.game->shopItems()[0];
+    const bool keptNextRound = nextRound.locked && nextRound.name == held.name && nextRound.price == held.price &&
+                               !nextRound.sold && f.game->shopLockedCount() == 1;
+    bool shelfFull = true;
+    for (int i = 0; i < 4; ++i) {
+        if (f.game->shopItems()[i].name.empty() || f.game->shopItems()[i].sold) shelfFull = false;
+    }
+
+    // 买走：售罄 + 解锁；下次进店这一格重新上货（不留空槽）
+    const int price = nextRound.price;
+    const int before = f.game->currency();
+    const bool bought = f.game->buyShopItem(0);
+    const bool clearedAfterBuy = bought && f.game->shopItems()[0].sold && !f.game->shopItems()[0].locked &&
+                                 f.game->shopLockedCount() == 0 && f.game->currency() == before - price;
+    f.game->debugOpenShop();
+    const bool refilled = !f.game->shopItems()[0].sold && !f.game->shopItems()[0].locked &&
+                          !f.game->shopItems()[0].name.empty();
+
+    // 手动解锁：再点一次锁图标就放开
+    const bool relock = f.game->toggleShopLock(1) && f.game->shopLockedCount() == 1;
+    const bool unlocked = f.game->toggleShopLock(1) && f.game->shopLockedCount() == 0 && !f.game->shopItems()[1].locked;
+
+    // 4 格全锁：刷新拒绝且不扣钱（没有可换的格子）
+    int allLocked = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (!f.game->shopItems()[i].locked) f.game->toggleShopLock(i);
+    }
+    allLocked = f.game->shopLockedCount();
+    const int goldBeforeBlocked = f.game->currency();
+    const bool blockedReroll = !f.game->rerollShop() && f.game->currency() == goldBeforeBlocked && allLocked == 4;
+
+    const bool ok = defaultUnlocked && locked && keptOnReroll && keptNextRound && shelfFull && clearedAfterBuy &&
+                    refilled && relock && unlocked && blockedReroll;
+    check("商店锁定 / 跨回合保留", ok,
+          "默认不锁=%s，锁定第 1 格=%s，刷新后原样保留（%s · %d 货币）=%s，下一回合仍在=%s，货架不空=%s，"
+          "买走解锁+售罄=%s，下次进店重新上货=%s，手动解锁=%s，4 格全锁时刷新不扣钱=%s",
+          defaultUnlocked ? "是" : "否", locked ? "是" : "否", held.name.c_str(), held.price,
+          keptOnReroll ? "是" : "否", keptNextRound ? "是" : "否", shelfFull ? "是" : "否",
+          clearedAfterBuy ? "是" : "否", refilled ? "是" : "否", (relock && unlocked) ? "是" : "否",
+          blockedReroll ? "是" : "否");
+}
+
+// 83. V1.10.6 锁定自动释放：锁住的武器已经满阶 / 道具满层后不再占格
+void testShopLockAutoRelease() {
+    Fixture f;
+    f.game->debugAddCurrency(900);
+    f.game->debugOpenShop();
+    f.game->debugForceShopWeapon(1, WeaponId::Rifle, 3);
+    const bool locked = f.game->toggleShopLock(1) && f.game->shopLockedCount() == 1;
+    f.game->debugEquipWeapon(0, WeaponId::Rifle, 3);   // 玩家同名武器已 T4 满阶
+    f.game->debugOpenShop();
+    const bool released = f.game->shopLockedCount() == 0 && !f.game->shopItems()[1].locked;
+    const bool refilled = !f.game->shopItems()[1].name.empty() && !f.game->shopItems()[1].sold;
+    const bool ok = locked && released && refilled;
+    check("锁定自动释放（武器满阶）", ok, "锁定满阶武器=%s，进店后自动解锁=%s，该格重新上货=%s",
+          locked ? "是" : "否", released ? "是" : "否", refilled ? "是" : "否");
+}
+
+// 84. V1.10.6 锁定武器的「满槽替换」取消后，锁状态与货币一起还原
+void testShopLockReplaceCancel() {
+    Fixture f;
+    f.game->debugClearSlots();
+    const WeaponId fill[6] = {WeaponId::Rifle, WeaponId::Pistol, WeaponId::Shotgun,
+                              WeaponId::Laser, WeaponId::Blade, WeaponId::Tesla};
+    for (int i = 0; i < kMaxSlots; ++i) f.game->debugEquipWeapon(i, fill[i], 0);
+    f.game->debugAddCurrency(900);
+    f.game->debugOpenShop();
+    // 货架上放一把没有的武器（Grenade），锁住后购买必然走「满槽替换」
+    f.game->debugForceShopWeapon(2, WeaponId::Grenade, 0);
+    const bool locked = f.game->toggleShopLock(2) && f.game->shopItems()[2].locked;
+    const int price = f.game->shopItems()[2].price;
+    const int before = f.game->currency();
+    const bool bought = f.game->buyShopItem(2) && f.game->replaceOpen();
+    const bool lockClearedOnBuy = f.game->shopLockedCount() == 0 && !f.game->shopItems()[2].locked;
+    f.game->cancelReplacement();
+    const bool restored = !f.game->shopItems()[2].sold && f.game->shopItems()[2].locked &&
+                          f.game->shopLockedCount() == 1 && f.game->currency() == before;
+    const bool ok = locked && bought && lockClearedOnBuy && restored;
+    check("锁定武器 · 取消替换还原", ok,
+          "购买锁定武器=%s（%d 货币），购买瞬间解锁=%s，取消替换后货架恢复（售罄=false 锁定=true 退款=%s）",
+          bought ? "是" : "否", price, lockClearedOnBuy ? "是" : "否", restored ? "是" : "否");
+}
+
+// 30. 武器获取（V1.5）：空槽直接装备 / 同名升阶 / T3 封顶，不再有暂存区
+void testWeaponAcquire() {    Fixture f;
     f.game->debugClearSlots();
     const AcquireResult r0 = f.game->acquireWeapon(WeaponId::Rifle);
     const bool equipped = r0 == AcquireResult::Equipped &&
@@ -3758,12 +3862,15 @@ void testStatIcons() {
 }
 
 // 78. V1.10.0 HUD 布局：单排武器栏与生命/闪避/状态/道具格互不重叠且在屏内
+// V1.10.6：新增右上角货币 / 倒计时状态组，同样要落在屏内且不和任何既有元素重叠
 void testHudLayout() {
     const float sizes[4][2] = {{1024.0f, 600.0f}, {1280.0f, 720.0f}, {1600.0f, 900.0f}, {1920.0f, 1080.0f}};
     bool insideOk = true;
     bool pairOk = true;
     bool slotsOk = true;
+    bool clusterOk = true;
     float minGap = 1.0e9f;
+    float clusterGap = 1.0e9f;
     for (int s = 0; s < 4; ++s) {
         const float sw = sizes[s][0];
         const float sh = sizes[s][1];
@@ -3793,11 +3900,31 @@ void testHudLayout() {
                 minGap = std::min(minGap, l.slots[j].x - l.slots[i].right());
             }
         }
+        // 状态组：在屏内、两组胶囊不重叠、与底部栏 / 生命 / 闪避 / 状态 / 道具格 / 顶部提示都不碰
+        if (!layInside(l.statusCluster, sw, sh) || !layInside(l.currencyPill, sw, sh) ||
+            !layInside(l.timerPill, sw, sh)) {
+            clusterOk = false;
+        }
+        if (layOverlap(l.currencyPill, l.timerPill)) clusterOk = false;
+        const LayRect avoid[7] = {l.weaponBar, l.healthBar, l.dashBar, l.weaponState, l.itemGrid,
+                                  l.healthLabel, l.dashLabel};
+        for (const LayRect& r : avoid) {
+            if (layOverlap(l.statusCluster, r)) clusterOk = false;
+        }
+        // 与顶部操作提示 / FPS 文本区域至少留 2px 间距（文本区域按 lay.hint / lay.fps 的高度算）
+        clusterGap = std::min(clusterGap, l.statusCluster.y - l.hint.bottom());
+        clusterGap = std::min(clusterGap, l.statusCluster.y - l.fps.bottom());
+        if (l.statusCluster.x < l.hint.right() + 2.0f) {
+            // 左侧提示文本可能很长：只在确实相交的垂直区间里要求横向错开
+            if (l.hint.y < l.statusCluster.bottom() && l.statusCluster.y < l.hint.bottom()) clusterOk = false;
+        }
     }
-    const bool ok = insideOk && pairOk && slotsOk && minGap > 1.0f;
+    const bool ok = insideOk && pairOk && slotsOk && clusterOk && minGap > 1.0f && clusterGap > 1.0f;
     check("HUD 单排布局不重叠", ok,
-          "4 种分辨率全部在屏内=%s，武器栏/生命/闪避/状态/道具格两两不重叠=%s，6 格单排不重叠=%s（最小间隙 %.1fpx）",
-          insideOk ? "是" : "否", pairOk ? "是" : "否", slotsOk ? "是" : "否", static_cast<double>(minGap));
+          "4 种分辨率全部在屏内=%s，武器栏/生命/闪避/状态/道具格两两不重叠=%s，6 格单排不重叠=%s（最小间隙 %.1fpx），"
+          "货币/倒计时状态组不压其它元素=%s（与顶部文本间距 %.1fpx）",
+          insideOk ? "是" : "否", pairOk ? "是" : "否", slotsOk ? "是" : "否", static_cast<double>(minGap),
+          clusterOk ? "是" : "否", static_cast<double>(clusterGap));
 }
 
 // 79. V1.10.0 通关/阵亡结算：面板内标题/战果卡/提示/按钮互不重叠且在屏内
@@ -4122,6 +4249,9 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testPickupExpire();
     testShopBuy();
     testShopReroll();
+    testShopLock();
+    testShopLockAutoRelease();
+    testShopLockReplaceCancel();
     testWeaponAcquire();
     testReplaceFlow();
     testShopReplaceCancel();
