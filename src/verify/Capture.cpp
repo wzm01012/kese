@@ -186,7 +186,7 @@ bool App::exportMapShots(const std::string& outDir, int width, int height) {
     // V1.10.11：第十波 BOSS 战——顶部独立血条 + 冲撞前摇（地面危险走廊）
     mGame->closeLevelSelect();
     mGame->chooseLevel(0);
-    mGame->debugStartRoom(9);
+    mGame->debugStartRoom(4);   // V1.10.25：第 5 波 = 层末首领
     mGame->debugForceRoomEnd();
     mGame->debugClearEnemies();
     mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 8.0f), 0.0f);

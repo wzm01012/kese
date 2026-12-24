@@ -1024,7 +1024,7 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
                     (lv.hpMul > 1.001f || lv.dmgMul > 1.001f) ? IM_COL32(240, 176, 130, 240)
                                                              : IM_COL32(150, 205, 170, 235),
                     line);
-        std::snprintf(line, sizeof(line), "起始 LV %d · 额外货币 +%d · 10 波", lv.startLevel, lv.startGoldBonus);
+        std::snprintf(line, sizeof(line), "起始 LV %d · 额外货币 +%d · %d 波", lv.startLevel, lv.startGoldBonus, game.roomTotal());
         dl->AddText(ImVec2(a.x + 16.0f, a.y + 147.0f), IM_COL32(170, 190, 208, 225), line);
     }
 

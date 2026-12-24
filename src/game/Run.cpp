@@ -25,13 +25,13 @@ const EnemyArchetype& enemyArchetype(EnemyType type) {
 // V1.10.8：新增「第一关 · 街区十字路口」（简单难度），原三关整体顺延为第二 / 三 / 四关，不删关
 const std::vector<LevelDef>& levelDefs() {
     static const std::vector<LevelDef> kLevels = {
-        {"第一关 · 街区十字路口", "简单难度 · 10 波 · 城市街区（大道 / 街道十字口，砖楼店铺与路灯车辆，敌人最弱、刷怪最慢）",
+        {"第一关 · 街区十字路口", "简单难度 · 5 波 · 城市街区（大道 / 街道十字口，砖楼店铺与路灯车辆，敌人最弱、刷怪最慢）",
          "简单", LevelTheme::City, 0.78f, 0.72f, 1.10f, 0.70f, 1.50f, 0.60f, 1.15f, 1, 0, "街区碾压者", 9000.0f, true},
-        {"第二关 · 废弃实验区", "标准难度 · 10 波 · 暗色炼金实验室", "标准", LevelTheme::Lab, 1.00f, 1.00f, 1.00f,
+        {"第二关 · 废弃实验区", "标准难度 · 5 波 · 暗色炼金实验室", "标准", LevelTheme::Lab, 1.00f, 1.00f, 1.00f,
          1.00f, 1.00f, 1.00f, 1.00f, 1, 0},
-        {"第三关 · 阳光庭院", "高压难度 · 10 波 · 石砌庭院废墟（暖阳与藤蔓，敌人更硬、掉落更多）", "高压",
+        {"第三关 · 阳光庭院", "高压难度 · 5 波 · 石砌庭院废墟（暖阳与藤蔓，敌人更硬、掉落更多）", "高压",
          LevelTheme::Courtyard, 1.20f, 1.10f, 1.15f, 1.00f, 1.00f, 1.00f, 1.00f, 3, 12},
-        {"第四关 · 雾沼湿地", "极限难度 · 10 波 · 草地泥沼与少量水塘（悬崖围合、木桥跨溪，敌人更硬、掉落更高）", "极限",
+        {"第四关 · 雾沼湿地", "极限难度 · 5 波 · 草地泥沼与少量水塘（悬崖围合、木桥跨溪，敌人更硬、掉落更高）", "极限",
          LevelTheme::Marsh, 1.35f, 1.18f, 1.25f, 1.00f, 1.00f, 1.00f, 1.00f, 5, 24},
     };
     return kLevels;
@@ -52,27 +52,23 @@ bool showsHealthBar(EnemyType type) {
     return type == EnemyType::Elite || type == EnemyType::Boss;
 }
 
-// V1.6：一关 10 回合（波次）。普通波 30–42s，精英/首领波 45–60s（Brotato 节奏）。
-// 每层尾波仍是「精英 + 层末首领」，最后一波是最终首领（熔炉之核）。
+// V1.10.25：一关 **5 波**——第 5 波固定为层末首领（每关只刷这一次，不重复出现），
+// 首领一死即按原规则直接通关，所以一关实际打完 5 波就结束。
+// 前 4 波：一区 2 波 → 二区 1 波 → 三区精英波 1 波，保留原 10 波的全部怪种与节奏参数。
 const std::vector<RoomNode>& roomNodes() {
     static const std::vector<RoomNode> kNodes = {
-        // —— 第一层 · 废弃实验区（4 波）——
+        // —— 第一层 · 废弃实验区（2 波）——
         {0, false, false, "装卸区", 62, 5, 1.5f, 4, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}, 30.0f},
         {0, false, false, "冷却管道", 105, 5, 1.5f, 4, {{EnemyType::Grunt, 10}}, 32.0f},
-        {0, false, false, "控制室", 124, 5, 1.4f, 4,
-         {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}}, 35.0f},
-        {0, true, true, "样品仓库", 100, 4, 1.8f, 4, {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 4}}, 45.0f},
 
-        // —— 第二层 · 熔炉核心（3 波）——
-        {1, false, false, "熔渣走廊", 181, 6, 1.3f, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}, 38.0f},
-        {1, false, false, "观测塔", 181, 6, 1.3f, 5, {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 5}}, 40.0f},
-        {1, true, true, "熔炉前厅", 142, 5, 1.6f, 5, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}, 50.0f},
+        // —— 第二层 · 熔炉核心（1 波）——
+        {1, false, false, "控制室", 124, 5, 1.4f, 4,
+         {{EnemyType::Grunt, 5}, {EnemyType::Shooter, 3}, {EnemyType::Bomber, 2}}, 36.0f},
 
-        // —— 第三层 · 地心裂隙（3 波）——
-        {2, false, false, "核心通道", 246, 7, 1.1f, 6, {{EnemyType::Grunt, 7}, {EnemyType::Shooter, 3}}, 40.0f},
-        {2, false, false, "熔毁区", 263, 7, 1.0f, 6, {{EnemyType::Grunt, 8}, {EnemyType::Shooter, 2}}, 42.0f},
+        // —— 第三层 · 地心裂隙（精英波，1 波）——
+        {2, true, false, "熔炉前厅", 142, 5, 1.6f, 6, {{EnemyType::Grunt, 6}, {EnemyType::Shooter, 4}}, 50.0f},
 
-        // —— 第 10 波：最终首领（单只，无预算）——
+        // —— 第 5 波：层末首领（单只，无预算、无倒计时；击杀即通关）——
         {2, false, true, "熔炉之核", 1, 1, 1.0f, 1, {{EnemyType::Boss, 1}}, 60.0f},
     };
     return kNodes;

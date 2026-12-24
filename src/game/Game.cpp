@@ -3132,7 +3132,7 @@ void Game::updateRoom(float dt) {
     }
 
     // V1.6：波次倒计时。到点先清普通怪；精英/首领没死就进入加时（HUD 显示“加时”）
-    // V1.10.11：第十波 BOSS 战没有时间限制（mWaveLimit<=0），这里整段跳过，不会判负/清怪
+    // V1.10.11 / V1.10.25：第 5 波（层末首领）没有时间限制（mWaveLimit<=0），这里整段跳过，不会判负/清怪
     if (mWaveLimit > 0.0f) {
         mWaveTimer = std::max(0.0f, mWaveTimer - dt);
         if (mWaveTimer <= 0.0f && !mOvertime) {
