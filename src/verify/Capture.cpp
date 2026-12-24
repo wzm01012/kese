@@ -116,6 +116,57 @@ bool App::exportCompareSequence(const std::string& outDir, int width, int height
     return ok;
 }
 
+// V1.10.3：新地图跑图截图——俯视看水量与悬崖围合，地面视角看边界，桥机位看跨水木桥
+bool App::exportMapShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+
+    const int savedLevel = mGame->levelIndex();
+    mGame->chooseLevel(2);   // 第三关 · 雾沼湿地
+
+    auto makeCam = [](const glm::vec3& pos, const glm::vec3& target, float fovDeg) {
+        Camera cam;
+        cam.position = pos;
+        const glm::vec3 dir = glm::normalize(target - pos);
+        cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+        cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+        cam.fovYDeg = fovDeg;
+        return cam;
+    };
+    auto shoot = [&](const Camera& cam, const std::string& file) {
+        // 只画地图本体（不带出生点 / 刷怪点标记，避免截图里把标记误认成水塘）
+        SceneView scene;
+        scene.camera = cam;
+        scene.worldExtent = mRoom.worldExtent();
+        scene.lightDir = mRoom.lightDir();
+        scene.lightColor = mRoom.lightColor();
+        scene.lightIntensity = mRoom.lightIntensity();
+        scene.clearColor = mRoom.clearColor();
+        mRoom.buildRenderObjects(scene.opaque, scene.transparent, 0.0f, cam.position);
+        const glm::vec3 eye = cam.position;
+        auto dist2 = [&](const RenderObject& o) {
+            const glm::vec3 d = glm::vec3(o.model[3]) - eye;
+            return glm::dot(d, d);
+        };
+        std::sort(scene.transparent.begin(), scene.transparent.end(),
+                  [&](const RenderObject& a, const RenderObject& b) { return dist2(a) > dist2(b); });
+        mPipeline.render(scene, width, height, mParams);
+        return mPipeline.savePng(outDir + "/" + file);
+    };
+
+    bool ok = true;
+    // 俯视：整块沼泽场地（草地 / 泥地为主体，少量水塘 + 溪流 + 木桥，四周悬崖）
+    ok = shoot(makeCam(glm::vec3(0.0f, 37.0f, 1.4f), glm::vec3(0.0f, 0.0f, 0.0f), 60.0f), "marsh_top.png") && ok;
+    // 地面视角：玩家出生点平视，前方是泥径、芦苇与远处悬崖
+    ok = shoot(makeCam(glm::vec3(0.0f, 1.62f, 15.2f), glm::vec3(0.8f, 1.10f, -12.0f), 60.0f), "marsh_ground.png") && ok;
+    // 木桥机位：斜看跨溪木板桥与两岸芦苇
+    ok = shoot(makeCam(glm::vec3(0.4f, 1.55f, 0.2f), glm::vec3(5.4f, 0.35f, -4.6f), 58.0f), "marsh_bridge.png") &&
+               ok;
+
+    mGame->chooseLevel(savedLevel);   // 恢复原关卡，避免影响后续逻辑
+    logInfo("地图跑图截图%s：%s（%dx%d）", ok ? "完成" : "部分失败", outDir.c_str(), width, height);
+    return ok;
+}
+
 } // namespace kese
 
 // —— 临时调试：把 MRT 的颜色/法线/线性深度导出为 PNG，便于定位描边问题 ——

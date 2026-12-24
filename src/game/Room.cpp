@@ -86,6 +86,23 @@ void Room::rebuild(const GameParams& params) {
     mLabScene = params.labScene;
 
     if (mLabScene) {
+        if (mTheme == RoomTheme::MarshWild) {
+            mMarsh.build(params);
+            mWidth = mMarsh.width();
+            mDepth = mMarsh.depth();
+            mHeight = mMarsh.height();
+            mMarsh.collectSolids(mSolids);
+            mPlayerSpawn = mMarsh.playerSpawn();
+            mEnemySpawns.reserve(static_cast<size_t>(mMarsh.spawnCount()));
+            for (int i = 0; i < mMarsh.spawnCount(); ++i) mEnemySpawns.push_back(mMarsh.spawn(i));
+            mCompareSubject = mMarsh.compareSubject();
+            // 参考图的氛围光：阴天漫射的冷绿日光 + 灰绿天光（沼泽湿气）
+            mLightDir = glm::normalize(glm::vec3(-0.12f, -0.97f, -0.20f));
+            mLightColor = glm::vec3(0.86f, 0.94f, 0.82f);
+            mLightIntensity = 1.18f;
+            mClearColor = glm::vec3(0.40f, 0.46f, 0.42f);
+            return;
+        }
         if (mTheme == RoomTheme::CourtyardSun) {
             mCourtyard.build(params);
             mWidth = mCourtyard.width();
@@ -203,7 +220,9 @@ glm::vec3 Room::enemySpawn(int index) const {
 void Room::buildRenderObjects(std::vector<RenderObject>& opaque, std::vector<RenderObject>& transparent, float time,
                               const glm::vec3& cameraPos) const {
     if (mLabScene) {
-        if (mTheme == RoomTheme::CourtyardSun) {
+        if (mTheme == RoomTheme::MarshWild) {
+            mMarsh.buildRenderObjects(opaque, transparent, time, cameraPos);
+        } else if (mTheme == RoomTheme::CourtyardSun) {
             mCourtyard.buildRenderObjects(opaque, transparent, time, cameraPos);
         } else {
             mLab.buildRenderObjects(opaque, transparent, time, cameraPos);

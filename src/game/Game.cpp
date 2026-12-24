@@ -211,9 +211,16 @@ const LevelDef& Game::currentLevel() const {
 const char* Game::levelName() const { return currentLevel().name; }
 
 // V1.8.1：关卡主题 → 房间场景（炼金实验室 / 阳光庭院），切关时重建房间几何与光照
+// V1.10.3：新增第三关雾沼湿地（悬崖围合的沼泽场地）
 void Game::applyLevelScene() {
     const LevelDef& level = currentLevel();
-    mRoom.setTheme(level.theme == LevelTheme::Courtyard ? RoomTheme::CourtyardSun : RoomTheme::LabDark);
+    RoomTheme theme = RoomTheme::LabDark;
+    if (level.theme == LevelTheme::Courtyard) {
+        theme = RoomTheme::CourtyardSun;
+    } else if (level.theme == LevelTheme::Marsh) {
+        theme = RoomTheme::MarshWild;
+    }
+    mRoom.setTheme(theme);
     mRoom.rebuild(mParams);
 }
 

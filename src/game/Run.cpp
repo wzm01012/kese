@@ -27,6 +27,8 @@ const std::vector<LevelDef>& levelDefs() {
         {"第一关 · 废弃实验区", "标准难度 · 10 波 · 暗色炼金实验室", LevelTheme::Lab, 1.00f, 1.00f, 1.00f, 1, 0},
         {"第二关 · 阳光庭院", "高压难度 · 10 波 · 石砌庭院废墟（暖阳与藤蔓，敌人更硬、掉落更多）",
          LevelTheme::Courtyard, 1.20f, 1.10f, 1.15f, 3, 12},
+        {"第三关 · 雾沼湿地", "极限难度 · 10 波 · 草地泥沼与少量水塘（悬崖围合、木桥跨溪，敌人更硬、掉落更高）",
+         LevelTheme::Marsh, 1.35f, 1.18f, 1.25f, 5, 24},
     };
     return kLevels;
 }

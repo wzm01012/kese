@@ -2855,12 +2855,14 @@ void testShootFeel() {
           f.game->activeSlot().occupied() ? f.game->activeSlot().weaponId : -1);
 }
 
-// 66. 关卡自选（V1.8）：随时可切换、不需要先通关；第二关更硬并带起始等级 / 额外货币
+// 66. 关卡自选（V1.8）：随时可切换、不需要先通关；后两关更硬并带起始等级 / 额外货币
 void testLevelSelect() {
     const auto& levels = levelDefs();
-    const bool tableOk = levelDefCount() == 2 && std::string(levels[0].name).size() > 0 &&
+    const bool tableOk = levelDefCount() == 3 && std::string(levels[0].name).size() > 0 &&
                          levels[1].hpMul > levels[0].hpMul && levels[1].dmgMul > levels[0].dmgMul &&
-                         levels[1].startLevel > levels[0].startLevel;
+                         levels[1].startLevel > levels[0].startLevel &&
+                         levels[2].hpMul > levels[1].hpMul && levels[2].dmgMul > levels[1].dmgMul &&
+                         levels[2].startLevel > levels[1].startLevel && levels[2].theme == LevelTheme::Marsh;
 
     // 战斗刚开始（没有任何通关进度）就能选第二关：面板打开 → 选关 → 直接以第二关起点重开
     Fixture f;
@@ -2920,12 +2922,13 @@ void testLevelSelect() {
 
     const bool ok = tableOk && switched && startOk && cancelOk && harder && backOk;
     check("关卡自选 / 第二关难度", ok,
-          "关卡 %d 个：%s（生命 ×%.2f）→ %s（生命 ×%.2f，起始 LV %d +%d 货币）；未通关即可选=%s，"
-          "取消不换关=%s，第二关突袭体 %.1f 血 / %.2f 伤（第一关 %.1f / %.2f），10 波不变=%s",
+          "关卡 %d 个：%s（生命 ×%.2f）→ %s（生命 ×%.2f，起始 LV %d +%d 货币）→ %s（生命 ×%.2f，起始 LV %d）；"
+          "未通关即可选=%s，取消不换关=%s，第二关突袭体 %.1f 血 / %.2f 伤（第一关 %.1f / %.2f），10 波不变=%s",
           levelDefCount(), levels[0].name, static_cast<double>(levels[0].hpMul), levels[1].name,
-          static_cast<double>(levels[1].hpMul), levels[1].startLevel, levels[1].startGoldBonus,
-          switched ? "是" : "否", cancelOk ? "是" : "否", static_cast<double>(hp1), static_cast<double>(dmg1),
-          static_cast<double>(hp0), static_cast<double>(dmg0), backOk ? "是" : "否");
+          static_cast<double>(levels[1].hpMul), levels[1].startLevel, levels[1].startGoldBonus, levels[2].name,
+          static_cast<double>(levels[2].hpMul), levels[2].startLevel, switched ? "是" : "否", cancelOk ? "是" : "否",
+          static_cast<double>(hp1), static_cast<double>(dmg1), static_cast<double>(hp0), static_cast<double>(dmg0),
+          backOk ? "是" : "否");
 }
 
 // 67. 攻击范围圈（V1.8）：圈外敌人不结算伤害；范围道具/属性把圈变大后同一目标才吃伤害
@@ -3139,6 +3142,78 @@ void testCourtyardScene() {
           static_cast<double>(keyColor.r), static_cast<double>(keyColor.g), static_cast<double>(keyColor.b),
           static_cast<double>(keyIntensity), warm ? "是" : "否", static_cast<double>(skyLum),
           bright ? "是" : "否", themeOk ? "庭院" : "异常", backToLab ? "是" : "否");
+}
+
+// 71. 第三关场景（V1.10.3）：雾沼湿地——水少、草地/泥地为主、悬崖碰撞围合、跨水木桥
+void testMarshScene() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->chooseLevel(2);
+
+    const bool marsh = f.room.marshScene();
+    const int pieces = f.room.marsh().pieceCount();
+    const int solids = f.room.marsh().solidCount();
+    const int waters = f.room.marsh().waterCount();
+    const int ripples = f.room.marsh().rippleCount();
+    const int reeds = f.room.marsh().reedCount();
+    const int bridges = f.room.marsh().bridgeCount();
+    const int cliffs = f.room.marsh().cliffCount();
+    const float w = f.room.width();
+    const float d = f.room.depth();
+    const int spawns = f.room.enemySpawnCount();
+    const bool themeOk = levelDefs()[2].theme == LevelTheme::Marsh &&
+                         std::string(levelDefs()[2].name).find("沼") != std::string::npos;
+
+    // 光照：阴天冷绿漫射（g 最高、强度适中、天空偏暗而不是实验室的紫黑）
+    const glm::vec3 keyColor = f.room.lightColor();
+    const float keyIntensity = f.room.lightIntensity();
+    const glm::vec3 skyColor = f.room.clearColor();
+    const float skyLum = skyColor.r + skyColor.g + skyColor.b;
+    const bool overcast = keyColor.g > keyColor.r && keyColor.g > keyColor.b && keyIntensity > 0.9f &&
+                          keyIntensity < 1.30f;
+    const bool darkSky = skyLum > 0.9f && skyLum < 1.6f;
+
+    // 悬崖碰撞：从边界外/边界上推进来，必须被挡在场地内
+    glm::vec3 right(23.9f, 0.0f, 0.0f);
+    f.room.resolveCircle(right, 0.35f);
+    const bool rightBlocked = right.x < 23.0f;
+    glm::vec3 back(0.0f, 0.0f, -16.9f);
+    f.room.resolveCircle(back, 0.35f);
+    const bool backBlocked = back.z > -16.0f;
+    glm::vec3 outside(100.0f, 0.0f, 100.0f);
+    f.room.resolveCircle(outside, 0.35f);
+    const bool clamped = outside.x <= 23.7f && outside.z <= 16.7f;
+
+    // 在沼泽图里实跑 2 秒：敌人正常刷出 / 寻路，且不会穿过悬崖跑出场外
+    f.game->debugStartRoom(0);
+    GameInput sim;
+    for (int i = 0; i < 120; ++i) f.game->update(kDt, sim);
+    int aliveEnemies = 0;
+    bool enemiesInside = true;
+    for (const Enemy& e : f.game->enemies()) {
+        if (!e.alive) continue;
+        ++aliveEnemies;
+        if (std::abs(e.pos.x) > 23.35f || std::abs(e.pos.z) > 16.35f) enemiesInside = false;
+    }
+    const bool enemiesOk = aliveEnemies > 0 && enemiesInside;
+
+    // 切回第一关：恢复暗色实验室，不残留沼泽
+    f.game->chooseLevel(0);
+    const bool backToLab = !f.room.marshScene() && !f.room.courtyardScene();
+
+    const bool ok = marsh && pieces >= 450 && solids >= 12 && std::abs(w - 48.0f) < 0.1f &&
+                    std::abs(d - 34.0f) < 0.1f && spawns == 4 && themeOk && waters >= 8 && waters <= 16 &&
+                    ripples >= 3 && reeds >= 80 && bridges == 1 && cliffs >= 30 && overcast && darkSky &&
+                    rightBlocked && backBlocked && clamped && enemiesOk && backToLab;
+    check("第三关：雾沼湿地场景", ok,
+          "静态件 %d / 碰撞盒 %d / 水塘+溪流段 %d / 涟漪 %d / 芦苇 %d / 木桥 %d / 悬崖段 %d；尺寸 %.0fx%.0f，"
+          "出怪点 %d；主光 (%.2f,%.2f,%.2f)×%.2f 阴天=%s，天空亮度 %.2f 偏暗=%s；悬崖右边界=%s，后边界=%s，"
+          "越界夹回=%s；2s 实跑敌人 %d 只均在界内=%s；切回第一关=%s",
+          pieces, solids, waters, ripples, reeds, bridges, cliffs, static_cast<double>(w), static_cast<double>(d),
+          spawns, static_cast<double>(keyColor.r), static_cast<double>(keyColor.g), static_cast<double>(keyColor.b),
+          static_cast<double>(keyIntensity), overcast ? "是" : "否", static_cast<double>(skyLum),
+          darkSky ? "是" : "否", rightBlocked ? "是" : "否", backBlocked ? "是" : "否", clamped ? "是" : "否",
+          aliveEnemies, enemiesInside ? "是" : "否", backToLab ? "是" : "否");
 }
 
 // ============================================================================
@@ -3861,6 +3936,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testRangeItems();
     testStartupLevelSelect();
     testCourtyardScene();
+    testMarshScene();
     testWeaponAssets();
     testWeaponAssetMapping();
     testViewmodelPlan();

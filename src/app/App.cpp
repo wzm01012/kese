@@ -392,8 +392,10 @@ void App::rebuildRoomIfNeeded() {
     mRoom.rebuild(mParams);
     mGame->clampToRoom();
     logInfo("房间热重载：%s %.1f x %.1f x %.1f m",
-            !mParams.labScene ? "灰盒" : (mRoom.courtyardScene() ? "阳光庭院" : "炼金实验室"), mParams.roomWidth,
-            mParams.roomDepth, mParams.roomHeight);
+            !mParams.labScene ? "灰盒"
+                              : (mRoom.courtyardScene() ? "阳光庭院"
+                                                        : (mRoom.marshScene() ? "雾沼湿地" : "炼金实验室")),
+            mParams.roomWidth, mParams.roomDepth, mParams.roomHeight);
 }
 
 Camera App::compareCamera(int distanceM) const {

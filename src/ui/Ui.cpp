@@ -830,7 +830,7 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 58.0f), IM_COL32(240, 246, 252, 250),
                  game.startupSelect() ? "kese · 选择关卡开始" : "关卡选择");
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 - 32.0f), IM_COL32(178, 194, 210, 235),
-                 game.startupSelect() ? "两关任选 · 不需要先通关 · 进游戏后按 M 可随时切换"
+                 game.startupSelect() ? "三关任选 · 不需要先通关 · 进游戏后按 M 可随时切换"
                                       : "随时可切换 · 不需要先通关 · 选中立即以该关起点重开本局");
 
     for (int i = 0; i < n; ++i) {
@@ -854,10 +854,13 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.90f, ImVec2(a.x + 16.0f, a.y + 78.0f),
                     IM_COL32(196, 208, 222, 235), lv.tagline, nullptr, cardW - 32.0f);
 
-        // 关卡缩略配色条：一眼区分「暗色实验室 / 暖阳庭院」
+        // 关卡缩略配色条：一眼区分「暗色实验室 / 暖阳庭院 / 绿褐沼泽」
         const bool sunny = (lv.theme == LevelTheme::Courtyard);
-        const ImU32 barA = sunny ? IM_COL32(226, 196, 128, 255) : IM_COL32(96, 74, 132, 255);
-        const ImU32 barB = sunny ? IM_COL32(122, 168, 92, 255) : IM_COL32(196, 96, 150, 255);
+        const bool marsh = (lv.theme == LevelTheme::Marsh);
+        const ImU32 barA = sunny ? IM_COL32(226, 196, 128, 255)
+                                 : (marsh ? IM_COL32(120, 142, 88, 255) : IM_COL32(96, 74, 132, 255));
+        const ImU32 barB = sunny ? IM_COL32(122, 168, 92, 255)
+                                 : (marsh ? IM_COL32(74, 104, 82, 255) : IM_COL32(196, 96, 150, 255));
         dl->AddRectFilled(ImVec2(a.x + 16.0f, a.y + 160.0f), ImVec2(a.x + cardW * 0.5f - 2.0f, a.y + 172.0f),
                           barA, 2.0f);
         dl->AddRectFilled(ImVec2(a.x + cardW * 0.5f + 2.0f, a.y + 160.0f), ImVec2(b.x - 16.0f, a.y + 172.0f),
@@ -875,7 +878,7 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
     }
 
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 34.0f), IM_COL32(168, 180, 194, 215),
-                 game.startupSelect() ? "按 1 / 2 或点击开始游戏" : "按 1 / 2 或点击选择 · Esc / M 取消");
+                 game.startupSelect() ? "按 1 / 2 / 3 或点击开始游戏" : "按 1 / 2 / 3 或点击选择 · Esc / M 取消");
 }
 
 // V1.8 攻击范围圈（HUD）：把脚下的世界空间圆环投影成屏幕折线，随道具/属性实时变大

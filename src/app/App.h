@@ -45,6 +45,8 @@ public:
     void renderFrame(int width, int height);
     bool saveScreenshot(const std::string& path);
     bool exportCompareSequence(const std::string& outDir, int width, int height);
+    // V1.10.3：新地图跑图截图（俯视 / 地面 / 木桥三个机位），用于交付验收
+    bool exportMapShots(const std::string& outDir, int width, int height);
     bool dumpDebugTextures(const std::string& outDir);
     void rebuildRoomIfNeeded();
 
