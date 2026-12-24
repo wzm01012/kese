@@ -184,11 +184,9 @@ struct GameParams {
         return m < waveSpeedCap ? m : waveSpeedCap;
     }
     // 本波「编成内」额外精英数（不含精英房开场那只）
-    int waveEliteExtra(int wave) const {
-        const int div = elitePerWaveDiv > 0 ? elitePerWaveDiv : 1;
-        const int n = (wave > 0 ? wave : 0) / div;
-        return n > eliteExtraMax ? eliteExtraMax : n;
-    }
+    // V1.10.25：精英节奏改为固定表——第 5 波 1 只（精英房）、第 9 波 2 只（精英房 + 1 只额外），
+    // 其余波次一律 0；先前的「每 4 波 +1」公式已废弃（参数保留给自检读取）。
+    int waveEliteExtra(int wave) const { return wave == 8 ? 1 : 0; }
 };
 
 enum class PowerTier { Base, Upgraded, Extreme };

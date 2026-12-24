@@ -837,7 +837,7 @@ void testCardPool() {
 void testEliteRoom() {
     Fixture f;
     f.game->debugEnableRooms(true);
-    f.game->debugStartRoom(3);   // 第 4 波 样品仓库（精英房，budget 100 / batch 4 / 一层总上限 14）
+    f.game->debugStartRoom(4);   // V1.10.25 第 5 波 熔渣走廊（精英 ×1，budget 181 / batch 6 / 二层上限 18）
     const bool eliteAtStart = std::any_of(f.game->enemies().begin(), f.game->enemies().end(),
                                           [](const Enemy& e) { return e.alive && e.type == EnemyType::Elite; });
     const int total = f.game->enemiesTotal();
@@ -848,10 +848,10 @@ void testEliteRoom() {
     if (f.game->replaceOpen()) f.game->chooseReplacement(1);
     const int weaponsEquipped = f.game->weapons().equipped;
 
-    const bool ok = eliteAtStart && total == 102 && alive == 5 && f.game->spawnCap() == 14 && f.game->attackersCap() == 4 &&
+    const bool ok = eliteAtStart && total == 182 && alive == 7 && f.game->spawnCap() == 18 && f.game->attackersCap() == 5 &&
                     weaponsEquipped == 1;
-    check("精英房：开场在场 / 层末 Boss 计数 / 必掉武器直接入槽", ok,
-          "精英开场在场=%s，总预算 %d（100 杂兵 + 1 精英 + 1 层末 Boss），首帧同屏 %d（batch 4 + 精英），总上限 %d / 普通上限 %d / atk %d，"
+    check("精英房：开场在场 / 第 5 波只 1 只 / 必掉武器直接入槽", ok,
+          "精英开场在场=%s，总预算 %d（181 杂兵 + 1 精英，无额外首领），首帧同屏 %d（batch 6 + 精英），总上限 %d / 普通上限 %d / atk %d，"
           "击杀后武器槽 %d 把",
           eliteAtStart ? "是" : "否", total, alive, f.game->spawnCap(), f.game->normalSpawnCap(), f.game->attackersCap(),
           weaponsEquipped);
@@ -901,15 +901,15 @@ void testSpawnBudget() {
     }
     const bool advanced = f.game->roomIndex() == 1;
 
-    // 密度表：第 9 波（熔毁区）263 / batch 7 / 三层同屏上限 22 / atk 6
+    // 密度表：第 9 波（熔毁区）263 + 精英 2 / batch 7 / 三层同屏上限 22 / atk 6
     f.game->debugStartRoom(8);
-    const bool density = f.game->enemiesTotal() == 263 && f.game->spawnCap() == 22 && f.game->attackersCap() == 6;
+    const bool density = f.game->enemiesTotal() == 264 && f.game->spawnCap() == 22 && f.game->attackersCap() == 6;
 
     const bool ok = firstBatch == 5 && total == 62 && maxAlive <= 14 && maxAttackers <= 4 && !reinforceSeen &&
                     kills == 62 && advanced && density;
     check("预算式涌入 / 同屏上限", ok,
           "首帧 %d 只（batch 5），总预算 %d，4 秒内同屏峰值 %d（≤14），同时进攻峰值 %d（≤4），增援=%s，"
-          "清场后击杀 %d（应为 62），推进到第 %d 波，第 9 波预算 263/cap 22/atk 6=%s",
+          "清场后击杀 %d（应为 62），推进到第 %d 波，第 9 波预算 264（含 2 精英）/cap 22/atk 6=%s",
           firstBatch, total, maxAlive, maxAttackers, reinforceSeen ? "有" : "无", kills, f.game->roomIndex() + 1,
           density ? "是" : "否");
 }
@@ -1790,13 +1790,14 @@ void testCoreTable() {
         }
     }
     specialLonger = specialMin >= 45.0f && specialMin > normalMax;
-    // 第 4 / 7 波是「精英 + 层末首领」，第 10 波是最终首领（单只）
-    const bool layout = nodes.size() == 10 && nodes[3].elite && nodes[3].boss && nodes[6].elite && nodes[6].boss &&
-                        nodes[9].boss && !nodes[9].elite && eliteWaves == 2 && bossWaves == 3 && normalCount == 7;
+    // V1.10.25：第 5 波 1 只精英、第 9 波 2 只精英（精英房 + 1 只编成内额外），第 10 波单只首领
+    const bool layout = nodes.size() == 10 && !nodes[3].elite && !nodes[3].boss && nodes[4].elite && !nodes[4].boss &&
+                        nodes[8].elite && !nodes[8].boss && nodes[9].boss && !nodes[9].elite && eliteWaves == 2 &&
+                        bossWaves == 1 && normalCount == 7;
     const bool ok = layout && normalOk && specialLonger && total >= 380.0f && total <= 460.0f;
-    check("波次节奏表 10 回合 / 精英首领加时", ok,
+    check("波次节奏表 10 回合 / 精英 5·9 波", ok,
           "10 波：普通 %d 波限时 %.0f–%.0fs，精英/首领 %d 波限时 ≥%.0fs（长于普通波），合计 %.0fs；"
-          "第 4/7 波 = 精英 + 层末首领，第 10 波 = 最终首领",
+          "第 5 波 = 精英 ×1，第 9 波 = 精英 ×2，第 10 波 = 最终首领 + 持续小怪",
           normalCount, static_cast<double>(normalMin), static_cast<double>(normalMax), bossWaves,
           static_cast<double>(specialMin), static_cast<double>(total));
 }
@@ -2060,49 +2061,34 @@ void testBossPhases() {
     for (const Enemy& e : f.game->enemies()) {
         if (e.alive && e.type == EnemyType::Boss) boss = &e;
     }
-    const bool hpOk = boss != nullptr && std::abs(boss->maxHp - 30000.0f) < 0.1f;
+    const float bossMaxHp = boss != nullptr ? boss->maxHp : 0.0f;
+    const bool hpOk = boss != nullptr && std::abs(bossMaxHp - 30000.0f) < 0.1f;
     // 首领走精英/首领预留名额，不受普通怪同屏上限影响
-    const bool capOk = f.game->enemiesTotal() == 1 && f.game->specialSpawnCap() == 1 && f.game->enemiesAlive() == 1;
+    const bool capOk = f.game->enemiesTotal() == 61 && f.game->specialSpawnCap() == 1 && f.game->enemiesAlive() == 6;
     auto stage = [](float ratio) {
         return std::clamp(static_cast<int>(std::ceil(ratio * 3.0f)), 1, 3);
     };
     const bool stages = stage(1.0f) == 3 && stage(0.66f) == 2 && stage(0.33f) == 1;
 
-    // V1.5：层末波（第 4 波）在最后一波多刷 1 只 Boss，血量按层缩放
-    Fixture g;
-    g.game->debugEnableRooms(true);
-    g.game->debugClearSlots();
-    g.game->debugStartRoom(3);
-    const bool noBossAtStart = std::none_of(g.game->enemies().begin(), g.game->enemies().end(),
-                                            [](const Enemy& e) { return e.alive && e.type == EnemyType::Boss; });
-    int guard = 0;
-    float midBossHp = 0.0f;
-    while (guard++ < 8000 && midBossHp <= 0.0f) {
-        if (g.game->cardOpen()) {
-            g.game->chooseCard(0);
-            continue;
-        }
-        if (g.game->replaceOpen()) {
-            g.game->chooseReplacement(1);
-            continue;
-        }
-        if (g.game->shopOpen()) break;
-        g.game->debugKillAll();
-        g.game->debugCollectPickups();
-        g.game->update(0.1f, GameInput{});
-        for (const Enemy& e : g.game->enemies()) {
-            if (e.alive && e.type == EnemyType::Boss) midBossHp = e.maxHp;
-        }
+    // V1.10.25：首领在场时普通怪照常继续刷（不被首领挡住）
+    const int budgetStart = f.game->spawnRemaining();
+    int normalPeak = f.game->normalEnemiesAlive();
+    bool bossStays = true;
+    for (int i = 0; i < 60 * 3; ++i) {
+        f.game->debugSetHp(f.game->player().maxHp);
+        f.game->update(1.0f / 60.0f, GameInput{});
+        normalPeak = std::max(normalPeak, f.game->normalEnemiesAlive());
+        bossStays = bossStays && f.game->debugBossCount() >= 1;
     }
-    const bool midBossOk = noBossAtStart && midBossHp > 1000.0f && midBossHp < 30000.0f;
+    const bool mobsKeepComing = budgetStart > 0 && f.game->spawnRemaining() < budgetStart && normalPeak >= 6 && bossStays;
 
-    const bool ok = hpOk && capOk && stages && midBossOk;
-    check("首领 30000 血 / 三阶段 / 层末 Boss", ok,
-          "最终首领血量 %.0f，同屏 %d、预算 %d、预留名额 %d；满血阶段 %d、2/3 阶段 %d、1/3 阶段 %d；"
-          "第 6 关开场无 Boss=%s，最后一波 Boss 血量 %.0f",
-          boss ? static_cast<double>(boss->maxHp) : 0.0, f.game->enemiesAlive(), f.game->enemiesTotal(),
-          f.game->specialSpawnCap(), stage(1.0f), stage(0.66f), stage(0.33f), noBossAtStart ? "是" : "否",
-          static_cast<double>(midBossHp));
+    const bool ok = hpOk && capOk && stages && mobsKeepComing;
+    check("首领 30000 血 / 三阶段 / 第 10 波开场在场 + 小怪不停", ok,
+          "最终首领血量 %.0f，开场同屏 %d（5 小怪 + 首领）、预算 %d、预留名额 %d；满血阶段 %d、2/3 阶段 %d、"
+          "1/3 阶段 %d；首领在场 3s 后预算 %d→%d、普通怪峰值 %d（≥6）、首领一直存活=%s",
+          static_cast<double>(bossMaxHp), 6, f.game->enemiesTotal(), f.game->specialSpawnCap(),
+          stage(1.0f), stage(0.66f), stage(0.33f), budgetStart, f.game->spawnRemaining(), normalPeak,
+          bossStays ? "是" : "否");
 }
 
 // 43. 电磁麻痹 / 振动刀回能（三阶机制真的生效）
@@ -2155,9 +2141,9 @@ void testNodeTable() {
         int atk;
         float duration;
     };
-    const Expect expect[10] = {{62, 5, 4, 30.0f},  {105, 5, 4, 32.0f}, {124, 5, 4, 35.0f}, {100, 4, 4, 45.0f},
-                               {181, 6, 5, 38.0f},  {181, 6, 5, 40.0f}, {142, 5, 5, 50.0f}, {246, 7, 6, 40.0f},
-                               {263, 7, 6, 42.0f},  {1, 1, 1, 60.0f}};
+    const Expect expect[10] = {{62, 5, 4, 30.0f},  {105, 5, 4, 32.0f}, {124, 5, 4, 35.0f}, {100, 4, 4, 42.0f},
+                               {181, 6, 5, 45.0f},  {181, 6, 5, 40.0f}, {142, 5, 5, 42.0f}, {246, 7, 6, 40.0f},
+                               {263, 7, 6, 50.0f},  {60, 5, 5, 60.0f}};
     bool tableOk = nodes.size() == 10;
     int totalBudget = 0;
     float minGap = 99.0f;
@@ -2174,7 +2160,7 @@ void testNodeTable() {
     const GameParams gp;
     const bool zoneCaps = gp.zoneScreenCap[0] == 14 && gp.zoneScreenCap[1] == 18 && gp.zoneScreenCap[2] == 22 &&
                           gp.zoneSpecialCap[0] == 1 && gp.zoneSpecialCap[1] == 1 && gp.zoneSpecialCap[2] == 1;
-    const bool ok = tableOk && totalBudget == 1405 && std::abs(minGap - 1.0f) < 0.01f &&
+    const bool ok = tableOk && totalBudget == 1464 && std::abs(minGap - 1.0f) < 0.01f &&
                     std::abs(maxGap - 1.8f) < 0.01f && zoneCaps;
     check("10 波密度表", ok,
           "10 波预算合计 %d，批间隔 %.1f–%.1fs，batch 1–7，atk 1–6，限时 30–60s；分层同屏上限 %d/%d/%d（预留 %d/%d/%d）",
@@ -2314,7 +2300,7 @@ void testZoneScreenCap() {
     bool refillOk = true;
     int peaks[3] = {0, 0, 0};
     int caps[3] = {0, 0, 0};
-    const int nodes[3] = {0, 4, 7};   // 一层 / 二层 / 三层的普通波
+    const int nodes[3] = {0, 5, 7};   // 一层 / 二层 / 三层的普通波（第 5/9 波是精英波，不参与）
 
     for (int z = 0; z < 3; ++z) {
         Fixture f;
@@ -2360,7 +2346,7 @@ void testZoneScreenCap() {
     Fixture fe;
     fe.game->debugEnableRooms(true);
     fe.game->debugClearSlots();
-    fe.game->debugStartRoom(3);
+    fe.game->debugStartRoom(4);   // 第 5 波：精英 ×1
     bool eliteSeen = false;
     int peakEliteRoom = 0;
     int peakNormalInEliteRoom = 0;
@@ -2371,14 +2357,14 @@ void testZoneScreenCap() {
         peakNormalInEliteRoom = std::max(peakNormalInEliteRoom, fe.game->normalEnemiesAlive());
         if (fe.game->specialEnemiesAlive() > 0) eliteSeen = true;
     }
-    // V1.5：第 6 关同时有精英 + 层末 Boss，预留名额变 2（普通怪上限 12）
-    const bool specialOk = eliteSeen && fe.game->specialSpawnCap() == 2 && fe.game->normalSpawnCap() == 12 &&
-                           peakNormalInEliteRoom <= 12 && peakEliteRoom <= 14;
+    // V1.10.25：精英波只有 1 只精英 → 预留 1（普通怪上限 = 18 - 1 = 17）
+    const bool specialOk = eliteSeen && fe.game->specialSpawnCap() == 1 && fe.game->normalSpawnCap() == 17 &&
+                           peakNormalInEliteRoom <= 17 && peakEliteRoom <= 18;
 
     const bool ok = defaults && capOk && pauseOk && refillOk && specialOk;
     check("区域同屏上限 / 暂停补怪", ok,
           "分层上限 %d/%d/%d（预留 %d/%d/%d），峰值 %d/%d/%d；达上限暂停=是%s，死亡补怪=是%s；"
-          "精英房 精英在场=%s 普通峰值 %d≤%d 总峰值 %d≤14",
+          "精英房 精英在场=%s 普通峰值 %d≤%d 总峰值 %d≤18",
           gp.zoneScreenCap[0], gp.zoneScreenCap[1], gp.zoneScreenCap[2], gp.zoneSpecialCap[0],
           gp.zoneSpecialCap[1], gp.zoneSpecialCap[2], peaks[0], peaks[1], peaks[2], pauseOk ? "" : "（失败）",
           refillOk ? "" : "（失败）", eliteSeen ? "是" : "否", peakNormalInEliteRoom, fe.game->normalSpawnCap(),
@@ -2691,7 +2677,7 @@ void testWaveTimeoutOvertime() {
     // 精英波：到点清普通怪，但精英/层末首领留下加时
     Fixture g;
     g.game->debugEnableRooms(true);
-    g.game->debugStartRoom(3);   // 第 4 波：精英 + 层末首领
+    g.game->debugStartRoom(4);   // 第 5 波：精英 ×1
     g.game->debugSetSpawning(false);
     g.game->debugSetWaveTime(0.05f);
     for (int i = 0; i < 30; ++i) {
@@ -2870,26 +2856,29 @@ void testWaveEliteCount() {
         consistent = consistent && counts[i] == expect && f.game->specialSpawnCap() >= counts[i];
     }
     bool monotone = true;
-    for (int i = 1; i < 10; ++i) monotone = monotone && extras[i] >= extras[i - 1];
-    const bool growth = counts[0] == 0 && counts[4] == 1 && counts[8] == 2 && counts[9] == 0 &&
-                        extras[8] > extras[4] && extras[4] > extras[2];
+    // 第 10 波是首领波（额外精英归零），不参与单调性比较
+    for (int i = 1; i < 9; ++i) monotone = monotone && extras[i] >= extras[i - 1];
+    // V1.10.25：只有第 5 波（1 只）与第 9 波（2 只）刷精英，其余波次 0
+    const bool growth = counts[0] == 0 && counts[1] == 0 && counts[2] == 0 && counts[3] == 0 && counts[4] == 1 &&
+                        counts[5] == 0 && counts[6] == 0 && counts[7] == 0 && counts[8] == 2 && counts[9] == 0 &&
+                        extras[4] == 0 && extras[8] == 1;
 
-    // 第 7 波（精英房 + 1 只额外精英）：开场场上有 2 只精英
+    // 第 9 波（精英房 + 1 只额外精英）：开场场上有 2 只精英
     Fixture g;
     g.game->debugEnableRooms(true);
-    g.game->debugStartRoom(6);
+    g.game->debugStartRoom(8);
     int eliteAlive = 0;
     for (const Enemy& e : g.game->enemies()) {
         if (e.alive && e.type == EnemyType::Elite) ++eliteAlive;
     }
-    const bool spawnOk = eliteAlive == 2;
+    const bool spawnOk = eliteAlive == 2;   // 第 9 波：精英房 1 + 额外 1
 
     const bool ok = consistent && monotone && growth && spawnOk;
     check("精英数量随波次", ok,
-          "10 波精英数 %d/%d/%d/%d/%d/%d/%d/%d/%d/%d（额外精英 0,0,0,0,1,1,1,1,2,0 递增）；"
-          "第 7 波开场场上精英 %d 只（精英房 1 + 额外 1）",
+          "10 波精英数 %d/%d/%d/%d/%d/%d/%d/%d/%d/%d（额外精英 %d/%d，其余为 0）；"
+          "第 9 波开场场上精英 %d 只（精英房 1 + 额外 1）",
           counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], counts[8],
-          counts[9], eliteAlive);
+          counts[9], extras[4], extras[8], eliteAlive);
 }
 
 // 63. 精英弹幕（V1.7）：蓄力可读 → 3 发瞄准扇形，命中玩家造成伤害

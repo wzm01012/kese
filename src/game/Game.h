@@ -767,6 +767,7 @@ private:
     int mSpawnCap = 14;          // 同屏总上限（按区域，见 GameParams::zoneScreenCap）
     int mSpecialCap = 1;         // 精英/首领预留名额（见 GameParams::zoneSpecialCap）
     bool mBossPending = false;   // 层末 Boss 还没刷（与最后一波一起登场）
+    bool mWaveBossSpawned = false;   // V1.10.25：本波首领已开场登场（死后立即通关）
     int mAttackersCap = 4;
     int mBatchRemaining = 0;     // 当前批还没刷出来的数量（V1.4.3：批量分摊到多帧）
     float mSpawnTimer = 0.0f;    // 距离下一批的冷却

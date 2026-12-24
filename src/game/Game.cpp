@@ -2133,8 +2133,8 @@ void Game::startRoom(int index) {
     mAttackersCap = node.atk;
     if (mParams.softwareRenderer) mSpawnCap = std::min(mSpawnCap, std::max(1, mParams.maxEnemiesSoft));
     if (mSpecialCap > mSpawnCap) mSpecialCap = mSpawnCap;
-    // 最终首领房：Boss 已在编成（budget 1）里；层末房额外多 1 只 Boss
-    mWaveTotal = node.budget + (node.elite ? 1 : 0) + (node.boss && node.elite ? 1 : 0);
+    // V1.10.25：最终首领房 = 首领（开场即在场，不计预算）+ 预算内普通怪；层末房额外多 1 只 Boss
+    mWaveTotal = node.budget + (node.elite ? 1 : 0) + node.boss;
     mSpawnBudget = node.budget;
     // V1.5：层末节点（精英 + Boss）的 Boss 与最后一波一起登场；最终首领房的 Boss 已在编成里
     mBossPending = node.boss && node.elite;
@@ -2153,6 +2153,12 @@ void Game::startRoom(int index) {
     }
     // 精英房：精英开场即在场（不计入 budget）
     if (node.elite) spawnElite();
+    // V1.10.25：首领波改为「首领开场即在场 + 普通怪照常继续刷」，首领不计入预算
+    mWaveBossSpawned = false;
+    if (node.boss && !node.elite) {
+        spawnEnemyAt(EnemyType::Boss, sampleSpawnPoint(EnemyType::Boss), false);
+        mWaveBossSpawned = true;
+    }
     mBullets.clear();
     // 进入节点立即整批刷出第一波（进节点本身就是一次加载停顿，不必再分摊）
     spawnBatch(true);
@@ -3124,6 +3130,24 @@ void Game::updateRoom(float dt) {
     if (!mRoomsEnabled) return;
     if (mPhase != WavePhase::Battle) return;
     if (mVictory || !mPlayer.alive) return;
+
+    // V1.10.25：首领一死立即通关（首领波里小怪可能还在刷，不等它们清完）
+    if (mWaveBossSpawned) {
+        bool bossAlive = false;
+        for (const Enemy& e : mEnemies) {
+            if (e.alive && e.type == EnemyType::Boss) {
+                bossAlive = true;
+                break;
+            }
+        }
+        if (!bossAlive) {
+            mVictory = true;
+            mPhase = WavePhase::Settle;
+            mSettleTitle = "通关：熔炉之核已被摧毁";
+            setBanner("通关！熔炉之核已被摧毁", 8.0f);
+            return;
+        }
+    }
 
     // V1.6：层末首领不再等预算彻底刷完（有倒计时可能来不及），
     // 预算清空或波次进入最后 1/4 时登场，保证「有 Boss 的波次」名副其实
