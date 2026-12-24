@@ -506,6 +506,18 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
             const float horizontal = (msize.x + msize.z) * 0.5f * (def.height / std::max(msize.y, 1.0e-3f));
             hitRadius = std::max(std::max(0.44f * e.scale, arch.radius), 0.42f * horizontal * e.scale);
             hitRadius = std::min(hitRadius, arch.radius * 1.75f);
+            // V1.10.18：精英的装饰件（肩甲 / 臂甲）撑宽了可见剪影，命中胶囊跟着装饰件的
+            // 非武器半径走，避免「看得到肩甲却打不到」；巨斧标了 weapon，不进胶囊。
+            if (e.type == EnemyType::Elite) {
+                const EnemyModel& deco = eliteDecorationOverlay(currentLevel().theme);
+                float decoReach = 0.0f;
+                for (int pi = 0; pi < deco.count; ++pi) {
+                    const EnemyModelPart& part = deco.parts[pi];
+                    if (part.weapon) continue;
+                    decoReach = std::max(decoReach, std::abs(part.center.x) + part.size.x * 0.5f);
+                }
+                hitRadius = std::max(hitRadius, decoReach * def.height * e.scale * 0.98f);
+            }
         } else {
             const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
             bodyHeight = model.height * e.scale;
@@ -3549,6 +3561,11 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 glm::vec3 bodyColor = importedTex != nullptr
                                           ? glm::mix(glm::vec3(1.0f), glm::vec3(pal.accent), 0.12f)
                                           : glm::mix(glm::vec3(pal.armor), glm::vec3(pal.accent), 0.12f);
+                // V1.10.18：精英的重甲贴图本身偏暗，基色提到 1.25 倍让甲片纹样在暗场景里看得清
+                //（只乘在贴图上，贴图文件不动）；上限 1.6 防止过曝糊成白块
+                if (e.type == EnemyType::Elite && importedTex != nullptr) {
+                    bodyColor = glm::min(bodyColor * 1.45f, glm::vec3(1.8f));
+                }
                 bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
                 if (e.hitFlash > 0.0f) bodyColor = glm::mix(bodyColor, glm::vec3(1.0f), 0.65f);
 

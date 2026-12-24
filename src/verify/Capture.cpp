@@ -236,7 +236,7 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
          "自爆体（尖刺圆壳 + 爆裂体）"},
         {EnemyType::Shield, 2.40f, 1.55f, 2.80f, 1.00f, 46.0f, "enemy_shield.png",
          "盾卫（圆盾躯体 + 覆面头盔）"},
-        {EnemyType::Elite, 6.40f, 4.60f, -0.60f, 2.20f, 46.0f, "enemy_elite.png",
+        {EnemyType::Elite, 2.90f, 3.00f, 2.10f, 2.40f, 46.0f, "enemy_elite.png",
          "精英 · 守卫者（装饰件叠加：肩甲 / 头冠 / 面罩 / 披风 / 巨斧）"},
         {EnemyType::Boss, 10.5f, 9.20f, -5.00f, 4.40f, 50.0f, "enemy_boss.png",
          "首领 · 熔炉之核（巨型石躯）"},
@@ -265,7 +265,7 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
         mGame->debugSpawnEnemyOfType(EnemyType::Elite, glm::vec3(0.0f, 0.0f, 6.0f));
         mGame->debugFinishSpawnAnims();
         const Camera cam =
-            makeCam(glm::vec3(6.40f, 4.60f, -0.60f), glm::vec3(0.0f, 2.20f, 6.00f), 46.0f);
+            makeCam(glm::vec3(2.90f, 3.00f, 2.10f), glm::vec3(0.0f, 2.40f, 6.00f), 46.0f);
         char name[96];
         std::snprintf(name, sizeof(name), "enemy_elite_level%d.png", li + 1);
         ok = shoot(cam, name) && ok;

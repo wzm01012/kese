@@ -1,0 +1,24 @@
+精英「守卫者」本体模型 —— elite.obj / elite_texture.png
+
+来源：OpenGameArt.org 条目 “Cartoon Medieval Knight”
+  条目页：https://opengameart.org/content/cartoon-medieval-knight
+  作者：Lucian Pavel（OpenGameArt 用户名，2017-09-01 发布）
+  许可证：CC0 1.0 Universal（Public Domain Dedication）
+    条目页 “License(s): CC0”；版权说明原文：
+    “Not Neccesary, but if you want to credit, credit with my opengameart name”
+    许可全文：https://creativecommons.org/publicdomain/zero/1.0/
+  下载文件：https://opengameart.org/sites/default/files/Cartoon%20Medieval%20Knight.zip
+    （2,071,874 字节；内含 Knight.fbx 189,900 B / Knight.png 887,268 B / Knight.blend）
+  原始格式：二进制 FBX 7.4（Blender 2.78 导出，Z 轴向上）
+
+本仓库内的改动（CC0 允许任意修改，此处如实记录）：
+  1. 用 tools/import_fbx.py 解析 FBX 的 Geometry（1348 顶点 / 5408 多边形顶点 / 1143 UV），
+     三角化后导出为 OBJ（1910 顶点 / 2536 三角），Z-up 转 Y-up：(x,y,z) → (x,z,-y)，不镜像。
+  2. 原模型是 T 姿，导出的手臂绕肩关节整体下压 62°（--bend-arms 62），让站姿自然；
+     肩部接缝由精英装饰件的肩甲盖住。
+  3. 归一化到身高 1.0、脚底 y=0、x/z 居中（--height 1.0），运行时按敌人定义放大到 4.60 m。
+  4. 贴图 Knight.png 原样复制为 elite_texture.png（1024×1024 RGBA），未改色、未缩放、未重压缩。
+  5. 未重拓扑，未修改原作者的授权说明。
+
+渲染约定：模型本地正面 +Z（导出后实测），按工程约定「本地正面 -Z」在敌人定义里 yawDeg = 180；
+朝向玩家由 Enemy::yawDeg 的平滑转向（限速 + 4° 死区）负责。

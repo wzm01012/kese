@@ -4086,31 +4086,50 @@ void testEnemyAssets() {
         if (!loadObjModel(root + "/assets/enemies/" + def.model, model, &err)) continue;
         ++loaded;
         triangles += model.triangleCount;
-        // V1.10.16：突袭体换成网上下载的高模（≈7.8k 三角），其余五类仍是 OGA 低模（≤2.6k）
-        const int triLimit = (i == 0) ? 8000 : 2600;
+        // V1.10.16：突袭体换成网上下载的高模（≈7.8k 三角）；V1.10.18：精英换成下载的重甲骑士（≈2.5k）
+        const int triLimit = (i == 0) ? 8000 : ((i == 4) ? 3200 : 2600);
         if (model.triangleCount < 100 || model.triangleCount > triLimit) budgetOk = false;
         const glm::vec3 sz = model.size();
         // 站立模型：高度 1–8 个源单位，水平尺寸不超过身高的 2 倍（排除横躺 / 畸形资产）
         if (sz.y < 1.0f || sz.y > 8.0f || sz.x > sz.y * 2.0f || sz.z > sz.y * 2.0f) shapesOk = false;
-        // V1.10.14：UV 必须真的写进顶点（调色板 v≈0.9–1.0、u 0–1），否则贴图会糊成单色
+        // V1.10.14：UV 必须真的写进顶点，否则贴图会糊成单色。
+        // 调色板模型是「v≈0.9–1.0、u 0–1」（突袭体的僵尸图集也是整块取色）；V1.10.18 的精英
+        // 用整张 1024² 图集，改查「UV 铺得开」（两个方向都跨过 0.5 且去重后 UV 数够多）。
         int uvVerts = 0;
         int totalVerts = 0;
+        float uMin = 1.0f, uMax = 0.0f, vMin = 1.0f, vMax = 0.0f;
+        std::vector<unsigned> uvKeys;
         for (const ModelMeshData& sub : model.meshes) {
             for (const ModelVertex& v : sub.vertices) {
                 ++totalVerts;
                 if (v.uv.x > 0.0f && v.uv.y > 0.5f) ++uvVerts;
+                uMin = std::min(uMin, v.uv.x);
+                uMax = std::max(uMax, v.uv.x);
+                vMin = std::min(vMin, v.uv.y);
+                vMax = std::max(vMax, v.uv.y);
+                uvKeys.push_back((static_cast<unsigned>(v.uv.x * 1024.0f) << 12) |
+                                 static_cast<unsigned>(v.uv.y * 1024.0f));
             }
         }
-        if (totalVerts <= 0 || uvVerts * 100 < totalVerts * 95) uvOk = false;
+        std::sort(uvKeys.begin(), uvKeys.end());
+        const int uniqueUv = static_cast<int>(std::unique(uvKeys.begin(), uvKeys.end()) - uvKeys.begin());
+        const bool fullColor = (i == 0 || i == 4);
+        if (totalVerts <= 0) {
+            uvOk = false;
+        } else if (i == 4) {
+            if (uniqueUv < 200 || uMax - uMin < 0.5f || vMax - vMin < 0.5f) uvOk = false;
+        } else if (uvVerts * 100 < totalVerts * 95) {
+            uvOk = false;
+        }
         // 敌人贴图必须存在且能被 stb_image 解码：
-        // OGA 五类是 3–16×1 调色板；V1.10.16 的突袭体是一整张全彩图集（≥256²，颜色数 > 64）
+        // OGA 四类是 3–16×1 调色板；V1.10.16 / V1.10.18 的突袭体、精英是整张全彩图集（≥256²，颜色数 > 64）
         ImageData pal;
         std::string perr;
         if (!loadImageFile(root + "/assets/enemies/" + def.palette, pal, &perr)) {
             paletteOk = false;
         } else {
             ++palettes;
-            if (i == 0) {
+            if (fullColor) {
                 if (pal.width < 256 || pal.height < 256) textureOk = false;
                 // 15 位色桶统计：全彩图集应有几十种以上颜色，纯色/单像素贴图会被判失败
                 std::vector<unsigned char> seen(1u << 15, 0);
@@ -4155,7 +4174,7 @@ void testEnemyAssets() {
     const bool ok = loaded == enemyAssetCount() && loaded == 6 && triangles < 15000 && budgetOk && shapesOk &&
                     namesOk && license && tiersOk && fallback && uvOk && paletteOk && textureOk && palettes == 6;
     check("敌人模型资产：CC0 + 贴图 + 许可记录", ok,
-          "模型 %d/6（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/6（调色板规格=%s，突袭体全彩图集=%s），"
+          "模型 %d/6（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/6（调色板规格=%s，近战/精英全彩图集=%s），"
           "许可文件含 CC0=%s，体型阶梯=%s，缺失时回退=%s",
           loaded, triangles, budgetOk ? "是" : "否", shapesOk ? "是" : "否", namesOk ? "是" : "否",
           uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", textureOk ? "是" : "否", license ? "是" : "否",
@@ -4245,7 +4264,7 @@ void testEliteDecorations() {
 
     int parts = 0;
     int decoTris = 0;
-    bool weaponFree = true;
+    int weaponParts = 0;
     bool inBounds = true;
     float maxX = 0.0f;
     float maxZ = 0.0f;
@@ -4259,7 +4278,11 @@ void testEliteDecorations() {
         for (int i = 0; i < deco.count; ++i) {
             const EnemyModelPart& p = deco.parts[i];
             if (t == 0) decoTris += meshTris(p.mesh);
-            if (p.weapon) weaponFree = false;
+            // V1.10.18：巨斧标了 weapon，允许伸出本体轮廓（也不进命中胶囊），单独计数
+            if (p.weapon) {
+                if (t == 0) ++weaponParts;
+                continue;
+            }
             const glm::vec3 lo = p.center - p.size * 0.5f;
             const glm::vec3 hi = p.center + p.size * 0.5f;
             if (lo.x < bmin.x - 0.02f || hi.x > bmax.x + 0.02f || lo.z < bmin.z - 0.02f ||
@@ -4285,13 +4308,26 @@ void testEliteDecorations() {
         }
     }
     const bool budget = bodyOk && decoTris > 0 && body.triangleCount + decoTris <= body.triangleCount * 2;
-    const bool ok = bodyOk && parts >= 20 && parts <= 32 && budget && weaponFree && inBounds && themed;
+    // V1.10.18：装饰件外缘 → 命中胶囊必须罩住（castShot 对精英按这个半径取 max），
+    // 且不能宽到离谱（碰撞半径 1.60 倍以内），巨斧必须标 weapon 不进胶囊
+    const EnemyAssetDef& def = enemyAssetDef(static_cast<int>(EnemyType::Elite));
+    const EnemyArchetype& arch = enemyArchetype(EnemyType::Elite);
+    const float worldH = def.height * arch.scale;
+    const float decoWorld = maxX * worldH;
+    const float capsule = std::max(decoWorld * 0.98f, std::max(0.44f * arch.scale, arch.radius));
+    const bool capsuleOk = capsule >= decoWorld * 0.95f && decoWorld <= arch.radius * 1.60f &&
+                           capsule <= arch.radius * 1.75f;
+    const bool weaponOk = weaponParts == 3;
+    const bool ok = bodyOk && parts >= 20 && parts <= 32 && budget && weaponOk && inBounds && themed && capsuleOk;
     check("精英装饰件：叠加不替换 + 面数预算 + 四关换色", ok,
           "本体 %d 三角 + 装饰 %d 件约 %d 三角（≤2× 本体=%s），四关配色有差异=%s，"
-          "装饰不出本体包围盒=%s（x≤%.2f z≤%.2f y≤%.2f），不含武器件=%s",
+          "装饰不出本体包围盒=%s（x≤%.2f z≤%.2f y≤%.2f），武器件 %d 件（巨斧不进胶囊=%s），"
+          "装饰外缘 %.2f m → 命中胶囊 %.2f m（碰撞 %.2f m，覆盖=%s）",
           body.triangleCount, parts, decoTris, budget ? "是" : "否", themed ? "是" : "否",
           inBounds ? "是" : "否", static_cast<double>(maxX), static_cast<double>(maxZ),
-          static_cast<double>(maxY), weaponFree ? "是" : "否");
+          static_cast<double>(maxY), weaponParts, weaponOk ? "是" : "否",
+          static_cast<double>(decoWorld), static_cast<double>(capsule), static_cast<double>(arch.radius),
+          capsuleOk ? "是" : "否");
 }
 
 // 71.3 V1.10.15：非 Boss 体型放大后仍能通过窄通道（后巷净宽 1.8 m）
