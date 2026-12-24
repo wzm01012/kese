@@ -48,6 +48,11 @@ struct EnemyPalette {
 
 // 同一类型在不同关卡换配色；同类型同关卡恒定（返回静态缓存）
 const EnemyModel& enemyModelTemplate(EnemyType type, LevelTheme theme);
+
+// V1.10.17：近战（下载的 CC0 僵尸）外挂装饰件——与导入模型同一套局部单位（高 ≈1.19、正面 +Z），
+// 渲染时共用本体的变换矩阵；按关卡主题换色，全部落在本体包围盒内（不改变碰撞 / 命中胶囊）。
+const EnemyModel& gruntDecorationOverlay(LevelTheme theme);
+
 EnemyPalette enemyPalette(EnemyType type, LevelTheme theme);
 
 const char* enemyThemeName(LevelTheme theme);

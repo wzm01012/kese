@@ -3565,6 +3565,35 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 m = glm::translate(m, glm::vec3(-mc.x, -importedData->boundsMin.y, -mc.z));
                 body.model = m;
                 out.opaque.push_back(body);
+
+                // V1.10.17：近战在下载模型外叠加引擎低模装饰件——共用本体的变换矩阵（含身高缩放 / 朝向），
+                // 只换装饰件的平色，贴图仍用素材原图；按关卡主题换色，四关同一只怪有辨识度。
+                if (e.type == EnemyType::Grunt) {
+                    const EnemyModel& deco = gruntDecorationOverlay(currentLevel().theme);
+                    for (int pi = 0; pi < deco.count; ++pi) {
+                        const EnemyModelPart& part = deco.parts[pi];
+                        glm::vec3 partColor = part.color;
+                        partColor = glm::mix(partColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
+                        if (e.hitFlash > 0.0f) partColor = glm::mix(partColor, glm::vec3(1.0f), 0.65f);
+
+                        RenderObject piece;
+                        piece.mesh = &enemyPartMesh(part.mesh);
+                        piece.color = glm::vec4(partColor, 1.0f);
+                        piece.emissive = part.emissive;
+                        piece.specular = 0.08f;
+                        // 装饰件在模型单位下尺寸更小，阴影门槛按缩放后 ≈0.02 m³ 折算
+                        const float volume = part.size.x * part.size.y * part.size.z;
+                        piece.castShadow = (part.emissive <= 0.0f && volume >= 0.004f);
+                        glm::mat4 dm = m;
+                        dm = glm::translate(dm, part.center);
+                        if (part.yawDeg != 0.0f) {
+                            dm = glm::rotate(dm, glm::radians(part.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                        }
+                        dm = glm::scale(dm, part.size);
+                        piece.model = dm;
+                        out.opaque.push_back(piece);
+                    }
+                }
             } else {
                 const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
                 const float scale = e.scale * (0.35f + 0.65f * e.spawnAnim);

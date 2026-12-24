@@ -4226,6 +4226,70 @@ void testEnemyFacing() {
           stable ? "是" : "否", quadOk ? "是" : "否", static_cast<double>(worstDot));
 }
 
+// 71.3 V1.10.17：近战下载模型外挂装饰件——件数 / 面数预算 / 四关换色 / 不越出本体轮廓
+void testGruntDecorations() {
+    const std::string root = assetRootForTest();
+    ModelData body;
+    std::string err;
+    const bool bodyOk = loadObjModel(root + "/assets/enemies/grunt.obj", body, &err);
+
+    auto meshTris = [](EnemyMeshKind kind) {
+        switch (kind) {
+            case EnemyMeshKind::Cylinder: return 128;
+            case EnemyMeshKind::Sphere:   return 768;
+            case EnemyMeshKind::Cone:     return 64;
+            case EnemyMeshKind::Torus:    return 960;
+            default:                      return 12;
+        }
+    };
+
+    int parts = 0;
+    int decoTris = 0;
+    bool weaponFree = true;
+    bool inBounds = true;
+    float maxX = 0.0f;
+    float maxZ = 0.0f;
+    float maxY = 0.0f;
+    const glm::vec3 bmin = body.boundsMin;
+    const glm::vec3 bmax = body.boundsMax;
+    for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
+        const EnemyModel& deco = gruntDecorationOverlay(static_cast<LevelTheme>(t));
+        if (t == 0) parts = deco.count;
+        if (deco.count != parts) inBounds = false;   // 四关骨架必须一致
+        for (int i = 0; i < deco.count; ++i) {
+            const EnemyModelPart& p = deco.parts[i];
+            if (t == 0) decoTris += meshTris(p.mesh);
+            if (p.weapon) weaponFree = false;
+            const glm::vec3 lo = p.center - p.size * 0.5f;
+            const glm::vec3 hi = p.center + p.size * 0.5f;
+            if (lo.x < bmin.x - 0.02f || hi.x > bmax.x + 0.02f || lo.z < bmin.z - 0.02f ||
+                hi.z > bmax.z + 0.02f || lo.y < bmin.y - 0.02f || hi.y > bmax.y + 0.02f) {
+                inBounds = false;
+            }
+            maxX = std::max(maxX, std::max(std::abs(lo.x), std::abs(hi.x)));
+            maxZ = std::max(maxZ, std::max(std::abs(lo.z), std::abs(hi.z)));
+            maxY = std::max(maxY, hi.y);
+        }
+    }
+    // 四关配色必须有区分（取肩甲颜色对比）
+    glm::vec3 colors[4];
+    for (int t = 0; t < 4; ++t) colors[t] = gruntDecorationOverlay(static_cast<LevelTheme>(t)).parts[0].color;
+    bool themed = true;
+    for (int a = 0; a < 4; ++a) {
+        for (int b = a + 1; b < 4; ++b) {
+            if (glm::distance(colors[a], colors[b]) < 0.03f) themed = false;
+        }
+    }
+    const bool budget = bodyOk && decoTris > 0 && body.triangleCount + decoTris <= body.triangleCount * 2;
+    const bool ok = bodyOk && parts >= 18 && parts <= 30 && budget && weaponFree && inBounds && themed;
+    check("近战装饰件：叠加不替换 + 面数预算 + 四关换色", ok,
+          "本体 %d 三角 + 装饰 %d 件约 %d 三角（≤2× 本体=%s），四关配色有差异=%s，"
+          "装饰不出本体包围盒=%s（x≤%.2f z≤%.2f y≤%.2f），不含武器件=%s",
+          body.triangleCount, parts, decoTris, budget ? "是" : "否", themed ? "是" : "否",
+          inBounds ? "是" : "否", static_cast<double>(maxX), static_cast<double>(maxZ),
+          static_cast<double>(maxY), weaponFree ? "是" : "否");
+}
+
 // 71.3 V1.10.15：非 Boss 体型放大后仍能通过窄通道（后巷净宽 1.8 m）
 void testEnemyCorridorFit() {
     Fixture f;
@@ -4989,6 +5053,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEnemyModelRender();
     testWeaponAssets();
     testEnemyAssets();
+    testGruntDecorations();
     testEnemyFacing();
     testEnemyCorridorFit();
     testCorpseBox();
