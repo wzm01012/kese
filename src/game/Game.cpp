@@ -3577,8 +3577,8 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     // 只动颜色与少量透明件，不加雨 / bloom / 战斗粒子；其它关卡雾密度保持 0，参数回到 GameParams。
     const bool cityDusk = mRoom.theme() == RoomTheme::CityStreet && mParams.cityAtmosphere;
     if (cityDusk) {
-        out.ambientSky = glm::vec3(0.31f, 0.27f, 0.31f);
-        out.ambientGround = glm::vec3(0.13f, 0.11f, 0.12f);
+        out.ambientSky = cityAmbientSky();
+        out.ambientGround = cityAmbientGround();
         out.fogColor = glm::vec3(0.60f, 0.47f, 0.44f);
         out.fogDensity = cityFogDensity();
         out.fogStart = cityFogStart();

@@ -472,6 +472,9 @@ public:
     static float cityFogDensity() { return 0.016f; }
     static float cityFogStart() { return 7.0f; }
     static int cityDustCount() { return 32; }
+    // V1.10.31：第一关黄昏半球环境光（比 V1.10.29 回补一档，但保持暖暗、不发白）
+    static glm::vec3 cityAmbientSky() { return glm::vec3(0.40f, 0.35f, 0.38f); }
+    static glm::vec3 cityAmbientGround() { return glm::vec3(0.18f, 0.15f, 0.15f); }
 
     // V1.10.14：截图用——直接给场上敌人设置受击闪白，验证贴图在闪白时仍正常
     void debugFlashEnemies(float v) {
