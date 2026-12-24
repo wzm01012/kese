@@ -279,13 +279,14 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     // 其余全屏覆盖层（波末结算 / 升级卡 / 商店 / 替换 / 选关）：只画覆盖层本身，
     // 停画底层战斗 HUD（避免武器栏/血条透出来叠字），但覆盖层和操作提示必须照常绘制。
     const bool overlayOpen = game.waveSettling() || game.cardOpen() || game.shopOpen() || game.replaceOpen() ||
-                             game.levelSelectOpen();
+                             game.levelSelectOpen() || game.paused();
     if (overlayOpen) {
         drawSettlePanel(game, ctx);
         drawShopPanel(game, params, ctx);
         drawReplacePanel(game, ctx);
         drawCardPanel(game, ctx);
         drawLevelSelectPanel(game, ctx);
+        drawPausePanel(game, ctx);   // V1.10.24：ESC 暂停菜单（画在关卡选择之上）
         drawNotice();
         return;
     }
@@ -721,7 +722,7 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
     {
         char hint[192];
         std::snprintf(hint, sizeof(hint),
-                      "WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · M 关卡 · Esc 释放鼠标 · F1 参数");
+                      "WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · M 关卡 · Esc 暂停 · F1 参数");
         // V1.10.0：底部改为单排武器栏后，操作提示挪到顶部状态栏下方，避免和武器槽/道具格叠字
         textWithShadow(dl, ImVec2(lay.hint.x, lay.hint.y + lay.hint.h + 4.0f), IM_COL32(170, 180, 190, 190),
                        hint);
@@ -883,6 +884,7 @@ void Ui::clearOverlayRequests() {
     mLevelChoice = -1;
     mReplaceSlot = -1;
     mReplaceCancel = false;
+    mPauseAction = -1;
 }
 
 // 波次结算（V1.6）：Brotato 波末第一段，展示本波战果，之后才是升级属性 → 商店
@@ -1036,6 +1038,60 @@ void Ui::drawLevelSelectPanel(Game& game, const UiContext& ctx) {
                  "素材许可：Quaternius（CC0 1.0）· 「Big arm 巨臂」by Quaternius — CC-BY 3.0");
     textCentered(dl, ImVec2(screen.x * 0.5f, y0 + cardH + 80.0f), IM_COL32(150, 162, 176, 210),
                  "模型来源 poly.pizza · 完整素材清单与许可原文见 docs/ASSETS.md");
+}
+
+// V1.10.24：ESC 暂停菜单 —— 继续 / 结束本批次 / 关卡选择
+// 「结束本批次」清掉本波剩余怪（场上存活 + 未刷出的批次 + 待登场首领），本波立即结束进入波末结算。
+void Ui::drawPausePanel(Game& game, const UiContext& ctx) {
+    (void)ctx;
+    if (!game.paused()) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(6, 8, 12, 196));
+
+    const float w = 480.0f;
+    const float h = 344.0f;
+    const ImVec2 a(screen.x * 0.5f - w * 0.5f, screen.y * 0.5f - h * 0.5f);
+    const ImVec2 b(a.x + w, a.y + h);
+    dl->AddRectFilled(a, b, IM_COL32(18, 21, 26, 248), 8.0f);
+    dl->AddRect(a, b, IM_COL32(110, 175, 235, 250), 8.0f, 0, 2.0f);
+    dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(b.x, a.y + 6.0f), IM_COL32(150, 235, 205, 255), 4.0f);
+
+    textCentered(dl, ImVec2(screen.x * 0.5f, a.y + 34.0f), IM_COL32(240, 246, 252, 250), "暂停");
+    char sub[160];
+    std::snprintf(sub, sizeof(sub), "第 %d/%d 波 · 剩余敌人 %d（待刷 %d）· 倒计时 %.0f s", game.roomIndex() + 1,
+                  game.roomTotal(), game.enemiesAlive(), game.spawnRemaining(),
+                  static_cast<double>(std::max(game.waveTimeLeft(), 0.0f)));
+    textCentered(dl, ImVec2(screen.x * 0.5f, a.y + 66.0f), IM_COL32(178, 194, 210, 235), sub);
+
+    struct Button {
+        const char* label;
+        int action;
+        ImU32 fill;
+        ImU32 text;
+    };
+    const Button buttons[3] = {
+        {"继续游戏（Esc）", 0, IM_COL32(58, 74, 92, 245), IM_COL32(240, 246, 252, 250)},
+        {"结束本批次（清空本波剩余怪）", 1, IM_COL32(96, 62, 40, 245), IM_COL32(255, 222, 178, 250)},
+        {"关卡选择（M）", 2, IM_COL32(34, 44, 56, 245), IM_COL32(206, 220, 236, 245)},
+    };
+    float y = a.y + 92.0f;
+    for (const Button& btn : buttons) {
+        const ImVec2 p0(a.x + 34.0f, y);
+        const ImVec2 p1(b.x - 34.0f, y + 52.0f);
+        const bool hover = ImGui::IsMouseHoveringRect(p0, p1, false);
+        if (hover && ImGui::IsMouseClicked(0)) mPauseAction = btn.action;
+        dl->AddRectFilled(p0, p1, btn.fill, 6.0f);
+        dl->AddRect(p0, p1, hover ? IM_COL32(255, 255, 255, 235) : IM_COL32(96, 110, 126, 200), 6.0f, 0,
+                    hover ? 3.0f : 1.5f);
+        textCentered(dl, ImVec2(screen.x * 0.5f, y + 15.0f), btn.text, btn.label);
+        y += 62.0f;
+    }
+
+    textCentered(dl, ImVec2(screen.x * 0.5f, b.y - 42.0f), IM_COL32(214, 196, 160, 225),
+                 "结束本批次：不给击杀 / 经验 / 材料，直接进入波末结算（最终首领波＝直接通关结算）");
+    textCentered(dl, ImVec2(screen.x * 0.5f, b.y - 22.0f), IM_COL32(150, 162, 176, 210),
+                 "暂停期间倒计时与刷怪全部冻结 · 点击按钮或按 Esc 继续");
 }
 
 // V1.8 攻击范围圈（HUD）：把脚下的世界空间圆环投影成屏幕折线，随道具/属性实时变大

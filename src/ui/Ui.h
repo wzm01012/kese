@@ -66,6 +66,8 @@ public:
     bool settleContinue() const { return mSettleContinue; }
     bool runOverRestart() const { return mRunOverRestart; }
     int levelChoice() const { return mLevelChoice; }
+    // V1.10.24：ESC 暂停菜单按钮 —— -1 无 / 0 继续 / 1 结束本批次 / 2 打开关卡选择
+    int pauseAction() const { return mPauseAction; }
     int replaceSlot() const { return mReplaceSlot; }
     bool replaceCancel() const { return mReplaceCancel; }
     void clearOverlayRequests();
@@ -76,6 +78,7 @@ private:
     void drawSettlePanel(Game& game, const UiContext& ctx);
     void drawRunOverPanel(Game& game, const UiContext& ctx);
     void drawLevelSelectPanel(Game& game, const UiContext& ctx);
+    void drawPausePanel(Game& game, const UiContext& ctx);
     void drawRangeRing(Game& game, const UiContext& ctx, const ImVec2& screen);
     void drawAttrPanel(Game& game, const GameParams& params, const ImVec2& a, const ImVec2& b);
     void drawReplacePanel(Game& game, const UiContext& ctx);
@@ -96,6 +99,7 @@ private:
     bool mSettleContinue = false;
     bool mRunOverRestart = false;
     int mLevelChoice = -1;
+    int mPauseAction = -1;
     int mReplaceSlot = -1;
     bool mReplaceCancel = false;
     float mAttrScroll = 0.0f;   // 属性面板滚动位置

@@ -4536,6 +4536,67 @@ void testBossDecorations() {
           static_cast<double>(arch.radius), capsuleOk ? "是" : "否");
 }
 
+// V1.10.24：ESC 暂停 + 「结束本批次」——清空本波剩余怪（含待刷批次）并立即进入波末结算；
+// 暂停期间倒计时 / 刷怪冻结；最终首领波按同一语义直接判通关。
+void testEndWaveBatch() {
+    Fixture f;
+    f.game->debugEnableRooms(true);
+    f.game->chooseLevel(0);
+    f.game->debugStartRoom(0);
+    for (int i = 0; i < 240; ++i) f.game->update(kDt, GameInput{});
+    const bool hadEnemies = f.game->enemiesAlive() > 0;
+    const bool hadPending = f.game->spawnRemaining() > 0;
+    const bool inBattle = f.game->wavePhase() == 0;
+
+    // ① 暂停冻结：倒计时与存活数都不应变化
+    f.game->setPaused(true);
+    const float t0 = f.game->waveTimeLeft();
+    const int alive0 = f.game->enemiesAlive();
+    for (int i = 0; i < 60; ++i) f.game->update(kDt, GameInput{});
+    const bool frozen = std::abs(f.game->waveTimeLeft() - t0) < 1.0e-4f && f.game->enemiesAlive() == alive0;
+    f.game->setPaused(false);
+    const bool resumed = !f.game->paused();
+
+    // ② 结束本批次：存活怪 + 未刷出预算一起清，本波直接结束进入结算
+    f.game->endWaveBatch();
+    const bool cleared = f.game->enemiesAlive() == 0;
+    const bool budgetCleared = f.game->spawnRemaining() == 0;
+    const bool settled = f.game->waveSettling();
+    const bool quitPause = !f.game->paused();
+    const bool playerAlive = f.game->player().alive;
+    const bool titleOk = std::string(f.game->settleTitle()).find("提前清场") != std::string::npos;
+
+    // ③ 结算继续推进：升级三选一或商店（本波不再恢复）
+    for (int i = 0; i < 900; ++i) f.game->update(kDt, GameInput{});
+    const bool advanced = f.game->shopOpen() || f.game->cardOpen();
+    for (int i = 0; i < 900; ++i) f.game->update(kDt, GameInput{});
+    const bool noResurrect = f.game->enemiesAlive() == 0;
+
+    // ④ 最终首领波：同一语义 → 直接判通关（不弹商店）
+    Fixture g;
+    g.game->debugEnableRooms(true);
+    g.game->chooseLevel(0);
+    g.game->debugStartRoom(9);
+    g.game->debugClearEnemies();
+    g.game->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, 6.0f), false);
+    g.game->debugFinishSpawnAnims();
+    const bool bossAlive = g.game->enemiesAlive() > 0;
+    g.game->endWaveBatch();
+    const bool victory = g.game->victory();
+    const bool bossGone = g.game->enemiesAlive() == 0;
+
+    const bool ok = hadEnemies && hadPending && inBattle && frozen && resumed && cleared && budgetCleared &&
+                    settled && quitPause && playerAlive && titleOk && advanced && noResurrect && bossAlive &&
+                    victory && bossGone;
+    check("暂停 + 结束本批次：清怪 / 冻结 / 结算 / 首领波通关", ok,
+          "本波存活 %d 待刷 %d（战前=%s/%s），暂停冻结=%s，结束后 存活 0=%s 待刷 0=%s 进入结算=%s"
+          "（文案含提前清场=%s），结算后进入商店/升级=%s、不会再刷怪=%s；首领波：首领在场=%s → 直接通关=%s",
+          alive0, t0 >= 0.0f ? hadPending : 0, hadEnemies ? "是" : "否", hadPending ? "是" : "否",
+          frozen ? "是" : "否", cleared ? "是" : "否", budgetCleared ? "是" : "否", settled ? "是" : "否",
+          titleOk ? "是" : "否", advanced ? "是" : "否", noResurrect ? "是" : "否",
+          bossAlive ? "是" : "否", victory ? "是" : "否");
+}
+
 // 71.3 V1.10.15：非 Boss 体型放大后仍能通过窄通道（后巷净宽 1.8 m）
 void testEnemyCorridorFit() {
     Fixture f;
@@ -5296,6 +5357,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testCityScene();
     testCitySpawnClearance();
     testCityBoss();
+    testEndWaveBatch();
     testEnemyModels();
     testEnemyModelRender();
     testWeaponAssets();

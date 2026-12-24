@@ -1805,6 +1805,8 @@ void Game::updateFx(float dt) {
 void Game::update(float dt, const GameInput& input) {
     ++mFrameIndex;
     dt = glm::clamp(dt, 0.0f, 0.05f);
+    // V1.10.24：ESC 暂停菜单打开时冻结整帧（不再推进倒计时 / 刷怪 / 弹道 / 伤害）
+    if (mPaused) return;
     updateFx(dt);
 
     if (input.restart) {
@@ -2497,6 +2499,40 @@ void Game::endWave(bool timeout) {
     mOvertime = false;   // 波已结束：HUD 不再显示「加时」
     setBanner("波次结算", 1.6f);
     if (mAudio) mAudio->play(Sfx::LevelUp, 0.4f);
+}
+
+// V1.10.24：「结束本批次」——ESC 暂停菜单里的按钮
+// 语义：本波剩余内容全部放弃（不给击杀 / 经验 / 材料），立即进入波末结算。
+//   · 普通波 / 精英波：清场上存活怪 + 未刷出的批次 + 待登场首领 → endWave(false)（结算文案「提前清场」）
+//   · 最终首领波：与击杀首领一致 → 直接判通关（mVictory，不弹商店）
+void Game::endWaveBatch() {
+    if (mPhase != WavePhase::Battle || mVictory || !mPlayer.alive) return;
+    mPaused = false;
+
+    // ① 场上存活怪（含精英 / 首领）：直接移除，不结算击杀与掉落
+    for (Enemy& e : mEnemies) e.alive = false;
+    // ② 尚未刷出的批次 + 待登场首领
+    mSpawnBudget = 0;
+    mBatchRemaining = 0;
+    mSpawnTimer = 0.0f;
+    mBossPending = false;
+
+    const auto& nodes = roomNodes();
+    if (mRoomIndex >= 0 && mRoomIndex < static_cast<int>(nodes.size())) {
+        const RoomNode& node = nodes[static_cast<size_t>(mRoomIndex)];
+        if (node.boss && !node.elite) {
+            // 最终首领波：跳过首领后与「击杀首领」同一条通关路径
+            mVictory = true;
+            mPhase = WavePhase::Settle;
+            mSettleTimer = economyTuning().settleAutoSeconds;
+            mBullets.clear();
+            mSettleTitle = "通关：熔炉之核已被摧毁（本批次提前结束）";
+            setBanner("通关！熔炉之核已被摧毁", 8.0f);
+            if (mAudio) mAudio->play(Sfx::LevelUp, 0.5f);
+            return;
+        }
+    }
+    endWave(false);
 }
 
 void Game::advanceAfterSettle() {

@@ -392,6 +392,14 @@ public:
     const char* levelName() const;
     int levelCount() const { return levelDefCount(); }
     bool levelSelectOpen() const { return mLevelSelectOpen; }
+    // V1.10.24：ESC 暂停菜单（打开时整帧不推进模拟）
+    bool paused() const { return mPaused; }
+    void setPaused(bool paused) { mPaused = paused; }
+    void togglePause() { mPaused = !mPaused; }
+    // V1.10.24：「结束本批次」——清掉本波剩余怪（场上存活 + 未刷出的批次 + 待登场首领），
+    // 本波立即判定结束并进入波末结算（结算完照常升级 / 商店 / 下一波）。
+    // 最终首领波按同一语义处理：直接判通关结算（不弹商店），与击杀首领一致。
+    void endWaveBatch();
     void openLevelSelect() { mLevelSelectOpen = true; }
     void closeLevelSelect() { mLevelSelectOpen = false; }
     // V1.8.1：启动选关（游戏启动后先进选关界面，选完才真正开打）
@@ -751,6 +759,8 @@ private:
     // V1.8：当前关卡（0 起）+ 关卡选择面板是否打开
     int mLevelIndex = 0;
     bool mLevelSelectOpen = false;
+    bool mPaused = false;              // V1.10.24：ESC 暂停
+
     bool mStartupSelect = false;   // V1.8.1：启动选关（不选不开打，Esc / M 不可关闭）
     int mWaveTotal = 0;          // 本节点总预算（含精英/首领）
     int mSpawnBudget = 0;        // 还没刷出来的预算
