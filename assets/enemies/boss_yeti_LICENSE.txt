@@ -1,0 +1,25 @@
+首领「熔炉之核」第二关（实验室）本体模型 —— boss_yeti.obj / boss_yeti_texture.png
+
+来源：Poly Pizza 模型页 “Yeti”（Quaternius 出品）
+  模型页：https://poly.pizza/m/xtMYEVzyw0
+  作者：Quaternius（https://quaternius.com）
+  许可证：CC0 1.0 Universal（Public Domain Dedication）
+    页面标注结构化字段 “Licence”: “CC0 1.0”；条目页标题 “Yeti - Free Model By Quaternius”
+    许可全文：https://creativecommons.org/publicdomain/zero/1.0/
+  格式：GLB（Poly Pizza 镜像，2026-12-24 下载，与本仓库 assets/preview/candidates/yeti 同一份）
+  贴图：GLB 内 images[0]（32×32 PNG，3,567 字节）
+
+为什么用它：
+  V1.10.23 玩家要求「四关 boss 换模型」——第二关（实验室）用这只雪怪：宽厚上身 + 短腿，
+  在 8.64 m 档位下剪影敦实，与第一关的机械守卫区分明显。
+
+本仓库内的改动（CC0 允许任意修改，此处如实记录）：
+  1. tools/import_glb.py 离线解析 GLB，烘焙 “Idle” 第 0 帧到顶点（静态姿势），导出 OBJ（3,070 三角）。
+  2. 归一化到身高 1.0、脚底 y=0、x/z 居中；运行时按首领档位放大 4.0 倍 → 8.64 m。
+  3. UV **不翻转**（`--no-uv-flip`，与同批 Quaternius 素材一致）。
+  4. 贴图原样导出（32×32 PNG，3,567 字节），未改色、未缩放、未重压缩。
+  5. 未重拓扑；运行时只叠 4–5 件引擎内发光装饰（视缝 / 胸核），不改本体贴图。
+
+渲染约定：模型本地正面 +Z（胸口的 X 形护板朝 +Z），按工程约定「本地正面 -Z」在敌人定义里
+yawDeg = 180；朝向玩家由 Enemy::yawDeg 的平滑转向（限速 + 4° 死区）负责。
+贴图 32×32 ≤ 64 px，沿用贴图上传的最近邻过滤。

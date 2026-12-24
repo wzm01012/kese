@@ -165,6 +165,58 @@ void buildEliteArmor(Builder& b, LevelTheme theme) {
     }
 }
 
+// V1.10.23：首领「熔炉之核」按关卡换本体后的少量强调件（每只 5–6 件，全部方块 = 60–72 三角）。
+// 要求「保持模型原貌、不给人形 boss 堆甲」，所以只做「一眼看出是哪一关」的小面积发光 / 主题色：
+//   第一关 Mech：狗头视缝 + 胸板胸核 + 双肩甲 + 背灯
+//   第二关 Yeti：双眼灯 + 胸口核心 + 肩线 + 领口条
+//   第三关 Skeleton：面甲视缝 + 冠饰 + 胸核 + 双肩线
+//   第四关 Skeleton 巨骨战锤：面部视缝 + 胸腔核心 + 背冠 + 双肩线（这只本地正面在 -Z，装饰也放在 -Z 侧）
+// 坐标同样是「归一化身高 1.0、脚底 y=0、x/z 居中」的模型空间，按各只实测切片摆放：
+//   Mech  bbox x±0.443 z±0.334：头前 z≈0.08、胸 y 0.55–0.70 前 z≈0.18、肩 y≈0.66 |x|≈0.34
+//   Yeti  bbox x±0.491 z±0.331：头前 z≈0.33、胸 y≈0.62 前 z≈0.29
+//   Skel  bbox x±0.308 z±0.274：头前 z≈0.27、胸 y≈0.62 前 z≈0.27、肩 y≈0.80 |x|≈0.17
+//   Axe   bbox x±0.674 z±0.503：头前 z≈-0.43、胸 y≈0.55 z≈-0.33（正面为 -Z）
+void buildBossArmor(Builder& b, LevelTheme theme) {
+    const ThemeColors c = themeColors(theme);
+    const glm::vec3 steel = mix3(c.armor, glm::vec3(0.36f, 0.39f, 0.44f), 0.40f);
+    const glm::vec3 dark = mix3(shade(c.plate, 0.58f), c.armor, 0.30f);
+    const glm::vec3 accent = c.accent;
+    const glm::vec3 glow = c.glow;
+
+    switch (theme) {
+        case LevelTheme::City:
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.905f, 0.095f}, {0.100f, 0.022f, 0.010f}, glow, 0.9f);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, 0.185f}, {0.170f, 0.100f, 0.016f}, dark);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, 0.198f}, {0.050f, 0.050f, 0.010f}, glow, 1.0f);
+            b.add(EnemyMeshKind::Cube, {-0.345f, 0.665f, 0.000f}, {0.150f, 0.060f, 0.240f}, steel);
+            b.add(EnemyMeshKind::Cube, {0.345f, 0.665f, 0.000f}, {0.150f, 0.060f, 0.240f}, steel);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.560f, -0.280f}, {0.100f, 0.060f, 0.014f}, accent, 0.2f);
+            break;
+        case LevelTheme::Lab:
+            b.add(EnemyMeshKind::Cube, {-0.100f, 0.905f, 0.325f}, {0.060f, 0.035f, 0.012f}, glow, 1.0f);
+            b.add(EnemyMeshKind::Cube, {0.100f, 0.905f, 0.325f}, {0.060f, 0.035f, 0.012f}, glow, 1.0f);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.620f, 0.295f}, {0.120f, 0.080f, 0.014f}, glow, 0.8f);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.700f, 0.290f}, {0.300f, 0.030f, 0.012f}, accent);
+            b.add(EnemyMeshKind::Cube, {-0.300f, 0.680f, 0.000f}, {0.120f, 0.060f, 0.160f}, dark);
+            b.add(EnemyMeshKind::Cube, {0.300f, 0.680f, 0.000f}, {0.120f, 0.060f, 0.160f}, dark);
+            break;
+        case LevelTheme::Courtyard:
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.905f, 0.272f}, {0.130f, 0.022f, 0.010f}, glow, 0.9f);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.985f, 0.100f}, {0.090f, 0.028f, 0.080f}, accent);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.620f, 0.268f}, {0.060f, 0.060f, 0.012f}, glow, 1.0f);
+            b.add(EnemyMeshKind::Cube, {-0.165f, 0.800f, 0.020f}, {0.050f, 0.030f, 0.120f}, accent);
+            b.add(EnemyMeshKind::Cube, {0.165f, 0.800f, 0.020f}, {0.050f, 0.030f, 0.120f}, accent);
+            break;
+        default:   // Marsh：巨骨战锤
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.900f, -0.400f}, {0.100f, 0.022f, 0.010f}, glow, 0.9f);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.550f, -0.330f}, {0.120f, 0.100f, 0.012f}, glow, 1.0f);
+            b.add(EnemyMeshKind::Cube, {0.0f, 0.970f, -0.300f}, {0.140f, 0.030f, 0.080f}, accent);
+            b.add(EnemyMeshKind::Cube, {-0.260f, 0.700f, -0.220f}, {0.060f, 0.040f, 0.140f}, accent);
+            b.add(EnemyMeshKind::Cube, {0.260f, 0.700f, -0.220f}, {0.060f, 0.040f, 0.140f}, accent);
+            break;
+    }
+}
+
 // —— 远程 · 狙击体：轻装束带 + 护目镜 + 背包 + 长枪 ——
 void buildShooter(Builder& b, const EnemyPalette& pal) {
     const glm::vec3 cloth = pal.armor;
@@ -406,8 +458,25 @@ const EnemyModel& eliteDecorationOverlay(LevelTheme theme) {
     return kOverlays[idx];
 }
 
-const char* enemyThemeName(LevelTheme theme) {
-    switch (theme) {
+// V1.10.23：首领四关变体的少量强调件（同 eliteDecorationOverlay 的用法，按关卡取一份）。
+const EnemyModel& bossDecorationOverlay(LevelTheme theme) {
+    static const std::vector<EnemyModel> kOverlays = [] {
+        std::vector<EnemyModel> v;
+        v.reserve(static_cast<size_t>(LevelTheme::Count));
+        for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
+            const LevelTheme th = static_cast<LevelTheme>(t);
+            Builder b(EnemyType::Boss, th);
+            buildBossArmor(b, th);
+            b.finish();
+            v.push_back(b.model);
+        }
+        return v;
+    }();
+    const size_t idx = static_cast<size_t>(themeIndex(theme));
+    return kOverlays[idx];
+}
+
+const char* enemyThemeName(LevelTheme theme) {    switch (theme) {
         case LevelTheme::City: return "街区";
         case LevelTheme::Lab: return "实验室";
         case LevelTheme::Courtyard: return "庭院";

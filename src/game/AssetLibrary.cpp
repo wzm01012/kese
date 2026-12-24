@@ -46,12 +46,35 @@ const EnemyAssetDef kEnemyAssets[6] = {
 // 保证一二关与三四关的精英体量接近，只有剪影不同。
 const EnemyAssetDef kEliteMechAsset = {"elite_mech", "elite_mech.obj", "elite_mech_texture.png", 2.30f, 180.0f};
 
+// V1.10.23：首领「熔炉之核」也按关卡分本体（玩家指定）。四只都归一化到身高 1.0，
+// 档位 2.16 × 体型 4.0 = 8.64 m（与原首领一致），只有剪影不同，避免第四关明显更大。
+// 第一关的机械守卫与精英共用同一份 OBJ / 图集（不重复入库），只是档位不同。
+// 第四关的巨骨战锤是唯一一张 1024² 全彩图集；其本地正面在 -Z（胸腔朝向经 180° 对照渲染确认），
+// 与其余三只（本地正面 +Z）相反，因此 yawDeg = 0。
+const EnemyAssetDef kBossAssets[4] = {
+    {"boss_mech", "elite_mech.obj", "elite_mech_texture.png", 2.16f, 180.0f},        // 第一关：机械守卫
+    {"boss_yeti", "boss_yeti.obj", "boss_yeti_texture.png", 2.16f, 180.0f},          // 第二关：雪怪
+    {"boss_skeleton", "boss_skeleton.obj", "boss_skeleton_texture.png", 2.16f, 180.0f}, // 第三关：重甲骷髅
+    {"boss_axe", "boss_axe.obj", "boss_axe_texture.png", 2.16f, 0.0f},               // 第四关：巨骨战锤
+};
+
 bool inEnemyRange(int typeIndex) { return typeIndex >= 0 && typeIndex < 6; }
 
-// 资产槽 0–6：0–5 六类本体，6 精英 Mech 变体
-bool inEnemyArtRange(int index) { return index >= 0 && index < 7; }
+// 资产槽 0–10：0–5 六类本体，6 精英 Mech 变体，7–10 首领四关变体
+bool inEnemyArtRange(int index) { return index >= 0 && index < 11; }
 
 bool mechTheme(LevelTheme theme) { return theme == LevelTheme::City || theme == LevelTheme::Lab; }
+
+int bossThemeSlot(LevelTheme theme) {
+    switch (theme) {
+        case LevelTheme::City:      return 0;
+        case LevelTheme::Lab:       return 1;
+        case LevelTheme::Courtyard: return 2;
+        case LevelTheme::Marsh:     return 3;
+        default: break;
+    }
+    return 0;
+}
 
 } // namespace
 
@@ -62,17 +85,20 @@ const EnemyAssetDef& enemyAssetDef(int typeIndex) {
 
 int enemyAssetCount() { return 6; }
 
-int enemyArtCount() { return 7; }
+int enemyArtCount() { return 11; }
 
 int enemyArtIndex(int typeIndex, LevelTheme theme) {
     if (!inEnemyRange(typeIndex)) return 0;
     if (typeIndex == static_cast<int>(EnemyType::Elite) && mechTheme(theme)) return 6;
+    if (typeIndex == static_cast<int>(EnemyType::Boss)) return 7 + bossThemeSlot(theme);
     return typeIndex;
 }
 
 const EnemyAssetDef& enemyAssetDefFor(int typeIndex, LevelTheme theme) {
     const int art = enemyArtIndex(typeIndex, theme);
-    return (art == 6) ? kEliteMechAsset : enemyAssetDef(art);
+    if (art == 6) return kEliteMechAsset;
+    if (art >= 7) return kBossAssets[art - 7];
+    return enemyAssetDef(art);
 }
 
 const WeaponAssetDef& weaponAssetDef(int weaponId) {
@@ -96,8 +122,8 @@ bool AssetLibrary::load(const std::string& assetRoot) {
     mWeaponIcons.assign(kWeaponCount, ImageData{});
     mModels.clear();
     mModels.resize(kWeaponCount);
-    mEnemyModels.assign(7, ModelData{});
-    mEnemyPalettes.assign(7, ImageData{});
+    mEnemyModels.assign(11, ModelData{});
+    mEnemyPalettes.assign(11, ImageData{});
     mEnemyModelCount = 0;
 
     // —— 8 把武器模型 ——
@@ -119,29 +145,30 @@ bool AssetLibrary::load(const std::string& assetRoot) {
 
     // —— 6 类敌人模型（V1.10.13，第三方 CC0；V1.10.14 起连贴图一起加载）——
     // V1.10.22：第 7 槽是精英的第二套本体（第一/二关 Mech），与六类走同一条加载路径
-    for (int i = 0; i < 7; ++i) {
-        const EnemyAssetDef& def = (i == 6) ? kEliteMechAsset : enemyAssetDef(i);
-        const std::string path = assetRoot + "/assets/enemies/" + def.model;
+    // V1.10.23：7–10 槽是首领四关变体（一关 Mech 复用精英那两只文件，档位不同）
+    for (int i = 0; i < enemyArtCount(); ++i) {
+        const EnemyAssetDef& art = (i < 6) ? enemyAssetDef(i) : (i == 6 ? kEliteMechAsset : kBossAssets[i - 7]);
+        const std::string path = assetRoot + "/assets/enemies/" + art.model;
         std::string err;
         ModelData model;
         if (!loadObjModel(path, model, &err)) {
             ++mMissing;
-            logWarn("敌人模型缺失：%s（%s），该类型回退到引擎内拼装模型", def.model, err.c_str());
+            logWarn("敌人模型缺失：%s（%s），该类型回退到引擎内拼装模型", art.model, err.c_str());
             continue;
         }
         // 不做 normalizeModel：敌人按「身高」缩放，保留缩放前的包围盒比例
-        model.name = def.model;
+        model.name = art.model;
         mEnemyModels[static_cast<size_t>(i)] = std::move(model);
         ++mEnemyModelCount;
 
         // V1.10.14：敌人贴图（OGA 包是 3–6×1 调色板，突袭体是 512×512 全彩图集）
         std::string perr;
         ImageData pal;
-        if (loadImageFile(assetRoot + "/assets/enemies/" + def.palette, pal, &perr)) {
+        if (loadImageFile(assetRoot + "/assets/enemies/" + art.palette, pal, &perr)) {
             mEnemyPalettes[static_cast<size_t>(i)] = std::move(pal);
         } else {
             ++mMissing;
-            logWarn("敌人贴图缺失：%s（%s），该类型继续用平色", def.palette, perr.c_str());
+            logWarn("敌人贴图缺失：%s（%s），该类型继续用平色", art.palette, perr.c_str());
         }
     }
 
