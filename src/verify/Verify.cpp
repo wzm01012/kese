@@ -3021,19 +3021,19 @@ void testCityAtmosphere() {
     const glm::vec3 light = city.lightColor();
     const float intensity = city.lightIntensity();
     const glm::vec3 sky = city.clearColor();
-    // V1.10.31：整体提亮一档（主光 1.10→1.25、环境光回补），但仍要是「黄昏」而不是白天的发白感：
-    // 暖色（r>b）、主光强度 1.20–1.35、天空亮度合计 1.2–1.8（白天 V1.10.28 = 2.14）。
+    // V1.10.32：再提一档（主光 ×1.44、环境光 0.50/0.22、天空亮度 1.76），目标是同机位平均亮度
+    // 街口 ≈100 / 店面 ≈75；上限卡在 V1.10.28 白天（天空 2.14、街口实测 106）之下，不能回到发白。
     const bool warm = light.r > light.g && light.g > light.b && light.r - light.b >= 0.25f;
-    const bool dimmer = intensity >= 1.20f && intensity <= 1.35f;
+    const bool dimmer = intensity >= 1.40f && intensity <= 1.60f;
     const float skyLum = sky.r + sky.g + sky.b;
-    const bool duskSky = sky.r > sky.b && skyLum >= 1.20f && skyLum <= 1.80f;
-    // 半球环境光：回补后仍偏暖偏暗（天空合计 1.00–1.30，地面 ≤ 0.55，蓝分量不超过红分量）
+    const bool duskSky = sky.r > sky.b && skyLum >= 1.70f && skyLum <= 1.95f;
+    // 半球环境光：再回补后仍偏暖（天空合计 1.30–1.55、地面 0.55–0.70、蓝分量不超过红分量）
     const glm::vec3 ambSky = Game::cityAmbientSky();
     const glm::vec3 ambGround = Game::cityAmbientGround();
     const float ambSkyLum = ambSky.r + ambSky.g + ambSky.b;
     const float ambGroundLum = ambGround.r + ambGround.g + ambGround.b;
-    const bool ambientSane = ambSkyLum >= 1.00f && ambSkyLum <= 1.30f && ambSky.r >= ambSky.b &&
-                             ambGroundLum >= 0.38f && ambGroundLum <= 0.55f;
+    const bool ambientSane = ambSkyLum >= 1.30f && ambSkyLum <= 1.55f && ambSky.r >= ambSky.b &&
+                             ambGroundLum >= 0.55f && ambGroundLum <= 0.70f;
     const int glows = city.cityGlowCount();
     const bool glowBudget = glows >= 20 && glows <= 60;
     const bool fog = Game::cityFogDensity() > 0.0f && Game::cityFogDensity() <= 0.030f && Game::cityFogStart() >= 5.0f &&
@@ -3059,8 +3059,8 @@ void testCityAtmosphere() {
     const bool ok = GameParams{}.cityAtmosphere && warm && dimmer && duskSky && ambientSane && glowBudget && fog &&
                     dustBudget && backToDay && othersUntouched;
     check("第一关黄昏氛围（光/雾/尘）", ok,
-          "主光 %.2f/%.2f/%.2f 强度 %.2f（暖=%s，强度 1.20–1.35=%s），天空 %.2f/%.2f/%.2f 亮度 %.2f"
-          "（黄昏 1.2–1.8=%s）；环境光 天 %.2f/%.2f/%.2f 地 %.2f/%.2f/%.2f（合理=%s）；"
+          "主光 %.2f/%.2f/%.2f 强度 %.2f（暖=%s，强度 1.40–1.60=%s），天空 %.2f/%.2f/%.2f 亮度 %.2f"
+          "（黄昏 1.7–1.95=%s）；环境光 天 %.2f/%.2f/%.2f 地 %.2f/%.2f/%.2f（合理=%s）；"
           "光晕 %d 个（预算内=%s），雾 密度 %.3f/m 自 %.0f m 起=%s，空气尘 %d 颗（克制=%s）；"
           "关开关回到白天=%s，其它关卡不受影响=%s",
           static_cast<double>(light.r), static_cast<double>(light.g), static_cast<double>(light.b),

@@ -3579,7 +3579,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     if (cityDusk) {
         out.ambientSky = cityAmbientSky();
         out.ambientGround = cityAmbientGround();
-        out.fogColor = glm::vec3(0.60f, 0.47f, 0.44f);
+        out.fogColor = glm::vec3(0.68f, 0.55f, 0.53f);   // V1.10.32：随提亮同步，避免远处发黑
         out.fogDensity = cityFogDensity();
         out.fogStart = cityFogStart();
     } else {
