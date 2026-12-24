@@ -78,26 +78,45 @@ struct Builder {
     }
 };
 
-// —— 近战 · 突袭体：重甲板甲 + 头盔脊 + 右手宽刃砍刀 ——
+// —— 近战 · 突袭体：按玩家给的参考图重做（V1.10.15）
+//    大头 + 双黑眼窝 + 宽鼻 / 圆胖躯干 + 橙色腹甲 / 粗短四肢 + 白色拳套脚套 / 头顶橙色骨脊
 void buildGrunt(Builder& b, const EnemyPalette& pal) {
-    const glm::vec3 dark = shade(pal.plate, 0.92f);
-    const glm::vec3 rust = mix3(pal.plate, glm::vec3(0.48f, 0.22f, 0.17f), 0.55f);   // 锈红关节：近战身份
-    const glm::vec3 steel = mix3(glm::vec3(0.72f, 0.75f, 0.80f), pal.armor, 0.20f);
-    b.add(EnemyMeshKind::Cube, {-0.12f, 0.38f, 0.0f}, {0.17f, 0.76f, 0.20f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.12f, 0.38f, 0.0f}, {0.17f, 0.76f, 0.20f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.0f, 0.82f, 0.0f}, {0.44f, 0.18f, 0.28f}, rust);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.14f, 0.0f}, {0.54f, 0.48f, 0.36f}, pal.armor);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.16f, -0.195f}, {0.40f, 0.30f, 0.05f}, shade(pal.armor, 0.92f));
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.40f, 0.0f}, {0.50f, 0.08f, 0.34f}, rust);
-    b.add(EnemyMeshKind::Cube, {-0.27f, 1.40f, 0.0f}, {0.15f, 0.14f, 0.30f}, pal.armor);
-    b.add(EnemyMeshKind::Cube, {0.27f, 1.40f, 0.0f}, {0.15f, 0.14f, 0.30f}, pal.armor);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.58f, 0.0f}, {0.30f, 0.28f, 0.30f}, pal.armor);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.59f, -0.152f}, {0.22f, 0.06f, 0.03f}, pal.glow, 0.35f);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.75f, 0.0f}, {0.09f, 0.14f, 0.26f}, pal.accent, 0.2f);
-    b.add(EnemyMeshKind::Cube, {0.29f, 1.10f, -0.05f}, {0.13f, 0.38f, 0.15f}, dark);
-    b.add(EnemyMeshKind::Cube, {0.30f, 1.24f, -0.14f}, {0.06f, 0.26f, 0.06f}, rust, 0.0f, true);
-    b.add(EnemyMeshKind::Cube, {0.33f, 1.02f, -0.26f}, {0.06f, 0.52f, 0.26f}, steel, 0.0f, true, -6.0f);
-    b.add(EnemyMeshKind::Cube, {0.365f, 1.02f, -0.26f}, {0.02f, 0.52f, 0.26f}, pal.accent, 0.25f, true, -6.0f);
+    const glm::vec3 tan = mix3(glm::vec3(0.90f, 0.74f, 0.46f), pal.accent, 0.10f);
+    const glm::vec3 tanDark = shade(tan, 0.84f);
+    const glm::vec3 cream = glm::vec3(0.97f, 0.95f, 0.88f);
+    const glm::vec3 orange = mix3(glm::vec3(0.96f, 0.52f, 0.14f), pal.accent, 0.10f);
+    const glm::vec3 eye = glm::vec3(0.09f, 0.07f, 0.05f);
+    // 腿 / 白脚套
+    b.add(EnemyMeshKind::Cube, {-0.14f, 0.24f, 0.0f}, {0.20f, 0.48f, 0.22f}, tanDark);
+    b.add(EnemyMeshKind::Cube, {0.14f, 0.24f, 0.0f}, {0.20f, 0.48f, 0.22f}, tanDark);
+    b.add(EnemyMeshKind::Cube, {-0.14f, 0.055f, -0.05f}, {0.19f, 0.11f, 0.28f}, cream);
+    b.add(EnemyMeshKind::Cube, {0.14f, 0.055f, -0.05f}, {0.19f, 0.11f, 0.28f}, cream);
+    // 圆胖躯干 + 橙色腹甲 + 白色腰带
+    b.add(EnemyMeshKind::Sphere, {0.0f, 0.72f, 0.0f}, {0.62f, 0.60f, 0.52f}, tan);
+    b.add(EnemyMeshKind::Sphere, {0.0f, 0.68f, -0.20f}, {0.44f, 0.46f, 0.18f}, orange);
+    b.add(EnemyMeshKind::Cube, {0.0f, 0.52f, 0.0f}, {0.54f, 0.10f, 0.44f}, cream);
+    // 肩 / 外张粗臂 / 白色拳套（手臂算“伸出部件”，不参与碰撞体半径）
+    b.add(EnemyMeshKind::Sphere, {-0.30f, 0.94f, 0.0f}, {0.26f, 0.24f, 0.26f}, tan);
+    b.add(EnemyMeshKind::Sphere, {0.30f, 0.94f, 0.0f}, {0.26f, 0.24f, 0.26f}, tan);
+    b.add(EnemyMeshKind::Cube, {-0.40f, 0.80f, 0.0f}, {0.15f, 0.40f, 0.17f}, tan, 0.0f, true);
+    b.add(EnemyMeshKind::Cube, {0.40f, 0.80f, 0.0f}, {0.15f, 0.40f, 0.17f}, tan, 0.0f, true);
+    b.add(EnemyMeshKind::Cube, {-0.50f, 0.60f, 0.0f}, {0.14f, 0.28f, 0.16f}, tanDark, 0.0f, true);
+    b.add(EnemyMeshKind::Cube, {0.50f, 0.60f, 0.0f}, {0.14f, 0.28f, 0.16f}, tanDark, 0.0f, true);
+    b.add(EnemyMeshKind::Sphere, {-0.52f, 0.45f, -0.02f}, {0.21f, 0.19f, 0.21f}, cream, 0.0f, true);
+    b.add(EnemyMeshKind::Sphere, {0.52f, 0.45f, -0.02f}, {0.21f, 0.19f, 0.21f}, cream, 0.0f, true);
+    // 大头 + 眉脊 + 双黑眼窝 + 宽鼻 + 头顶橙脊
+    b.add(EnemyMeshKind::Sphere, {0.0f, 1.47f, 0.0f}, {0.62f, 0.56f, 0.54f}, tan);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.60f, -0.14f}, {0.54f, 0.10f, 0.26f}, tanDark);
+    b.add(EnemyMeshKind::Cube, {-0.145f, 1.47f, -0.28f}, {0.16f, 0.17f, 0.05f}, eye);
+    b.add(EnemyMeshKind::Cube, {0.145f, 1.47f, -0.28f}, {0.16f, 0.17f, 0.05f}, eye);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.35f, -0.29f}, {0.30f, 0.18f, 0.16f}, tan);
+    b.add(EnemyMeshKind::Cube, {-0.075f, 1.34f, -0.375f}, {0.06f, 0.06f, 0.03f}, eye);
+    b.add(EnemyMeshKind::Cube, {0.075f, 1.34f, -0.375f}, {0.06f, 0.06f, 0.03f}, eye);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.77f, 0.04f}, {0.20f, 0.11f, 0.34f}, orange);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.66f, 0.22f}, {0.34f, 0.22f, 0.12f}, tanDark);
+    // 脸颊 / 耳鳍
+    b.add(EnemyMeshKind::Cube, {-0.29f, 1.44f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
+    b.add(EnemyMeshKind::Cube, {0.29f, 1.44f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
 }
 
 // —— 远程 · 狙击体：轻装束带 + 护目镜 + 背包 + 长枪 ——
