@@ -28,12 +28,12 @@ bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCou
 // 选取原则：按定位挑剪影——近战壮硕、远程长袍瘦高、自爆圆胖、盾卫带圆盾、
 // 精英宽肩、首领最巨型；四关只换配色，模型本身共用。
 const EnemyAssetDef kEnemyAssets[6] = {
-    {"grunt", "grunt.obj", 1.82f, 180.0f},     // 突袭体（近战）
-    {"shooter", "shooter.obj", 1.71f, 180.0f}, // 狙击体（远程）
-    {"bomber", "bomber.obj", 1.46f, 180.0f},   // 自爆体
-    {"shield", "shield.obj", 1.81f, 180.0f},   // 盾卫
-    {"elite", "elite.obj", 2.05f, 180.0f},     // 守卫者（精英）
-    {"boss", "boss.obj", 2.16f, 180.0f},       // 熔炉之核（首领）
+    {"grunt", "grunt.obj", "grunt_palette.png", 1.82f, 180.0f},     // 突袭体（近战）
+    {"shooter", "shooter.obj", "shooter_palette.png", 1.71f, 180.0f}, // 狙击体（远程）
+    {"bomber", "bomber.obj", "bomber_palette.png", 1.46f, 180.0f},   // 自爆体
+    {"shield", "shield.obj", "shield_palette.png", 1.81f, 180.0f},   // 盾卫
+    {"elite", "elite.obj", "elite_palette.png", 2.05f, 180.0f},     // 守卫者（精英）
+    {"boss", "boss.obj", "boss_palette.png", 2.16f, 180.0f},       // 熔炉之核（首领）
 };
 
 bool inEnemyRange(int typeIndex) { return typeIndex >= 0 && typeIndex < 6; }
@@ -69,6 +69,7 @@ bool AssetLibrary::load(const std::string& assetRoot) {
     mModels.clear();
     mModels.resize(kWeaponCount);
     mEnemyModels.assign(6, ModelData{});
+    mEnemyPalettes.assign(6, ImageData{});
     mEnemyModelCount = 0;
 
     // —— 8 把武器模型 ——
@@ -103,6 +104,16 @@ bool AssetLibrary::load(const std::string& assetRoot) {
         model.name = def.model;
         mEnemyModels[static_cast<size_t>(i)] = std::move(model);
         ++mEnemyModelCount;
+
+        // V1.10.14：包内调色板贴图（3–6×1 px，UV 直接指到某一列），缺失不影响几何渲染
+        std::string perr;
+        ImageData pal;
+        if (loadImageFile(assetRoot + "/assets/enemies/" + def.palette, pal, &perr)) {
+            mEnemyPalettes[static_cast<size_t>(i)] = std::move(pal);
+        } else {
+            ++mMissing;
+            logWarn("敌人贴图缺失：%s（%s），该类型继续用平色", def.palette, perr.c_str());
+        }
     }
 
     // —— 8 个武器图标 ——
@@ -214,6 +225,16 @@ void AssetLibrary::uploadGpu() {
         if (mesh->valid()) mEnemyMeshes[static_cast<size_t>(i)] = std::move(mesh);
     }
 
+    // V1.10.14：敌人调色板贴图上传（最近邻，3–6×1 像素，体积可忽略）
+    mEnemyTextures.clear();
+    mEnemyTextures.resize(6);
+    for (int i = 0; i < 6; ++i) {
+        const ImageData& pal = mEnemyPalettes[static_cast<size_t>(i)];
+        if (!pal.valid()) continue;
+        auto tex = std::make_unique<Texture>();
+        if (tex->createFromImage(pal, true)) mEnemyTextures[static_cast<size_t>(i)] = std::move(tex);
+    }
+
     mItemTextures.clear();
     mItemTextures.resize(mItemIcons.size());
     for (size_t i = 0; i < mItemIcons.size(); ++i) {
@@ -231,8 +252,8 @@ void AssetLibrary::uploadGpu() {
     }
 
     mGpuReady = true;
-    logInfo("资产库：GPU 上传完成（模型 %d，敌人模型 %d，武器图标 %d，道具图标 %d，属性图标 %d）", weaponMeshCount(),
-            mEnemyModelCount, static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()),
+    logInfo("资产库：GPU 上传完成（模型 %d，敌人模型 %d，敌人贴图 %d，武器图标 %d，道具图标 %d，属性图标 %d）", weaponMeshCount(),
+            mEnemyModelCount, static_cast<int>(mEnemyTextures.size()), static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()),
             static_cast<int>(mStatTextures.size()));
 }
 
@@ -257,6 +278,10 @@ void AssetLibrary::shutdown() {
         if (tex) tex->destroy();
     }
     mStatTextures.clear();
+    for (auto& tex : mEnemyTextures) {
+        if (tex) tex->destroy();
+    }
+    mEnemyTextures.clear();
     mGpuReady = false;
 }
 
@@ -284,6 +309,13 @@ const Mesh* AssetLibrary::enemyMesh(int typeIndex) const {
     if (!mGpuReady || mEnemyMeshes.empty()) return nullptr;
     const auto& mesh = mEnemyMeshes[static_cast<size_t>(typeIndex)];
     return (mesh && mesh->valid()) ? mesh.get() : nullptr;
+}
+
+const Texture* AssetLibrary::enemyTexture(int typeIndex) const {
+    if (!inEnemyRange(typeIndex)) return nullptr;
+    if (!mGpuReady || mEnemyTextures.empty()) return nullptr;
+    const auto& tex = mEnemyTextures[static_cast<size_t>(typeIndex)];
+    return (tex && tex->valid()) ? tex.get() : nullptr;
 }
 
 int AssetLibrary::weaponMeshCount() const {

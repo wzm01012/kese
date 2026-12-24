@@ -101,6 +101,8 @@ struct Enemy {
     float gold = 1.0f;        // V1.6：击杀必掉的货币
     float scale = 1.0f;
     bool ranged = false;
+    // V1.10.14：平滑转向——模型正面始终朝玩家，按体型限制角速度并留死区（贴身不抖）
+    float turnSpeedDeg = 420.0f;
     bool reinforce = false;   // 保留字段：GDD v0.9 起不再补刷增援，恒 false
     glm::vec3 color{0.78f, 0.36f, 0.30f};
     State state = State::Chase;
@@ -453,6 +455,10 @@ public:
     void debugSpawnEnemyOfType(EnemyType type, const glm::vec3& pos, bool reinforce = false);
     void debugClearEnemies();
     // V1.10.12：把出生生长动画直接推到满（截图 / 模型尺寸自检用）
+    // V1.10.14：截图用——直接给场上敌人设置受击闪白，验证贴图在闪白时仍正常
+    void debugFlashEnemies(float v) {
+        for (Enemy& e : mEnemies) e.hitFlash = v;
+    }
     void debugFinishSpawnAnims() {
         for (Enemy& e : mEnemies) {
             e.spawnAnim = 1.0f;

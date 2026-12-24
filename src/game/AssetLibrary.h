@@ -27,6 +27,7 @@ int weaponAssetCount();
 struct EnemyAssetDef {
     const char* key = "";       // 资产名（日志 / 自检）
     const char* model = "";     // assets/enemies/<model>
+    const char* palette = "";   // assets/enemies/<palette>（CC0 调色板贴图，最近邻采样）
     float height = 1.0f;        // 目标身高（米，Enemy::scale = 1 时）
     float yawDeg = 0.0f;        // 模型本地面朝修正（源模型朝向 +Z / -Z 不一）
 };
@@ -54,6 +55,7 @@ public:
     // V1.10.13：敌人模型（6 类，第三方 CC0）
     const ModelData* enemyModel(int typeIndex) const;
     const Mesh* enemyMesh(int typeIndex) const;
+    const Texture* enemyTexture(int typeIndex) const;
     int enemyModelCount() const { return mEnemyModelCount; }
     int weaponIconCount() const { return mWeaponIconCount; }
     const ImageData* weaponIconImage(int weaponId) const;
@@ -87,6 +89,8 @@ private:
     std::vector<std::unique_ptr<Mesh>> mMeshes;
     std::vector<ModelData> mEnemyModels;
     std::vector<std::unique_ptr<Mesh>> mEnemyMeshes;
+    std::vector<ImageData> mEnemyPalettes;
+    std::vector<std::unique_ptr<Texture>> mEnemyTextures;
     std::vector<ImageData> mWeaponIcons;
     std::vector<std::unique_ptr<Texture>> mWeaponTextures;
     std::vector<ImageData> mItemIcons;

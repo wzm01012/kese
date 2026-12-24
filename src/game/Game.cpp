@@ -1342,7 +1342,17 @@ void Game::updateEnemies(float dt) {
         toPlayer.y = 0.0f;
         const float distXZ = glm::length(toPlayer);
         const glm::vec3 dir = distXZ > 1.0e-4f ? toPlayer / distXZ : glm::vec3(0.0f, 0.0f, -1.0f);
-        e.yawDeg = glm::degrees(std::atan2(toPlayer.x, -toPlayer.z));
+        // V1.10.14：正面始终朝玩家——按转向速度平滑靠拢，死区 4° 避免贴身绕圈时抖动。
+        const float desiredYaw = glm::degrees(std::atan2(toPlayer.x, -toPlayer.z));
+        float yawDelta = desiredYaw - e.yawDeg;
+        while (yawDelta > 180.0f) yawDelta -= 360.0f;
+        while (yawDelta < -180.0f) yawDelta += 360.0f;
+        if (std::abs(yawDelta) > 4.0f) {
+            const float maxStep = e.turnSpeedDeg * dt;
+            e.yawDeg += glm::clamp(yawDelta, -maxStep, maxStep);
+            if (e.yawDeg > 180.0f) e.yawDeg -= 360.0f;
+            if (e.yawDeg < -180.0f) e.yawDeg += 360.0f;
+        }
 
         if (e.attackCd > 0.0f) e.attackCd = glm::max(0.0f, e.attackCd - dt);
 
@@ -2367,6 +2377,16 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     // V1.10.11：本关 BOSS 的冲撞行为开关
     e.charger = boss && !midBoss && level.bossCharge;
     e.slamCd = 3.2f;
+    // V1.10.14：转身速度按体型分档（越大越慢），配合 update() 里的平滑转向
+    switch (type) {
+        case EnemyType::Bomber: e.turnSpeedDeg = 620.0f; break;
+        case EnemyType::Grunt: e.turnSpeedDeg = 460.0f; break;
+        case EnemyType::Shooter: e.turnSpeedDeg = 300.0f; break;
+        case EnemyType::Shield: e.turnSpeedDeg = 200.0f; break;
+        case EnemyType::Elite: e.turnSpeedDeg = 170.0f; break;
+        case EnemyType::Boss: e.turnSpeedDeg = 110.0f; break;
+        default: e.turnSpeedDeg = 400.0f; break;
+    }
     mRoom.resolveCircle(e.pos, e.radius);
     mEnemies.push_back(e);
 
@@ -3499,12 +3519,18 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 const float targetH = def.height * e.scale * (0.35f + 0.65f * e.spawnAnim);
                 const float ms = targetH / std::max(msize.y, 1.0e-3f);
                 const glm::vec3 mc = (importedData->boundsMin + importedData->boundsMax) * 0.5f;
-                glm::vec3 bodyColor = glm::mix(glm::vec3(pal.armor), glm::vec3(pal.accent), 0.12f);
+                const Texture* importedTex = mAssets->enemyTexture(typeIdx);
+                // V1.10.14：有调色板贴图时颜色以贴图为准（基色接近白），只混 12% 关卡强调色；
+                // 贴图缺失时退回按关卡调色板平涂。
+                glm::vec3 bodyColor = importedTex != nullptr
+                                          ? glm::mix(glm::vec3(1.0f), glm::vec3(pal.accent), 0.12f)
+                                          : glm::mix(glm::vec3(pal.armor), glm::vec3(pal.accent), 0.12f);
                 bodyColor = glm::mix(bodyColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
                 if (e.hitFlash > 0.0f) bodyColor = glm::mix(bodyColor, glm::vec3(1.0f), 0.65f);
 
                 RenderObject body;
                 body.mesh = importedMesh;
+                body.albedo = importedTex;
                 body.color = glm::vec4(bodyColor, 1.0f);
                 body.specular = 0.08f;
                 body.castShadow = true;

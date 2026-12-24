@@ -255,6 +255,17 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
         logInfo("[敌人截图] %s → %s", c.label, c.file);
     }
 
+    // ①b 受击闪白下的贴图：贴图应保留（整体提亮），不能糊成纯白块
+    mGame->debugClearEnemies();
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, 6.0f));
+    mGame->debugFinishSpawnAnims();
+    mGame->debugFlashEnemies(0.6f);
+    {
+        const Camera cam = makeCam(glm::vec3(1.40f, 1.55f, 2.40f), glm::vec3(0.0f, 0.95f, 6.0f), 45.0f);
+        ok = shoot(cam, "enemy_hitflash.png") && ok;
+        logInfo("[敌人截图] 受击闪白（贴图保留）→ enemy_hitflash.png");
+    }
+
     // ② 四关实景：同一套「近战 + 远程 + 精英」编成，看每关的配色与场景主题
     for (int li = 0; li < levelDefCount(); ++li) {
         mGame->chooseLevel(li);

@@ -1,4 +1,4 @@
-# 素材来源与许可记录（V1.10.13）
+# 素材来源与许可记录（V1.10.14）
 
 本文档按用户硬性约束维护：**只用 CC0 / 可商用授权的免费素材，或引擎内自建几何；来源不明的素材一律不用**。
 每个新增素材必须写清「来源链接 / 作者 / 许可证」，无许可信息的素材不得进仓库。
@@ -31,7 +31,25 @@
 - 运行时做「按身高缩放 + 包围盒水平居中 + 脚底贴地」，不写回文件。
 - 同一类型在四个关卡之间复用同一个模型，只按关卡调色板改平色（金属蓝 / 砂岩金 / 苔绿 / 钢灰 + 危险橙），
   因此同屏能看出「类型 + 关卡」两层信息，也避免为每关重复下载资产。
-- 6 个文件合计 288 KB，无贴图；三角形合计约 5.1k（单只 202–1242 面），保持低模管线。
+- 6 个模型合计 288 KB；三角形合计 4784（单只 202–1242 面），保持低模管线。
+
+### 1.1 敌人贴图（V1.10.14，同一 CC0 素材包）
+
+来自同一压缩包的 `UV Textures/Normal Colors/Monster #N Normal Color Palette.png`，
+原样复制为 `assets/enemies/*_palette.png`，**未做任何修改 / 压缩 / 放大**：
+
+| 仓库文件 | 原包文件 | 尺寸 | 字节 | 许可 |
+| --- | --- | --- | --- | --- |
+| `assets/enemies/grunt_palette.png` | `Monster #23 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |
+| `assets/enemies/shooter_palette.png` | `Monster #22 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |
+| `assets/enemies/bomber_palette.png` | `Monster #33 Normal Color Palette.png` | 3×1 | 69 | CC0 1.0 |
+| `assets/enemies/shield_palette.png` | `Monster #10 Normal Color Palette.png` | 4×1 | 78 | CC0 1.0 |
+| `assets/enemies/elite_palette.png` | `Monster #41 Normal Color Palette.png` | 3×1 | 75 | CC0 1.0 |
+| `assets/enemies/boss_palette.png` | `Monster #1 Normal Color Palette.png` | 3×1 | 75 | CC0 1.0 |
+
+- 合计 **453 字节**，无 mipmap、无压缩纹理；渲染时用 **GL_NEAREST** 采样（线性过滤会把 3–6 px 的相邻色块糊成渐变）。
+- 6 个 OBJ 的 UV 覆盖率 **100%**（每个面都有 `vt`），无“缺 UV 靠平色补”的类型；包内没有 `usemtl` / `mtllib` / `g` 材质分组，
+  每只怪只有一张调色板，因此按「每类型 1 网格 + 1 贴图」接入即可。
 
 引擎内拼装模型（V1.10.12 的 `src/game/EnemyModel.cpp`，6 类 × 4 关主题）仍然保留：
 当 `assets/enemies/` 缺失或某个 OBJ 解析失败时按原样回退，不会出现空模型 / 崩溃。

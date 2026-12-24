@@ -22,7 +22,7 @@ bool loadImageFile(const std::string& path, ImageData& out, std::string* error =
 // GL 贴图：白色 1x1 作为“无贴图”时的默认采样，保证旧平色路径完全不变
 class Texture {
 public:
-    bool createFromImage(const ImageData& image);
+    bool createFromImage(const ImageData& image, bool nearest = false);
     bool createWhite();
     void destroy();
     GLuint id() const { return mId; }

@@ -4071,6 +4071,9 @@ void testEnemyAssets() {
     bool budgetOk = true;
     bool shapesOk = true;
     bool namesOk = true;
+    bool uvOk = true;
+    bool paletteOk = true;
+    int palettes = 0;
     for (int i = 0; i < enemyAssetCount(); ++i) {
         const EnemyAssetDef& def = enemyAssetDef(i);
         if (!def.model || !*def.model || def.height < 1.0f || def.height > 2.5f) namesOk = false;
@@ -4083,6 +4086,25 @@ void testEnemyAssets() {
         const glm::vec3 sz = model.size();
         // 站立模型：高度 1–8 个源单位，水平尺寸不超过身高的 2 倍（排除横躺 / 畸形资产）
         if (sz.y < 1.0f || sz.y > 8.0f || sz.x > sz.y * 2.0f || sz.z > sz.y * 2.0f) shapesOk = false;
+        // V1.10.14：UV 必须真的写进顶点（调色板 v≈0.9–1.0、u 0–1），否则贴图会糊成单色
+        int uvVerts = 0;
+        int totalVerts = 0;
+        for (const ModelMeshData& sub : model.meshes) {
+            for (const ModelVertex& v : sub.vertices) {
+                ++totalVerts;
+                if (v.uv.x > 0.0f && v.uv.y > 0.5f) ++uvVerts;
+            }
+        }
+        if (totalVerts <= 0 || uvVerts * 100 < totalVerts * 95) uvOk = false;
+        // 包内调色板贴图（3–6×1 px）必须存在且能被 stb_image 解码
+        ImageData pal;
+        std::string perr;
+        if (!loadImageFile(root + "/assets/enemies/" + def.palette, pal, &perr)) {
+            paletteOk = false;
+        } else {
+            ++palettes;
+            if (pal.width < 2 || pal.width > 16 || pal.height != 1) paletteOk = false;
+        }
     }
     // 许可文件必须与素材同目录（docs/ASSETS.md 指向它）
     std::FILE* fp = std::fopen((root + "/assets/enemies/SOURCE-CREDITS.txt").c_str(), "rb");
@@ -4103,12 +4125,52 @@ void testEnemyAssets() {
     const bool fallback = missing.enemyModel(0) == nullptr && missing.enemyMesh(0) == nullptr &&
                           missing.enemyModel(-1) == nullptr;
     const bool ok = loaded == enemyAssetCount() && loaded == 6 && triangles < 8000 && budgetOk && shapesOk &&
-                    namesOk && license && tiersOk && fallback;
-    check("敌人模型资产：CC0 + 许可记录", ok,
-          "模型 %d/6（共 %d 三角形，单只 ≤2600=%s），站姿比例=%s，字段=%s，许可文件含 CC0=%s，体型阶梯=%s，"
-          "缺失时回退=%s",
+                    namesOk && license && tiersOk && fallback && uvOk && paletteOk && palettes == 6;
+    check("敌人模型资产：CC0 + 贴图 + 许可记录", ok,
+          "模型 %d/6（共 %d 三角形，单只 ≤2600=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，调色板贴图 %d/6（3–16×1=%s），"
+          "许可文件含 CC0=%s，体型阶梯=%s，缺失时回退=%s",
           loaded, triangles, budgetOk ? "是" : "否", shapesOk ? "是" : "否", namesOk ? "是" : "否",
-          license ? "是" : "否", tiersOk ? "是" : "否", fallback ? "是" : "否");
+          uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", license ? "是" : "否",
+          tiersOk ? "是" : "否", fallback ? "是" : "否");
+}
+
+// 71.2 V1.10.14：敌人正面始终朝玩家——平滑转向（不瞬间弹转）+ 死区（贴身不抖）
+void testEnemyFacing() {
+    Fixture f;
+    f.game->debugEnableRooms(false);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    // 敌人站在 +Z，玩家绕到敌人背后（更远的 +Z）：期望从 0° 平滑转到 180°
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 14.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, 6.0f));
+    f.game->update(kDt, GameInput{});
+    const float yawFirst = f.game->enemies()[0].yawDeg;
+    const bool smooth = yawFirst > 2.0f && yawFirst < 20.0f;   // 460°/s × 1/60 ≈ 7.7°，不是 180°
+    for (int i = 0; i < 30; ++i) f.game->update(kDt, GameInput{});
+    const float yawHalf = std::abs(f.game->enemies()[0].yawDeg);
+    for (int i = 0; i < 90; ++i) f.game->update(kDt, GameInput{});
+    const float yawEnd = std::abs(f.game->enemies()[0].yawDeg);
+    const bool facing = yawEnd > 174.0f;   // 2 秒内对准（180° ± 6°）
+    const bool halfTurn = yawHalf > 120.0f && yawHalf < 180.0f;
+
+    // 死区：玩家在正前方 ±0.35 m 抖动时，朝向不应持续摆动
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, -6.0f), 0.0f);
+    for (int i = 0; i < 60; ++i) f.game->update(kDt, GameInput{});
+    const float yawBase = f.game->enemies()[0].yawDeg;
+    float maxJitter = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        const float wobble = (i % 2 == 0) ? 0.35f : -0.35f;
+        f.game->debugPlacePlayer(glm::vec3(wobble, 0.0f, -6.0f), 0.0f);
+        f.game->update(kDt, GameInput{});
+        maxJitter = glm::max(maxJitter, std::abs(f.game->enemies()[0].yawDeg - yawBase));
+    }
+    const bool stable = maxJitter < 6.0f;
+    const bool ok = smooth && halfTurn && facing && stable;
+    check("敌人朝向：正面朝玩家 + 平滑转向 + 死区", ok,
+          "首帧转过 %.1f°（平滑=%s），0.5s 转过 %.0f°，2s 对准 %.1f°（180±6=%s），近身抖动 %.1f°（<6=%s）",
+          static_cast<double>(yawFirst), smooth ? "是" : "否", static_cast<double>(yawHalf),
+          static_cast<double>(yawEnd), facing ? "是" : "否", static_cast<double>(maxJitter),
+          stable ? "是" : "否");
 }
 
 // 72. 8 把武器一一映射到不同模型文件，显示长度/偏航都在合理范围
@@ -4812,6 +4874,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEnemyModelRender();
     testWeaponAssets();
     testEnemyAssets();
+    testEnemyFacing();
     testWeaponAssetMapping();
     testViewmodelPlan();
     testViewmodelSwitch();
