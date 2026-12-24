@@ -17,7 +17,7 @@ namespace kese {
 
 enum class EnemyMeshKind { Cube = 0, Cylinder, Sphere, Cone, Torus };
 
-constexpr int kEnemyModelMaxParts = 24;
+constexpr int kEnemyModelMaxParts = 32;
 
 struct EnemyModelPart {
     EnemyMeshKind mesh = EnemyMeshKind::Cube;

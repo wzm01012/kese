@@ -1699,7 +1699,19 @@ void Game::debugReadyVolley() {
     }
 }
 
+glm::vec3 Game::corpseBoxSize(float enemyScale) {
+    // 体型分档：杂兵 ≈0.6×0.3×1.0 m，盾卫 / 精英更大，首领封顶在 2.6 倍
+    const float k = glm::clamp(enemyScale, 0.7f, 2.6f);
+    return glm::vec3(0.62f * k, 0.30f * k, 1.02f * k);
+}
+
 void Game::trimCorpses() {
+    // V1.10.15：尸体按存留时长移除（4 s），再保留“同屏最多 10 具”的旧上限
+    mEnemies.erase(std::remove_if(mEnemies.begin(), mEnemies.end(),
+                                  [this](const Enemy& e) {
+                                      return !e.alive && mElapsed - e.deathTime > corpseLifetime();
+                                  }),
+                   mEnemies.end());
     int deadCount = 0;
     for (const Enemy& e : mEnemies) {
         if (!e.alive) ++deadCount;
@@ -3508,7 +3520,9 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             // V1.10.13：优先用资产库的第三方 CC0 敌人模型（docs/ASSETS.md），
             // 缺失时回退到引擎内拼装；受击闪白 / 前摇变红两套染色对两种来源一致。
             const int typeIdx = static_cast<int>(e.type);
-            const Mesh* importedMesh = mAssets ? mAssets->enemyMesh(typeIdx) : nullptr;
+            // V1.10.15：突袭体按玩家给的参考图用引擎几何重做，其余五类继续用第三方贴图模型
+            const Mesh* importedMesh =
+                (mAssets && e.type != EnemyType::Grunt) ? mAssets->enemyMesh(typeIdx) : nullptr;
             const ModelData* importedData = importedMesh ? mAssets->enemyModel(typeIdx) : nullptr;
             const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
             const glm::mat4 rot =
@@ -3627,36 +3641,25 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 }
             }
         } else {
-            // V1.10.12：尸体改用该类型模型的体型与配色（躯干 + 头 + 武器散落），
-            // 大型敌人倒下后占地随体型放大，不再所有怪都是同一个尺寸的方块。
-            const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
-            const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
-            const float cs = std::min(e.scale, 2.4f);
-            const float lieLen = std::max(model.height * 0.86f, 1.1f);
-            const float lieWide = std::max(model.bodyRadius * 2.0f, 0.5f);
-            const glm::vec3 dark = glm::vec3(pal.plate) * 0.62f;
-
-            RenderObject torso;
-            torso.mesh = &prims::cube();
-            torso.color = glm::vec4(dark, 1.0f);
-            torso.specular = 0.12f;
-            glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos + glm::vec3(0.0f, 0.17f * cs, 0.0f));
-            m = m * glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
-            m = glm::scale(m, glm::vec3(lieWide, 0.34f, lieLen) * cs);
-            torso.model = m;
-            out.opaque.push_back(torso);
-
-            RenderObject head;
-            head.mesh = &prims::cube();
-            head.color = glm::vec4(glm::vec3(pal.armor) * 0.7f, 1.0f);
-            const float yawRad = glm::radians(e.yawDeg);
-            const glm::vec3 fwd(-std::sin(yawRad), 0.0f, -std::cos(yawRad));
-            glm::mat4 hm = glm::translate(glm::mat4(1.0f),
-                                          e.pos + fwd * (lieLen * 0.55f * cs) + glm::vec3(0.0f, 0.20f * cs, 0.0f));
-            hm = hm * glm::rotate(glm::mat4(1.0f), yawRad, glm::vec3(0.0f, 1.0f, 0.0f));
-            hm = glm::scale(hm, glm::vec3(0.30f, 0.26f, 0.30f) * cs);
-            head.model = hm;
-            out.opaque.push_back(head);
+            // V1.10.15：尸体统一成一个盒体（按体型分档），不再复用原模型；
+            // 存留 4 s，最后 0.8 s 收缩并下沉，随后由 trimCorpses() 移除。
+            const float age = mElapsed - e.deathTime;
+            const float fade = glm::clamp((corpseLifetime() - age) / 0.8f, 0.0f, 1.0f);
+            if (age < corpseLifetime()) {
+                const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
+                const glm::vec3 size = corpseBoxSize(e.scale) * (0.62f + 0.38f * fade);
+                RenderObject box;
+                box.mesh = &prims::cube();
+                box.color = glm::vec4(glm::vec3(pal.plate) * 0.55f, 1.0f);
+                box.specular = 0.10f;
+                glm::mat4 m = glm::translate(
+                    glm::mat4(1.0f),
+                    e.pos + glm::vec3(0.0f, size.y * 0.5f - 0.16f * (1.0f - fade), 0.0f));
+                m = m * glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+                m = glm::scale(m, size);
+                box.model = m;
+                out.opaque.push_back(box);
+            }
         }
     }
 

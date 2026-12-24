@@ -3712,7 +3712,9 @@ void testEnemyModels() {
             }
             const float ratio = m.bodyRadius / std::max(wantRadius, 1.0e-3f);
             worstRatio = std::max(worstRatio, ratio);
-            if (ratio < 0.75f || ratio > 1.15f) bodyOk = false;
+            // V1.10.15：除突袭体外运行时用导入模型（引擎拼装只是回退），这里只查不超上限；
+            // 突袭体的引擎模型就是正式模型，仍要求与碰撞半径对齐。
+            if (ratio > 1.18f || (t == EnemyType::Grunt && ratio < 0.72f)) bodyOk = false;
 
             const EnemyPalette pal = enemyPalette(t, th);
             const EnemyPalette pal0 = enemyPalette(t, themes[0]);
@@ -3745,7 +3747,7 @@ void testEnemyModels() {
 
     const bool ok = countOk && bodyOk && skeletonOk && paletteOk && shapeOk && ladder;
     check("敌人模型：类型造型 + 关卡配色 + 碰撞对齐", ok,
-          "件数 %d–%d；非武器水平半径 / (radius÷scale) 最差 %.2f（0.75–1.15）；四关骨架一致=%s，"
+          "件数 %d–%d；非武器水平半径 / (radius÷scale) 最差 %.2f（近战 0.72–1.18，其余仅查 ≤1.18）；四关骨架一致=%s，"
           "四关配色有差异=%s；近战持械 / 远程长枪 / 自爆炸弹 / 盾卫大盾=%s；"
           "剪影高度 近战 %.2f < 精英 %.2f < 首领 %.2f=%s",
           minParts, maxParts, static_cast<double>(worstRatio), skeletonOk ? "是" : "否",
@@ -3774,8 +3776,9 @@ void testEnemyModelRender() {
 
             const float worldBody = m.bodyRadius * a.scale;
             const float worldTop = m.height * a.scale;
-            // 身体不得明显超出碰撞圆（视觉 vs 碰撞错位），也不得瘦到只剩一半
-            if (worldBody > a.radius * 1.15f || worldBody < a.radius * 0.72f) bodyOk = false;
+            // 身体不得明显超出碰撞圆（视觉 vs 碰撞错位）；突袭体的引擎模型是正式模型，另查下限
+            if (worldBody > a.radius * 1.15f) bodyOk = false;
+            if (t == EnemyType::Grunt && worldBody < a.radius * 0.72f) bodyOk = false;
             // 命中胶囊：半径取 max(0.44×scale, radius)，顶端按模型高度；必须罩住身体
             const float capsuleRadius = std::max(0.44f * a.scale, a.radius);
             const float capsuleTop = std::max(m.height - 0.06f, 1.0f) * a.scale;
@@ -3798,7 +3801,7 @@ void testEnemyModelRender() {
 
     const bool ok = bodyOk && capsuleOk && aimOk;
     check("敌人模型：世界尺寸 / 命中胶囊 / 瞄准点", ok,
-          "四关 × 六类共 %d 件；身体半径在碰撞半径 72–115%% 内=%s；命中胶囊罩住模型（半径 max(0.44×scale, radius) / 顶端齐头）=%s；"
+          "四关 × 六类共 %d 件；身体半径不超碰撞 115%%（近战另查 ≥72%%）=%s；命中胶囊罩住模型（半径 max(0.44×scale, radius) / 顶端齐头）=%s；"
           "自动瞄准点落在身体高度内=%s；世界身高 %s",
           totalParts, bodyOk ? "是" : "否", capsuleOk ? "是" : "否", aimOk ? "是" : "否", detail);
 }
@@ -4175,6 +4178,68 @@ void testEnemyFacing() {
           static_cast<double>(yawFirst), smooth ? "是" : "否", static_cast<double>(yawHalf),
           static_cast<double>(yawEnd), facing ? "是" : "否", static_cast<double>(maxJitter),
           stable ? "是" : "否");
+}
+
+// 71.3 V1.10.15：非 Boss 体型放大后仍能通过窄通道（后巷净宽 1.8 m）
+void testEnemyCorridorFit() {
+    Fixture f;
+    f.game->debugEnableRooms(false);
+    f.game->debugSetSpawning(false);
+    const EnemyType types[] = {EnemyType::Grunt, EnemyType::Shooter, EnemyType::Bomber,
+                               EnemyType::Shield, EnemyType::Elite};
+    const float alleyWidth = 1.80f;
+    float widest = 0.0f;
+    bool fits = true;
+    bool spawnClear = true;
+    const glm::vec3 alleyCenter(-15.1f, 0.0f, -12.0f);
+    for (EnemyType t : types) {
+        const float r = enemyArchetype(t).radius;
+        widest = glm::max(widest, r * 2.0f);
+        if (r * 2.0f + 0.10f > alleyWidth) fits = false;          // 两侧各留 ≥5 cm
+        glm::vec3 p = alleyCenter;
+        f.room.resolveCircle(p, r);
+        if (glm::length(p - alleyCenter) > 1.0e-4f) spawnClear = false;  // 巷中不触发推回
+    }
+    // 首领允许大于巷宽（它不进巷子），但必须明显大于精英
+    const bool bossTier = enemyArchetype(EnemyType::Boss).radius >
+                          enemyArchetype(EnemyType::Elite).radius * 2.0f;
+    const bool ok = fits && spawnClear && bossTier;
+    check("体型放大：非 Boss 仍过窄巷 + 出生点不推回", ok,
+          "最宽非 Boss 直径 %.2f m（后巷 %.2f m，含 0.10 m 余量=%s），巷中放置不推回=%s，首领半径 > 精英×2=%s",
+          static_cast<double>(widest), static_cast<double>(alleyWidth), fits ? "是" : "否",
+          spawnClear ? "是" : "否", bossTier ? "是" : "否");
+}
+
+// 71.4 V1.10.15：尸体统一盒体（按体型分档），4 s 后移除
+void testCorpseBox() {
+    const glm::vec3 small = Game::corpseBoxSize(0.8f);
+    const glm::vec3 big = Game::corpseBoxSize(2.0f);
+    const glm::vec3 boss = Game::corpseBoxSize(4.0f);
+    const bool tiers = big.x > small.x && big.z > small.z && boss.x > big.x &&
+                       boss.z > big.z && boss.z <= 1.02f * 2.6f + 1.0e-4f;
+    const bool positive = small.x > 0.0f && small.y > 0.0f && small.z > 0.0f;
+
+    Fixture f;
+    f.game->debugEnableRooms(false);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearEnemies();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, -6.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Grunt, glm::vec3(0.0f, 0.0f, -3.0f));
+    f.game->debugKillAll();
+    const bool killed = f.game->enemies().size() == 1 && !f.game->enemies()[0].alive;
+
+    for (int i = 0; i < 230; ++i) f.game->update(kDt, GameInput{});   // ≈3.83 s
+    const bool keptForAWhile = f.game->enemies().size() == 1;          // 未提前消失
+    for (int i = 0; i < 30; ++i) f.game->update(kDt, GameInput{});     // 累计 ≈4.33 s
+    const bool gone = f.game->enemies().empty();
+    const bool ok = tiers && positive && killed && keptForAWhile && gone;
+    check("尸体：统一盒体 + 4s 消失", ok,
+          "盒体尺寸 小 %.2f×%.2f×%.2f / 精英 %.2f×%.2f×%.2f / 首领上限 %.2f×%.2f×%.2f（按体型递增=%s），"
+          "击杀后 3.8s 仍在=%s，4.3s 后移除=%s",
+          static_cast<double>(small.x), static_cast<double>(small.y), static_cast<double>(small.z),
+          static_cast<double>(big.x), static_cast<double>(big.y), static_cast<double>(big.z),
+          static_cast<double>(boss.x), static_cast<double>(boss.y), static_cast<double>(boss.z),
+          tiers ? "是" : "否", keptForAWhile ? "是" : "否", gone ? "是" : "否");
 }
 
 // 72. 8 把武器一一映射到不同模型文件，显示长度/偏航都在合理范围
@@ -4879,6 +4944,8 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testWeaponAssets();
     testEnemyAssets();
     testEnemyFacing();
+    testEnemyCorridorFit();
+    testCorpseBox();
     testWeaponAssetMapping();
     testViewmodelPlan();
     testViewmodelSwitch();

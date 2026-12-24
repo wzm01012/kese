@@ -28,11 +28,11 @@ bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCou
 // 选取原则：按定位挑剪影——近战壮硕、远程长袍瘦高、自爆圆胖、盾卫带圆盾、
 // 精英宽肩、首领最巨型；四关只换配色，模型本身共用。
 const EnemyAssetDef kEnemyAssets[6] = {
-    {"grunt", "grunt.obj", "grunt_palette.png", 1.82f, 180.0f},     // 突袭体（近战）
-    {"shooter", "shooter.obj", "shooter_palette.png", 2.55f, 180.0f}, // 狙击体（远程）
-    {"bomber", "bomber.obj", "bomber_palette.png", 1.46f, 180.0f},   // 自爆体
-    {"shield", "shield.obj", "shield_palette.png", 1.81f, 180.0f},   // 盾卫
-    {"elite", "elite.obj", "elite_palette.png", 2.05f, 180.0f},     // 守卫者（精英）
+    {"grunt", "grunt.obj", "grunt_palette.png", 2.05f, 180.0f},     // 突袭体（近战）
+    {"shooter", "shooter.obj", "shooter_palette.png", 2.80f, 180.0f}, // 狙击体（远程）
+    {"bomber", "bomber.obj", "bomber_palette.png", 1.65f, 180.0f},   // 自爆体
+    {"shield", "shield.obj", "shield_palette.png", 2.03f, 180.0f},   // 盾卫
+    {"elite", "elite.obj", "elite_palette.png", 2.30f, 180.0f},     // 守卫者（精英）
     {"boss", "boss.obj", "boss_palette.png", 2.16f, 180.0f},       // 熔炉之核（首领）
 };
 

@@ -105,18 +105,19 @@ void buildGrunt(Builder& b, const EnemyPalette& pal) {
     b.add(EnemyMeshKind::Sphere, {-0.52f, 0.45f, -0.02f}, {0.21f, 0.19f, 0.21f}, cream, 0.0f, true);
     b.add(EnemyMeshKind::Sphere, {0.52f, 0.45f, -0.02f}, {0.21f, 0.19f, 0.21f}, cream, 0.0f, true);
     // 大头 + 眉脊 + 双黑眼窝 + 宽鼻 + 头顶橙脊
-    b.add(EnemyMeshKind::Sphere, {0.0f, 1.47f, 0.0f}, {0.62f, 0.56f, 0.54f}, tan);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.60f, -0.14f}, {0.54f, 0.10f, 0.26f}, tanDark);
-    b.add(EnemyMeshKind::Cube, {-0.145f, 1.47f, -0.28f}, {0.16f, 0.17f, 0.05f}, eye);
-    b.add(EnemyMeshKind::Cube, {0.145f, 1.47f, -0.28f}, {0.16f, 0.17f, 0.05f}, eye);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.35f, -0.29f}, {0.30f, 0.18f, 0.16f}, tan);
-    b.add(EnemyMeshKind::Cube, {-0.075f, 1.34f, -0.375f}, {0.06f, 0.06f, 0.03f}, eye);
-    b.add(EnemyMeshKind::Cube, {0.075f, 1.34f, -0.375f}, {0.06f, 0.06f, 0.03f}, eye);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.77f, 0.04f}, {0.20f, 0.11f, 0.34f}, orange);
-    b.add(EnemyMeshKind::Cube, {0.0f, 1.66f, 0.22f}, {0.34f, 0.22f, 0.12f}, tanDark);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.04f, 0.0f}, {0.24f, 0.16f, 0.24f}, tanDark);
+    b.add(EnemyMeshKind::Sphere, {0.0f, 1.34f, 0.0f}, {0.64f, 0.58f, 0.56f}, tan);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.47f, -0.14f}, {0.56f, 0.10f, 0.28f}, tanDark);
+    b.add(EnemyMeshKind::Sphere, {-0.145f, 1.34f, -0.285f}, {0.15f, 0.16f, 0.10f}, eye);
+    b.add(EnemyMeshKind::Sphere, {0.145f, 1.34f, -0.285f}, {0.15f, 0.16f, 0.10f}, eye);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.21f, -0.30f}, {0.30f, 0.18f, 0.16f}, tan);
+    b.add(EnemyMeshKind::Cube, {-0.075f, 1.20f, -0.385f}, {0.06f, 0.06f, 0.03f}, eye);
+    b.add(EnemyMeshKind::Cube, {0.075f, 1.20f, -0.385f}, {0.06f, 0.06f, 0.03f}, eye);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.64f, 0.04f}, {0.20f, 0.11f, 0.34f}, orange);
+    b.add(EnemyMeshKind::Cube, {0.0f, 1.53f, 0.24f}, {0.34f, 0.22f, 0.12f}, tanDark);
     // 脸颊 / 耳鳍
-    b.add(EnemyMeshKind::Cube, {-0.29f, 1.44f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
-    b.add(EnemyMeshKind::Cube, {0.29f, 1.44f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
+    b.add(EnemyMeshKind::Cube, {-0.30f, 1.31f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
+    b.add(EnemyMeshKind::Cube, {0.30f, 1.31f, 0.06f}, {0.10f, 0.22f, 0.24f}, tanDark);
 }
 
 // —— 远程 · 狙击体：轻装束带 + 护目镜 + 背包 + 长枪 ——
@@ -282,7 +283,7 @@ EnemyPalette enemyPalette(EnemyType type, LevelTheme theme) {
 
     switch (type) {
         case EnemyType::Grunt:
-            // 近战重甲：锈红装甲（类型身份）+ 关卡装甲色轻微调和，关节/护板深灰
+            // 近战：按玩家参考图（大头 / 橙腹 / 白拳套）造型，见 buildGrunt
             p.armor = mix3(glm::vec3(0.46f, 0.14f, 0.10f), c.armor, 0.28f);
             p.plate = mix3(glm::vec3(0.22f, 0.23f, 0.26f), c.plate, 0.30f);
             break;
@@ -350,7 +351,7 @@ const char* enemyThemeName(LevelTheme theme) {
 
 const char* enemyModelStyleName(EnemyType type) {
     switch (type) {
-        case EnemyType::Grunt:   return "近战重甲·板甲砍刀";
+        case EnemyType::Grunt:   return "近战·大头巨躯拳套";
         case EnemyType::Shooter: return "远程轻装·长枪护目镜";
         case EnemyType::Bomber:  return "自爆体·燃料罐炸弹";
         case EnemyType::Shield:  return "近战重甲·塔盾钉锤";
