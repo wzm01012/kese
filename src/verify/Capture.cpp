@@ -410,6 +410,61 @@ bool App::exportAtmosphereShots(const std::string& outDir, int width, int height
     return ok;
 }
 
+// V1.10.35：四关地板同机位截图
+//   每关一张「贴地掠射」机位（eye 距地 0.55 m、视线压到 -6°），叠面 / 共面只要存在就会拍成条纹；
+//   另给雾沼两张：出生点全景 + 水塘边近景，方便定位是哪几层几何打架。
+bool App::exportFloorShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    const int savedLevel = mGame->levelIndex();
+    bool ok = true;
+
+    auto makeCam = [](const glm::vec3& eye, const glm::vec3& target, float fovDeg) {
+        Camera cam;
+        cam.position = eye;
+        const glm::vec3 dir = glm::normalize(target - eye);
+        cam.yawDeg = glm::degrees(std::atan2(dir.x, -dir.z));
+        cam.pitchDeg = glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f)));
+        cam.fovYDeg = fovDeg;
+        return cam;
+    };
+    auto shoot = [&](const Camera& cam, const std::string& file) {
+        SceneView scene;
+        mGame->buildScene(scene, false);
+        scene.camera = cam;
+        mPipeline.render(scene, width, height, mParams);
+        return mPipeline.savePng(outDir + "/" + file);
+    };
+    auto setup = [&](int level) {
+        mGame->chooseLevel(level);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugClearSlots();
+        mGame->debugClearPickups();
+    };
+
+    // 四关各一张：从出生点朝场地深处，机位压低到 0.55 m、俯角 -6°，掠射看地板
+    for (int level = 0; level < 4; ++level) {
+        setup(level);
+        const glm::vec3 spawn = mGame->debugEyePosition();   // 出生点（x/z，y 由机位自己给）
+        const Camera cam = makeCam(glm::vec3(spawn.x, 0.55f, spawn.z),
+                                   glm::vec3(spawn.x * 0.3f, 0.02f, spawn.z - 12.0f), 70.0f);
+        char name[64];
+        std::snprintf(name, sizeof(name), "floor_L%d_graze.png", level + 1);
+        ok = shoot(cam, name) && ok;
+    }
+
+    // 雾沼：出生点全景 + 水塘边近景（水面 / 泥底 / 草皮三层最容易打架的地方）
+    setup(3);
+    ok = shoot(makeCam(glm::vec3(0.0f, 1.55f, 15.2f), glm::vec3(0.0f, 0.30f, 4.0f), 66.0f), "floor_marsh_wide.png") && ok;
+    ok = shoot(makeCam(glm::vec3(-4.2f, 0.42f, 8.6f), glm::vec3(-9.5f, 0.05f, 1.2f), 62.0f), "floor_marsh_graze.png") && ok;
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("四关地板截图%s：%s（%dx%d，L1–L4 掠射 + 雾沼全景 / 近景）", ok ? "完成" : "部分失败",
+            outDir.c_str(), width, height);
+    return ok;
+}
+
 // V1.10.28：尸体箱体同机位截图
 //   ① corpse_closeup.png：四类小怪各留一具尸体（不同体型档位）+ 左侧一只活体僵尸做尺寸参照，
 //      用来核对「木箱更小更矮、不挡视线」，以及 4 s 内收缩下沉的形态；

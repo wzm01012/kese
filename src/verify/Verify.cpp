@@ -3140,6 +3140,32 @@ void testCityAtmosphere() {
           backToDay ? "是" : "否", othersUntouched ? "是" : "否");
 }
 
+// 62d. 雾沼地板分层（V1.10.35）：修「地板穿模闪烁」——同一层贴片原来全部同高且互相叠压，
+//      重叠处顶面严格共面（深度值完全相同）→ 镜头一动就抖。现在逐层按重叠关系抬升，
+//      这里断言：没有任何一对「XZ 重叠且顶面高差 < 1.5 mm」的贴片，且贴片没有沉进草地基底。
+void testMarshFloorLayering() {
+    GameParams p;
+    Marsh marsh;
+    marsh.build(p);
+
+    const int coplanar = marsh.coplanarFloorPairs(0.0015f);
+    const float minBottom = marsh.floorDecalMinBottom();
+    const float maxTop = marsh.floorDecalMaxTop();
+    const int decals = marsh.floorDecalCount();
+    // 草地基底顶面 0.060：贴片底面必须严格高于它（原来泥底 0.0405 直接插进基底）
+    const bool aboveBase = minBottom > 0.0605f;
+    // 抬升有界：最高贴片顶面不超过 0.20 m，避免逐层堆成台阶
+    const bool stackBounded = maxTop > 0.06f && maxTop < 0.20f;
+    const bool enough = decals >= 120;   // 92 草皮 + 34 湿泥条 + 泥径（会被水塘剔除一部分）
+
+    const bool ok = coplanar == 0 && aboveBase && stackBounded && enough;
+    check("雾沼地板分层（无共面叠片）", ok,
+          "贴片 %d 片，共面重叠对 %d（要求 0，修复前 ≈223）；最低底面 %.3f m（须 > 0.060 基底顶面=%s），"
+          "最高顶面 %.3f m（< 0.20=%s）",
+          decals, coplanar, static_cast<double>(minBottom), aboveBase ? "是" : "否",
+          static_cast<double>(maxTop), stackBounded ? "是" : "否");
+}
+
 // 63. 精英弹幕（V1.7）：蓄力可读 → 3 发瞄准扇形，命中玩家造成伤害
 void testEliteVolley() {
     Fixture f;
@@ -5705,6 +5731,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testBomberCadence();
     testShieldCadence();
     testCityAtmosphere();
+    testMarshFloorLayering();
     testEliteVolley();
     testBossVolley();
     testBulletRenderObjects();

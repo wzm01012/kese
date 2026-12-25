@@ -65,6 +65,8 @@ public:
     bool exportCorpseShots(const std::string& outDir, int width, int height);
     // V1.10.29：第一关黄昏氛围对比截图（固定两处机位，各拍氛围关 / 开）
     bool exportAtmosphereShots(const std::string& outDir, int width, int height);
+    // V1.10.35：四关地板同机位截图（贴地掠射机位，用来查叠面 z-fighting）
+    bool exportFloorShots(const std::string& outDir, int width, int height);
     // V1.10.19 预览：把候选目录里每只模型按统一机位 / 身高 4.60 m / 同一光照各渲一张
     //（只做预览，不参与游戏逻辑；候选文件不在 assets/enemies 下，暂未启用）
     bool exportCandidateShots(const std::string& candDir, int width, int height);

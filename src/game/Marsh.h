@@ -38,6 +38,15 @@ public:
     int reedCount() const { return mReedCount; }
     int bridgeCount() const { return mBridgeCount; }
     int cliffCount() const { return mCliffCount; }
+    // V1.10.35：贴地叠面自检——统计「顶面间距 < gap 且 XZ 投影重叠」的地面贴片对数（应为 0）
+    int coplanarFloorPairs(float gap) const;
+    // V1.10.35：地面贴片里最低的底面 y（应 > 草地基底顶面 0.060，说明没有沉进基底）
+    float floorDecalMinBottom() const;
+    // V1.10.35：地面贴片层数 / 贴片总数（分层抬升后用于自检与截图核对）
+    int floorDecalCount() const;
+    // V1.10.35：地面贴片最高的顶面 y（避免逐层抬升失控堆成台阶）
+    float floorDecalMaxTop() const;
+    float groundPlateTop() const { return mGroundPlateTop; }
 
 private:
     struct Piece {
@@ -87,6 +96,9 @@ private:
     void addBoulder(const glm::vec3& base, float size, int seed, bool solid);
 
     void buildFloor();
+    // V1.10.35：贴地薄片高度归一化（消除互相叠压贴片的共面 → 修地板穿模闪烁）
+    void normalizeGroundPlates(float step);
+    float mGroundPlateTop = 0.0f;   // 归一化后最高的贴片顶面（自检用）
     void buildCliffs();
     void buildWater();
     void buildBridge();

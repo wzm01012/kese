@@ -11,6 +11,12 @@ constexpr float kPi = 3.14159265358979f;
 
 const Mesh* meshForKind(int kind);
 
+glm::mat4 boxMat(const glm::vec3& center, const glm::vec3& size) {
+    return glm::translate(glm::mat4(1.0f), center) * glm::scale(glm::mat4(1.0f), size);
+}
+
+
+
 // —— 调色板（参考图：绿褐沼泽 + 苔藓 + 湿泥 + 少量暗水）——
 const glm::vec4 kCliffDark(0.34f, 0.36f, 0.31f, 1.0f);
 const glm::vec4 kCliffMid(0.43f, 0.44f, 0.38f, 1.0f);
@@ -44,10 +50,6 @@ float hash01(int i, int j, int salt) {
     return static_cast<float>(h & 0xFFFFFFu) / static_cast<float>(0xFFFFFFu);
 }
 
-glm::mat4 boxMat(const glm::vec3& center, const glm::vec3& size) {
-    return glm::translate(glm::mat4(1.0f), center) * glm::scale(glm::mat4(1.0f), size);
-}
-
 // 把本地 +Y 轴对齐到 a→b 的圆柱/圆锥矩阵（网格：直径 1、高 1、轴向 Y）
 glm::mat4 alignYMat(const glm::vec3& a, const glm::vec3& b, float diameter) {
     const glm::vec3 d = b - a;
@@ -73,6 +75,37 @@ const Mesh* meshForKind(int kind) {
     case 4: return &prims::torus();
     default: return &prims::cube();
     }
+}
+
+// ============================================================================
+//  V1.10.35：地面贴片分层工具
+//  雾沼地板由「草地基底 + 草皮斑块 + 湿泥条 + 泥径」四层薄片叠成。原来的问题是同一层内
+//  所有贴片都放在**完全相同的高度**、而它们又刻意互相叠压（92 块草皮、34 条湿泥、泥径
+//  每段还特意 +0.55 m 去接缝），于是重叠处的顶面**严格共面**——深度值一样，谁先画谁后画
+//  都能过深度测试，镜头一动就出现整片抖动的条纹（用户报的「地板穿模闪烁」）。
+//  修法：构建完成后跑一趟 normalizeGroundPlates()——把贴着地面的薄片按自然高度从低到高排，
+//  与已摆放的片重叠就抬到「对方 + kDecalStep」之上，从几何上彻底消除共面，
+//  而不是靠调 near/far 或深度偏移去掩盖（那样换机位还会复发）。
+// ============================================================================
+constexpr float kFloorBaseTop = 0.060f;   // 草地基底顶面（addBox 0.005 ± 0.055）
+constexpr float kDecalStep = 0.004f;      // 重叠贴片之间的顶面最小高差（远大于深度精度）
+
+struct FloorDecal {
+    float x = 0.0f;
+    float z = 0.0f;
+    float sizeX = 1.0f;
+    float sizeZ = 1.0f;
+    float yawDeg = 0.0f;
+    glm::vec4 color{0.5f, 0.5f, 0.5f, 1.0f};
+    float radius = 0.0f;    // XZ 包围半径（旋转后仍包得住，宁可多判重叠）
+};
+
+// 圆形包围判定：比 AABB 保守，重叠时一定判出来，避免漏抬升导致共面
+bool overlapsXZ(const FloorDecal& a, const FloorDecal& b) {
+    const float dx = a.x - b.x;
+    const float dz = a.z - b.z;
+    const float sum = a.radius + b.radius;
+    return dx * dx + dz * dz < sum * sum;
 }
 
 } // namespace
@@ -112,6 +145,10 @@ void Marsh::build(const GameParams& params) {
     buildBridge();
     buildProps();
     buildReeds();
+
+    // V1.10.35：所有构件摆完，最后统一把「贴地薄片」的高度归一化——
+    // 凡与已摆放薄片重叠的一律抬到对方上方 kDecalStep，彻底消除共面（地板穿模闪烁的根因）。
+    normalizeGroundPlates(kDecalStep);
 }
 
 glm::vec3 Marsh::spawn(int index) const {
@@ -229,7 +266,9 @@ void Marsh::addSolidBox(const glm::vec3& center, const glm::vec3& size) {
 
 void Marsh::addWater(const glm::vec3& center, float radiusX, float radiusZ, float depth) {
     // 水下暗绿泥底 + 半透明水面（透明件由渲染队列统一远到近排序）
-    addDiscXZ(glm::vec3(center.x, 0.058f, center.z), radiusX * 2.0f, radiusZ * 2.0f, 0.035f, kWaterBottom, false,
+    // V1.10.35：泥底原来是 0.035 厚、中心 0.058，下半截插进草地基底（顶面 0.060）形成交叠面；
+    // 改成薄板并整体抬到基底之上（底面 0.062 / 顶面 0.073），与水面 0.118 保持层距。
+    addDiscXZ(glm::vec3(center.x, 0.0675f, center.z), radiusX * 2.0f, radiusZ * 2.0f, 0.011f, kWaterBottom, false,
               0.05f);
     addDiscXZ(glm::vec3(center.x, 0.118f, center.z), radiusX * 2.0f, radiusZ * 2.0f, 0.02f,
               (depth > 0.7f) ? kWater : kWaterEdge, false, 0.70f);
@@ -286,7 +325,33 @@ void Marsh::buildFloor() {
     // 连续草地基底（避免方格棋盘感；水下由不透明泥底盖住）
     addBox(glm::vec3(0.0f, 0.005f, 0.0f), glm::vec3(47.8f, 0.11f, 33.8f), kGrassDark, false, 0.04f);
 
-    // 不规则草皮 / 湿泥斑块：大块互相叠压，颜色在绿-褐之间过渡
+    // V1.10.35：三层贴片都先收集、再按重叠关系分层抬升（层内保证顶面差 ≥ kDecalStep），
+    // 最后统一提交几何。层序（自下而上）：草皮/湿泥斑块 → 湿泥条/苔藓条 → 泥径。
+    constexpr float kGrassDecalT = 0.010f;
+    constexpr float kStripDecalT = 0.008f;
+    constexpr float kPathDecalT = 0.009f;
+    // 贴片按「层自然高度」提交（顶面 = topY），重叠导致的共面由 build() 末尾的
+    // normalizeGroundPlates() 统一抬升解决——那一趟对所有贴地薄片生效（含岸边湿泥）。
+    auto emitLayer = [&](const std::vector<FloorDecal>& layer, float topY, float thickness, float specular) {
+        for (const FloorDecal& d : layer) {
+            addBoxYaw(glm::vec3(d.x, topY - thickness * 0.5f, d.z), glm::vec3(d.sizeX, thickness, d.sizeZ),
+                      d.yawDeg, d.color, false, specular);
+        }
+    };
+    auto makeDecal = [](float px, float pz, float sx, float sz, float yaw, const glm::vec4& c) {
+        FloorDecal d;
+        d.x = px;
+        d.z = pz;
+        d.sizeX = sx;
+        d.sizeZ = sz;
+        d.yawDeg = yaw;
+        d.color = c;
+        d.radius = 0.5f * std::sqrt(sx * sx + sz * sz);
+        return d;
+    };
+
+    // —— 层 1：不规则草皮 / 湿泥斑块（大块互相叠压，颜色在绿-褐之间过渡）——
+    std::vector<FloorDecal> grassLayer;
     for (int i = 0; i < 92; ++i) {
         const float px = -22.4f + 44.8f * hash01(i, 3, 71);
         const float pz = -15.6f + 31.2f * hash01(i, 5, 73);
@@ -306,13 +371,25 @@ void Marsh::buildFloor() {
             c = glm::mix(kMoss, kMossDark, hash01(i, 21, 109));
         }
         const float shade = 0.92f + 0.12f * hash01(i, 23, 113);
-        addBoxYaw(glm::vec3(px, 0.068f, pz), glm::vec3(sx, 0.02f, sz), yaw,
-                  glm::vec4(glm::vec3(c) * shade, 1.0f), false, 0.04f);
+        grassLayer.push_back(makeDecal(px, pz, sx, sz, yaw, glm::vec4(glm::vec3(c) * shade, 1.0f)));
     }
 
-    // 踩出来的泥径：从出生点蜿蜒到场地深处（不挡路，只是贴地薄片）
+    // —— 层 2：泥径两侧的湿泥斑与苔藓条 ——
+    std::vector<FloorDecal> stripLayer;
+    for (int i = 0; i < 34; ++i) {
+        const float px = -21.5f + 43.0f * hash01(i, 25, 127);
+        const float pz = -15.2f + 30.0f * hash01(i, 27, 131);
+        if (inWater(px, pz, 0.2f)) continue;
+        const glm::vec4 c = (i % 3 == 0) ? glm::mix(kMoss, kMossDark, hash01(i, 29, 137))
+                                         : glm::mix(kMudWet, kMud, hash01(i, 31, 139));
+        stripLayer.push_back(makeDecal(px, pz, 0.9f + 1.8f * hash01(i, 33, 149), 0.5f + 1.1f * hash01(i, 35, 151),
+                                       hash01(i, 37, 157) * 180.0f, c));
+    }
+
+    // —— 层 3：踩出来的泥径，从出生点蜿蜒到场地深处（压在最上层，避免被泥斑盖住）——
     const glm::vec2 path[] = {{0.0f, 14.4f}, {0.6f, 10.6f}, {-1.0f, 6.8f}, {-2.4f, 3.0f},
                              {-1.2f, -0.6f}, {1.4f, -4.6f}, {0.4f, -8.8f}, {-2.0f, -13.2f}};
+    std::vector<FloorDecal> pathLayer;
     for (size_t i = 0; i + 1 < sizeof(path) / sizeof(path[0]); ++i) {
         const glm::vec2 a = path[i];
         const glm::vec2 b = path[i + 1];
@@ -326,23 +403,137 @@ void Marsh::buildFloor() {
             const float px = a.x + d.x * t;
             const float pz = a.y + d.y * t;
             if (inWater(px, pz, -0.15f)) continue;
-            addBoxYaw(glm::vec3(px, 0.084f, pz), glm::vec3(2.2f + 0.4f * hash01(i, s, 59), 0.015f, len / steps + 0.55f),
-                      yaw + (hash01(i, s, 61) - 0.5f) * 8.0f, glm::mix(kMud, kMudWet, hash01(i, s, 67)), false,
-                      0.05f);
+            pathLayer.push_back(makeDecal(px, pz, 2.2f + 0.4f * hash01(i, s, 59), len / steps + 0.55f,
+                                          yaw + (hash01(i, s, 61) - 0.5f) * 8.0f,
+                                          glm::mix(kMud, kMudWet, hash01(i, s, 67))));
         }
     }
+    // 自然顶面比草地基底（0.060）高 12 / 20 / 29 mm，底面也不会与基底顶面共面
+    emitLayer(grassLayer, 0.072f, kGrassDecalT, 0.04f);
+    emitLayer(stripLayer, 0.080f, kStripDecalT, 0.05f);
+    emitLayer(pathLayer, 0.089f, kPathDecalT, 0.05f);
+}
 
-    // 泥径两侧的湿泥斑与苔藓条
-    for (int i = 0; i < 34; ++i) {
-        const float px = -21.5f + 43.0f * hash01(i, 25, 127);
-        const float pz = -15.2f + 30.0f * hash01(i, 27, 131);
-        if (inWater(px, pz, 0.2f)) continue;
-        const glm::vec4 c = (i % 3 == 0) ? glm::mix(kMoss, kMossDark, hash01(i, 29, 137))
-                                         : glm::mix(kMudWet, kMud, hash01(i, 31, 139));
-        addBoxYaw(glm::vec3(px, 0.076f, pz), glm::vec3(0.9f + 1.8f * hash01(i, 33, 149), 0.014f,
-                                                    0.5f + 1.1f * hash01(i, 35, 151)),
-                  hash01(i, 37, 157) * 180.0f, c, false, 0.05f);
+namespace {
+struct FlatPieceInfo {
+    float x = 0.0f;
+    float z = 0.0f;
+    float radius = 0.0f;
+    float bottom = 0.0f;
+    float top = 0.0f;
+    float halfY = 0.0f;
+};
+
+bool isFloorDecalMat(const glm::mat4& m, bool castShadow) {
+    // 注意：addBox / addBoxYaw 把 size 直接写进缩放，m[1] 的列长是**整高**，半高要除 2
+    const float halfY = 0.5f * glm::length(glm::vec3(m[1]));
+    const float centerY = m[3].y;
+    // 只算「贴地的、不投影的薄片」= 地面贴片；桥面木板（castShadow）与水面（圆柱）不算
+    return !castShadow && halfY > 0.0f && halfY <= 0.0125f && centerY < 0.25f;
+}
+
+FlatPieceInfo flatInfo(const glm::mat4& m) {
+    FlatPieceInfo info;
+    const float halfY = 0.5f * glm::length(glm::vec3(m[1]));
+    info.x = m[3].x;
+    info.z = m[3].z;
+    info.radius = 0.5f * std::sqrt(glm::length(glm::vec3(m[0])) * glm::length(glm::vec3(m[0])) +
+                                   glm::length(glm::vec3(m[2])) * glm::length(glm::vec3(m[2])));
+    info.bottom = m[3].y - halfY;
+    info.top = m[3].y + halfY;
+    info.halfY = halfY;
+    return info;
+}
+} // namespace
+
+// ============================================================================
+//  V1.10.35：贴地薄片高度归一化
+//  把所有「不投影的贴地薄片」（草皮 / 湿泥条 / 泥径 / 岸边湿泥…）按自然顶面从低到高排序，
+//  逐片与已摆放的片做重叠检测：重叠就抬到「已摆放片顶面 + kDecalStep」。
+//  结果：任意两片重叠的贴片顶面高差 ≥ 4 mm（深度精度约 0.3 mm @20 m），不可能再抖动。
+// ============================================================================
+void Marsh::normalizeGroundPlates(float step) {
+    struct Item {
+        size_t index = 0;
+        float x = 0.0f;
+        float z = 0.0f;
+        float radius = 0.0f;
+        float halfY = 0.0f;
+        float naturalTop = 0.0f;
+        float top = 0.0f;
+    };
+    std::vector<Item> items;
+    for (size_t i = 0; i < mPieces.size(); ++i) {
+        const Piece& p = mPieces[i];
+        if (p.mesh != 0 || !isFloorDecalMat(p.model, p.castShadow)) continue;
+        const FlatPieceInfo info = flatInfo(p.model);
+        items.push_back({i, info.x, info.z, info.radius, info.halfY, info.top, info.top});
     }
+    std::stable_sort(items.begin(), items.end(),
+                     [](const Item& a, const Item& b) { return a.naturalTop < b.naturalTop; });
+    for (size_t i = 0; i < items.size(); ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (std::abs(items[j].top - items[i].top) > 4.0f * step && items[j].top < items[i].top) continue;
+            const float dx = items[i].x - items[j].x;
+            const float dz = items[i].z - items[j].z;
+            const float sum = items[i].radius + items[j].radius;
+            if (dx * dx + dz * dz >= sum * sum) continue;
+            items[i].top = std::max(items[i].top, items[j].top + step);
+        }
+        mPieces[items[i].index].model[3].y = items[i].top - items[i].halfY;
+    }
+    mGroundPlateTop = 0.0f;
+    for (const Item& it : items) mGroundPlateTop = std::max(mGroundPlateTop, it.top);
+}
+
+// ============================================================================
+//  V1.10.35：贴地叠面自检
+//  把「薄、低」的构件当作地面贴片（半高 ≤ 0.012、中心高 < 0.25），
+//  统计其中「XZ 投影重叠且顶面高差 < gap」的对数——修好后应为 0。
+// ============================================================================
+int Marsh::coplanarFloorPairs(float gap) const {
+    std::vector<FlatPieceInfo> flats;
+    for (const Piece& p : mPieces) {
+        if (p.mesh != 0 || !isFloorDecalMat(p.model, p.castShadow)) continue;
+        flats.push_back(flatInfo(p.model));
+    }
+    int pairs = 0;
+    for (size_t i = 0; i < flats.size(); ++i) {
+        for (size_t j = i + 1; j < flats.size(); ++j) {
+            if (std::abs(flats[i].top - flats[j].top) >= gap) continue;
+            const float dx = flats[i].x - flats[j].x;
+            const float dz = flats[i].z - flats[j].z;
+            const float sum = flats[i].radius + flats[j].radius;
+            if (dx * dx + dz * dz < sum * sum) ++pairs;
+        }
+    }
+    return pairs;
+}
+
+float Marsh::floorDecalMinBottom() const {
+    float lowest = 1.0e9f;
+    for (const Piece& p : mPieces) {
+        if (p.mesh != 0 || !isFloorDecalMat(p.model, p.castShadow)) continue;
+        lowest = std::min(lowest, flatInfo(p.model).bottom);
+    }
+    return lowest > 1.0e8f ? 0.0f : lowest;
+}
+
+float Marsh::floorDecalMaxTop() const {
+    float highest = -1.0e9f;
+    for (const Piece& p : mPieces) {
+        if (p.mesh != 0 || !isFloorDecalMat(p.model, p.castShadow)) continue;
+        highest = std::max(highest, flatInfo(p.model).top);
+    }
+    return highest < -1.0e8f ? 0.0f : highest;
+}
+
+int Marsh::floorDecalCount() const {
+    int n = 0;
+    for (const Piece& p : mPieces) {
+        if (p.mesh == 0 && isFloorDecalMat(p.model, p.castShadow)) ++n;
+    }
+    return n;
 }
 
 // ============================================================================

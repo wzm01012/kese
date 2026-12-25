@@ -21,6 +21,7 @@ void printUsage() {
         "  --shot-boss <目录>    导出首领四关换本体截图：四关近景 + 正面构图 + 战斗构图\n"
         "  --shot-corpse <目录>  导出尸体箱体同机位截图 + 「白色物件」核对图\n"
         "  --shot-atmosphere <目录> 导出第一关黄昏氛围同机位对比图（关 / 开各 2 张）\n"
+        "  --shot-floor <目录>   导出四关地板掠射机位截图（查叠面 z-fighting）\n"
         "  --shot-candidates <目录> 预览候选模型：每只按统一机位 / 身高 4.60 m 渲一张（只出图，不改资产）\n"
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
@@ -47,6 +48,7 @@ int main(int argc, char** argv) {
     bool bossShotMode = false;   // V1.10.23：首领四关换本体的交付截图
     bool corpseShotMode = false; // V1.10.28：尸体箱体 + 白色物件核对截图
     bool atmosphereShotMode = false; // V1.10.29：第一关黄昏氛围对比截图
+    bool floorShotMode = false;      // V1.10.35：四关地板掠射截图
     bool panelOpen = false;
     bool noShadows = false;
     bool safeRender = false;
@@ -95,6 +97,9 @@ int main(int argc, char** argv) {
         } else if (arg == "--shot-atmosphere" && i + 1 < argc) {
             atmosphereShotMode = true;
             shotDir = argv[++i];
+        } else if (arg == "--shot-floor" && i + 1 < argc) {
+            floorShotMode = true;
+            shotDir = argv[++i];
         } else if (arg == "--shot-res" && i + 1 < argc) {
             const char* spec = argv[++i];
             int w = 0;
@@ -135,11 +140,11 @@ int main(int argc, char** argv) {
     app.setGlInfoOnly(glInfo);
 
     if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || enemyShotMode ||
-        candShotMode || eliteShotMode || bossShotMode || corpseShotMode || atmosphereShotMode) {
+        candShotMode || eliteShotMode || bossShotMode || corpseShotMode || atmosphereShotMode || floorShotMode) {
         // 商店 / 开火 / 街区跑图 / 精英交付截图要把 UI 合成进图，窗口必须等于截图分辨率
         const bool needsWindowMatch =
             shopShotMode || fireShotMode || mapShotMode || eliteShotMode || bossShotMode || corpseShotMode ||
-            atmosphereShotMode;
+            atmosphereShotMode || floorShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
         const int capH = needsWindowMatch ? shotHeight : 360;
         if (!app.init(capW, capH, "kese v0 capture", true)) return 2;
@@ -167,6 +172,8 @@ int main(int argc, char** argv) {
             ok = app.exportCorpseShots(shotDir, shotWidth, shotHeight);
         } else if (atmosphereShotMode) {
             ok = app.exportAtmosphereShots(shotDir, shotWidth, shotHeight);
+        } else if (floorShotMode) {
+            ok = app.exportFloorShots(shotDir, shotWidth, shotHeight);
         } else if (enemyShotMode) {
             ok = app.exportEnemyShots(shotDir, shotWidth, shotHeight);
         } else {
