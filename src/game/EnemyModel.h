@@ -49,12 +49,8 @@ struct EnemyPalette {
 // 同一类型在不同关卡换配色；同类型同关卡恒定（返回静态缓存）
 const EnemyModel& enemyModelTemplate(EnemyType type, LevelTheme theme);
 
-// V1.10.17：精英 · 守卫者（导入的 CC0 巨躯模型）外挂装饰件——与导入模型同一套局部单位
-// （V1.10.19 起本体是 Quaternius 巨人，归一化身高 1.0、正面 +Z），渲染时共用本体的变换矩阵；
-// 按关卡主题换色，非武器件全部落在本体包围盒内（命中胶囊按本体半宽 + 装饰外缘重算）。
-const EnemyModel& eliteDecorationOverlay(LevelTheme theme);
-// V1.10.23：首领四关变体的小面积强调件（视缝 / 胸核 / 冠饰）
-const EnemyModel& bossDecorationOverlay(LevelTheme theme);
+// V1.10.36：精英 / 首领「外挂装饰件」按要求整体删除——只保留导入模型本体，
+// 因此这里不再提供任何 overlay 接口（旧接口见 V1.10.17–V1.10.35 的实现历史）。
 
 EnemyPalette enemyPalette(EnemyType type, LevelTheme theme);
 

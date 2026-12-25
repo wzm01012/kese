@@ -552,37 +552,20 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
             const float horizontal = (msize.x + msize.z) * 0.5f * (def.height / std::max(msize.y, 1.0e-3f));
             hitRadius = std::max(std::max(0.44f * e.scale, arch.radius), 0.42f * horizontal * e.scale);
             hitRadius = std::min(hitRadius, arch.radius * 1.75f);
-            // V1.10.19：精英换成 Quaternius 巨躯（Giant）后比旧骑士宽得多（肩宽 ≈3.5 m），
-            // 胶囊按新包围盒重算：取模型水平半宽 ×0.98（与装饰件外缘取大），上限放宽到碰撞半径 2.2 倍；
-            // 巨斧标了 weapon 不计入，避免判定虚胖到斧刃外沿。
+            // V1.10.19：精英换成 Quaternius 巨躯后比旧骑士宽得多（肩宽 ≈3.5 m），胶囊按包围盒重算。
+            // V1.10.36：装饰件整体删除后，胶囊只按本体水平半宽算（不再叠加装饰外缘）。
             if (e.type == EnemyType::Elite) {
                 const float halfWidth = std::max(std::abs(msize.x), std::abs(msize.z)) * 0.5f *
                                         (def.height / std::max(msize.y, 1.0e-3f)) * e.scale;
                 hitRadius = std::max(hitRadius, halfWidth * 0.98f);
-                const EnemyModel& deco = eliteDecorationOverlay(currentLevel().theme);
-                float decoReach = 0.0f;
-                for (int pi = 0; pi < deco.count; ++pi) {
-                    const EnemyModelPart& part = deco.parts[pi];
-                    if (part.weapon) continue;
-                    decoReach = std::max(decoReach, std::abs(part.center.x) + part.size.x * 0.5f);
-                }
-                hitRadius = std::max(hitRadius, decoReach * def.height * e.scale * 0.98f);
                 hitRadius = std::min(hitRadius, arch.radius * 2.8f);
             } else if (e.type == EnemyType::Boss) {
                 // V1.10.23：首领四关换本体（Mech / Yeti / 重甲骷髅 / 巨骨战锤）后宽度差异很大，
-                // 胶囊取「本体水平半宽 ×0.98 ∪ 装饰外缘」，上限放宽到碰撞半径 2.2 倍（4.40 m）。
+                // 胶囊取「本体水平半宽 ×0.98」，上限碰撞半径 2.2 倍（4.40 m）；
                 // 巨骨战锤的锤子与手臂在同一网格里无法单独剔除，靠这个上限避免判定虚胖。
                 const float halfWidth = std::max(std::abs(msize.x), std::abs(msize.z)) * 0.5f *
                                         (def.height / std::max(msize.y, 1.0e-3f)) * e.scale;
                 hitRadius = std::max(hitRadius, halfWidth * 0.98f);
-                const EnemyModel& deco = bossDecorationOverlay(currentLevel().theme);
-                float decoReach = 0.0f;
-                for (int pi = 0; pi < deco.count; ++pi) {
-                    const EnemyModelPart& part = deco.parts[pi];
-                    if (part.weapon) continue;
-                    decoReach = std::max(decoReach, std::abs(part.center.x) + part.size.x * 0.5f);
-                }
-                hitRadius = std::max(hitRadius, decoReach * def.height * e.scale * 0.98f);
                 hitRadius = std::min(hitRadius, arch.radius * 2.2f);
             }
         } else {
@@ -3760,41 +3743,8 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 body.model = m;
                 out.opaque.push_back(body);
 
-                // V1.10.17：精英在导入模型外叠加引擎低模装饰件——共用本体的变换矩阵（含身高缩放 / 朝向），
-                // 只换装饰件的平色，贴图仍用素材原图；按关卡主题换色，四关同一只怪有辨识度。
-                // V1.10.23：首领也按关卡换本体，同样叠 5–6 件小体量主题色装饰
-                const EnemyModel* decoModel = nullptr;
-                if (e.type == EnemyType::Elite) {
-                    decoModel = &eliteDecorationOverlay(currentLevel().theme);
-                } else if (e.type == EnemyType::Boss) {
-                    decoModel = &bossDecorationOverlay(currentLevel().theme);
-                }
-                if (decoModel != nullptr) {
-                    const EnemyModel& deco = *decoModel;
-                    for (int pi = 0; pi < deco.count; ++pi) {
-                        const EnemyModelPart& part = deco.parts[pi];
-                        glm::vec3 partColor = part.color;
-                        partColor = glm::mix(partColor, glm::vec3(0.98f, 0.20f, 0.12f), windupT * 0.8f);
-                        if (e.hitFlash > 0.0f) partColor = glm::mix(partColor, glm::vec3(1.0f), 0.65f);
-
-                        RenderObject piece;
-                        piece.mesh = &enemyPartMesh(part.mesh);
-                        piece.color = glm::vec4(partColor, 1.0f);
-                        piece.emissive = part.emissive;
-                        piece.specular = 0.08f;
-                        // 装饰件在模型单位下尺寸更小，阴影门槛按缩放后 ≈0.02 m³ 折算
-                        const float volume = part.size.x * part.size.y * part.size.z;
-                        piece.castShadow = (part.emissive <= 0.0f && volume >= 0.004f);
-                        glm::mat4 dm = m;
-                        dm = glm::translate(dm, part.center);
-                        if (part.yawDeg != 0.0f) {
-                            dm = glm::rotate(dm, glm::radians(part.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
-                        }
-                        dm = glm::scale(dm, part.size);
-                        piece.model = dm;
-                        out.opaque.push_back(piece);
-                    }
-                }
+                // V1.10.36：精英 / 首领的引擎低模装饰件按要求整体删除——只渲染导入模型本体，
+                // 受击闪白 / 前摇变红只作用在本体颜色上（视觉其余部分不变）。
             } else {
                 const EnemyModel& model = enemyModelTemplate(e.type, currentLevel().theme);
                 const float scale = e.scale * (0.35f + 0.65f * e.spawnAnim);

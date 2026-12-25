@@ -679,6 +679,25 @@ bool App::exportBossShots(const std::string& outDir, int width, int height) {
     ok = shoot(makeCam(glm::vec3(0.0f, 5.40f, -8.60f), glm::vec3(0.0f, 4.40f, 6.0f), 46.0f),
                "boss_front.png") && ok;
 
+    // ②b V1.10.36：从玩家出生点视角看四关首领的正面（朝向验收证据）
+    //   玩家站在本关出生点朝场地深处看，首领摆在前方 9 m 且「出场即正脸朝玩家」，
+    //   机位就是玩家眼睛（眼高 1.62 m），四张图里只要有一张是后脑勺/背甲就说明朝向反了。
+    for (int li = 0; li < levelDefCount() && li < 4; ++li) {
+        mGame->chooseLevel(li);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugClearSlots();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 14.0f), 0.0f);
+        mGame->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, 5.0f), false);
+        mGame->debugFinishSpawnAnims();
+        const glm::vec3 eye = mGame->debugEyePosition();
+        char name[96];
+        std::snprintf(name, sizeof(name), "boss_front_spawn_%s.png", levelTag[li]);
+        ok = shoot(makeCam(eye, glm::vec3(0.0f, 4.20f, 5.0f), 62.0f), name) && ok;
+        logInfo("[首领正面截图] 第 %d 关 玩家出生点视角 → %s", li + 1, name);
+    }
+
     // ③ 战斗构图：第一关首领 + 小怪，第一人称含 HUD
     mGame->chooseLevel(0);
     mGame->debugEnableRooms(false);

@@ -52,13 +52,13 @@ const EnemyAssetDef kEliteMechAsset = {"elite_mimic", "elite_mimic.obj", "elite_
 // V1.10.23：首领「熔炉之核」也按关卡分本体（玩家指定）。四只都归一化到身高 1.0，
 // 档位 2.16 × 体型 4.0 = 8.64 m（与原首领一致），只有剪影不同，避免第四关明显更大。
 // 第一关的机械守卫与精英共用同一份 OBJ / 图集（不重复入库），只是档位不同。
-// 第四关的巨骨战锤是唯一一张 1024² 全彩图集；其本地正面在 -Z（胸腔朝向经 180° 对照渲染确认），
-// 与其余三只（本地正面 +Z）相反，因此 yawDeg = 0。
+// 第四关的巨骨战锤是唯一一张 1024² 全彩图集。V1.10.36：原来按「本地正面 -Z」给了 yawDeg = 0，
+// 结果它出场/行动时背对玩家（玩家报障）；实测四只的本地正面都是 +Z，统一 180° 后四关首领朝向一致。
 const EnemyAssetDef kBossAssets[4] = {
     {"boss_mech", "elite_mech.obj", "elite_mech_texture.png", 2.16f, 180.0f},        // 第一关：机械守卫
     {"boss_yeti", "boss_yeti.obj", "boss_yeti_texture.png", 2.16f, 180.0f},          // 第二关：雪怪
     {"boss_skeleton", "boss_skeleton.obj", "boss_skeleton_texture.png", 2.16f, 180.0f}, // 第三关：重甲骷髅
-    {"boss_axe", "boss_axe.obj", "boss_axe_texture.png", 2.16f, 0.0f},               // 第四关：巨骨战锤
+    {"boss_axe", "boss_axe.obj", "boss_axe_texture.png", 2.16f, 180.0f},             // 第四关：巨骨战锤（V1.10.36 修正朝向）
 };
 
 bool inEnemyRange(int typeIndex) { return typeIndex >= 0 && typeIndex < 6; }

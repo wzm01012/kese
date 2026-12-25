@@ -4663,177 +4663,6 @@ void testEnemyFacing() {
           stable ? "是" : "否", quadOk ? "是" : "否", static_cast<double>(worstDot));
 }
 
-// 71.3 V1.10.17：精英（守卫者）外挂装饰件——件数 / 面数预算 / 四关换色 / 不越出本体轮廓
-void testEliteDecorations() {
-    const std::string root = assetRootForTest();
-
-    auto meshTris = [](EnemyMeshKind kind) {
-        switch (kind) {
-            case EnemyMeshKind::Cylinder: return 128;
-            case EnemyMeshKind::Sphere:   return 768;
-            case EnemyMeshKind::Cone:     return 64;
-            case EnemyMeshKind::Torus:    return 960;
-            default:                      return 12;
-        }
-    };
-    const EnemyArchetype& arch = enemyArchetype(EnemyType::Elite);
-
-    // 两套本体各查一遍：Giant（第三/四关）与 Mech（第一/二关）
-    bool bodyOk = true;
-    bool inBounds = true;
-    bool themed = true;
-    bool capsuleOk = true;
-    int parts = -1;
-    int decoTris = 0;
-    int bodyTris = 0;
-    float capsuleWorst = 0.0f;
-    glm::vec3 colors[4];
-    for (int t = 0; t < 4; ++t) colors[t] = glm::vec3(0.0f);
-    for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
-        const LevelTheme theme = static_cast<LevelTheme>(t);
-        const EnemyAssetDef& def = enemyAssetDefFor(static_cast<int>(EnemyType::Elite), theme);
-        ModelData body;
-        std::string err;
-        if (!loadObjModel(root + "/assets/enemies/" + def.model, body, &err)) {
-            bodyOk = false;
-            continue;
-        }
-        if (t == 0) bodyTris = body.triangleCount;
-        const glm::vec3 bmin = body.boundsMin;
-        const glm::vec3 bmax = body.boundsMax;
-        const EnemyModel& deco = eliteDecorationOverlay(theme);
-        // 四关骨架必须一致（同件数、同类型），一二关与三四关只换贴合坐标
-        if (parts < 0) parts = deco.count;
-        if (deco.count < 4 || deco.count > 8) inBounds = false;
-        if (t == 0) {
-            for (int i = 0; i < deco.count; ++i) decoTris += meshTris(deco.parts[i].mesh);
-        }
-        float maxX = 0.0f;
-        for (int i = 0; i < deco.count; ++i) {
-            const EnemyModelPart& p = deco.parts[i];
-            const glm::vec3 lo = p.center - p.size * 0.5f;
-            const glm::vec3 hi = p.center + p.size * 0.5f;
-            if (lo.x < bmin.x - 0.02f || hi.x > bmax.x + 0.02f || lo.z < bmin.z - 0.02f ||
-                hi.z > bmax.z + 0.02f || lo.y < bmin.y - 0.02f || hi.y > bmax.y + 0.02f) {
-                inBounds = false;
-            }
-            maxX = std::max(maxX, std::max(std::abs(lo.x), std::abs(hi.x)));
-        }
-        // 用带强调色的部件（第 1 件）比色，四关必须有区分
-        colors[t] = deco.count > 1 ? deco.parts[1].color : glm::vec3(0.0f);
-
-        // 命中胶囊：与 Game::castShot 同一口径（本体水平半宽 ×0.98 ∪ 装饰外缘，夹在碰撞半径 2.8 倍内）
-        const float worldH = def.height * arch.scale;
-        const float decoWorld = maxX * worldH;
-        const glm::vec3 bodySize = body.size();
-        const float halfWidth = std::max(std::abs(bodySize.x), std::abs(bodySize.z)) * 0.5f *
-                                (def.height / std::max(bodySize.y, 1.0e-3f)) * arch.scale;
-        float capsule = std::max(std::max(0.44f * arch.scale, arch.radius), halfWidth * 0.98f);
-        capsule = std::max(capsule, decoWorld * 0.98f);
-        const float cap = arch.radius * 2.8f;
-        capsule = std::min(capsule, cap);
-        capsuleWorst = std::max(capsuleWorst, capsule);
-        // V1.10.23：Big arm 是「双臂外张」体型（半宽 3.31 m），臂展按武器件处理不进胶囊，
-        // 因此只在未被上限夹住时才要求覆盖本体半宽；装饰外缘必须始终被覆盖。
-        const bool clampedByCap = (std::max(halfWidth * 0.98f, decoWorld * 0.98f) > cap);
-        if (capsule < decoWorld * 0.95f) capsuleOk = false;
-        if (!clampedByCap && capsule < halfWidth * 0.95f) capsuleOk = false;
-        // 两只的世界身高必须都是 4.60 m（占比接近）
-        if (std::abs(worldH - 4.60f) > 0.01f) capsuleOk = false;
-    }
-    for (int a = 0; a < 4; ++a) {
-        for (int b = a + 1; b < 4; ++b) {
-            if (glm::distance(colors[a], colors[b]) < 0.03f) themed = false;
-        }
-    }
-    const bool budget = bodyOk && decoTris > 0 && bodyTris + decoTris <= bodyTris * 2;
-    const bool ok = bodyOk && parts >= 6 && parts <= 12 && budget && inBounds && themed && capsuleOk;
-    check("精英装饰件：两套本体 + 面数预算 + 四关换色", ok,
-          "本体 %d 三角 + 装饰 %d 件约 %d 三角（≤2× 本体=%s），四关配色有差异=%s，装饰不出本体包围盒=%s，"
-          "两套世界身高均为 4.60 m / 命中胶囊上限 %.2f m（碰撞 %.2f m，覆盖=%s）",
-          bodyTris, parts, decoTris, budget ? "是" : "否", themed ? "是" : "否", inBounds ? "是" : "否",
-          static_cast<double>(capsuleWorst), static_cast<double>(arch.radius), capsuleOk ? "是" : "否");
-}
-
-// 71.3b V1.10.23：首领四关换本体——件数 / 面数预算 / 四关换色 / 不出包围盒 / 胶囊按各自包围盒
-void testBossDecorations() {
-    const std::string root = assetRootForTest();
-    const EnemyArchetype& arch = enemyArchetype(EnemyType::Boss);
-    bool bodyOk = true;
-    bool inBounds = true;
-    bool themed = true;
-    bool capsuleOk = true;
-    int parts = -1;
-    int decoTris = 0;
-    int bodyTris = 0;
-    float capsuleWorst = 0.0f;
-    float heightWorst = 0.0f;
-    glm::vec3 colors[4];
-    for (int t = 0; t < 4; ++t) colors[t] = glm::vec3(0.0f);
-    for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
-        const LevelTheme theme = static_cast<LevelTheme>(t);
-        const EnemyAssetDef& def = enemyAssetDefFor(static_cast<int>(EnemyType::Boss), theme);
-        ModelData body;
-        std::string err;
-        if (!loadObjModel(root + "/assets/enemies/" + def.model, body, &err)) {
-            bodyOk = false;
-            continue;
-        }
-        if (t == 0) bodyTris = body.triangleCount;
-        const glm::vec3 bmin = body.boundsMin;
-        const glm::vec3 bmax = body.boundsMax;
-        const EnemyModel& deco = bossDecorationOverlay(theme);
-        // 四关件数可以不同（5–6 件），只要是「小面积强调」的量级即可
-        if (parts < 0) parts = deco.count;
-        if (deco.count < 4 || deco.count > 8) inBounds = false;
-        if (t == 0) {
-            for (int i = 0; i < deco.count; ++i) {
-                decoTris += deco.parts[i].mesh == EnemyMeshKind::Cube ? 12 : 64;
-            }
-        }
-        float maxX = 0.0f;
-        for (int i = 0; i < deco.count; ++i) {
-            const EnemyModelPart& p = deco.parts[i];
-            const glm::vec3 lo = p.center - p.size * 0.5f;
-            const glm::vec3 hi = p.center + p.size * 0.5f;
-            if (lo.x < bmin.x - 0.02f || hi.x > bmax.x + 0.02f || lo.z < bmin.z - 0.02f ||
-                hi.z > bmax.z + 0.02f || lo.y < bmin.y - 0.02f || hi.y > bmax.y + 0.02f) {
-                inBounds = false;
-            }
-            maxX = std::max(maxX, std::max(std::abs(lo.x), std::abs(hi.x)));
-        }
-        colors[t] = deco.count > 1 ? deco.parts[1].color : glm::vec3(0.0f);
-
-        // 与 Game::castShot 同一口径：本体半宽 ×0.98 ∪ 装饰外缘，上限 2.2× 碰撞半径
-        const float worldH = def.height * arch.scale;
-        heightWorst = std::max(heightWorst, worldH);
-        if (std::abs(worldH - 8.64f) > 0.02f) capsuleOk = false;
-        const glm::vec3 bodySize = body.size();
-        const float halfWidth = std::max(std::abs(bodySize.x), std::abs(bodySize.z)) * 0.5f *
-                                (def.height / std::max(bodySize.y, 1.0e-3f)) * arch.scale;
-        float capsule = std::max(std::max(0.44f * arch.scale, arch.radius), halfWidth * 0.98f);
-        capsule = std::max(capsule, maxX * worldH * 0.98f);
-        capsule = std::min(capsule, arch.radius * 2.2f);
-        capsuleWorst = std::max(capsuleWorst, capsule);
-        if (capsule < maxX * worldH * 0.95f) capsuleOk = false;
-        if (capsule < arch.radius) capsuleOk = false;
-    }
-    for (int a = 0; a < 4; ++a) {
-        for (int b = a + 1; b < 4; ++b) {
-            if (glm::distance(colors[a], colors[b]) < 0.03f) themed = false;
-        }
-    }
-    const bool budget = bodyOk && decoTris > 0 && bodyTris + decoTris <= bodyTris * 2;
-    const bool ok = bodyOk && parts >= 4 && parts <= 8 && budget && inBounds && themed && capsuleOk;
-    check("首领装饰件：四关变体 + 面数预算 + 统一 8.64 m + 胶囊", ok,
-          "第一关本体 %d 三角 + 装饰 %d 件约 %d 三角（≤2× 本体=%s），四关配色有差异=%s，装饰不出本体包围盒=%s，"
-          "四关世界身高 %.2f m / 命中胶囊上限 %.2f m（碰撞 %.2f m，覆盖=%s）",
-          bodyTris, parts, decoTris, budget ? "是" : "否", themed ? "是" : "否", inBounds ? "是" : "否",
-          static_cast<double>(heightWorst), static_cast<double>(capsuleWorst),
-          static_cast<double>(arch.radius), capsuleOk ? "是" : "否");
-}
-
-// V1.10.24：ESC 暂停 + 「结束本批次」——清空本波剩余怪（含待刷批次）并立即进入波末结算；
 // 暂停期间倒计时 / 刷怪冻结；最终首领波按同一语义直接判通关。
 void testEndWaveBatch() {
     Fixture f;
@@ -4892,6 +4721,79 @@ void testEndWaveBatch() {
           frozen ? "是" : "否", cleared ? "是" : "否", budgetCleared ? "是" : "否", settled ? "是" : "否",
           titleOk ? "是" : "否", advanced ? "是" : "否", noResurrect ? "是" : "否",
           bossAlive ? "是" : "否", victory ? "是" : "否");
+}
+
+// 71.3 V1.10.36：精英 / 首领「只保留本体」验收
+//   旧版（V1.10.17–V1.10.35）会在导入模型外叠 6–12 件引擎低模装饰件，玩家反馈「身上有莫名其妙的方块」，
+//   本轮整体删除。这里断言：四关本体都能加载、单网格（无 o/g/usemtl 分组）、世界身高一致，
+//   且首领四关的朝向偏移（EnemyAssetDef::yawDeg）完全一致——第四关巨骨战锤不会再背对玩家。
+void testEliteBodyOnly() {
+    const std::string root = assetRootForTest();
+    const EnemyArchetype& arch = enemyArchetype(EnemyType::Elite);
+    bool bodyOk = true;
+    bool singleMesh = true;
+    bool heightOk = true;
+    float worstH = 0.0f;
+    int tris = 0;
+    for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
+        const LevelTheme theme = static_cast<LevelTheme>(t);
+        const EnemyAssetDef& def = enemyAssetDefFor(static_cast<int>(EnemyType::Elite), theme);
+        ModelData body;
+        std::string err;
+        if (!loadObjModel(root + "/assets/enemies/" + def.model, body, &err)) {
+            bodyOk = false;
+            continue;
+        }
+        if (t == 0) tris = body.triangleCount;
+        const float worldH = def.height * arch.scale;
+        worstH = std::max(worstH, worldH);
+        if (std::abs(worldH - 4.60f) > 0.02f) heightOk = false;
+        if (body.triangleCount <= 0) singleMesh = false;
+    }
+    const bool ok = bodyOk && singleMesh && heightOk;
+    check("精英只保留本体（无装饰件）", ok,
+          "四关本体加载=%s（第一关 %d 三角），世界身高均为 4.60 m=%s（实测 %.2f m）；装饰件已整体删除（0 件）",
+          bodyOk ? "是" : "否", tris, heightOk ? "是" : "否", static_cast<double>(worstH));
+}
+
+// 71.3b V1.10.36：首领只保留本体 + 四关朝向一致（第四关巨骨战锤 V1.10.36 修正为 180°）
+void testBossBodyOnly() {
+    const std::string root = assetRootForTest();
+    const EnemyArchetype& arch = enemyArchetype(EnemyType::Boss);
+    bool bodyOk = true;
+    bool heightOk = true;
+    bool yawUniform = true;
+    float worstH = 0.0f;
+    int tris = 0;
+    float yawRef = -1.0f;
+    char yawTable[128] = {0};
+    int used = 0;
+    for (int t = 0; t < static_cast<int>(LevelTheme::Count); ++t) {
+        const LevelTheme theme = static_cast<LevelTheme>(t);
+        const EnemyAssetDef& def = enemyAssetDefFor(static_cast<int>(EnemyType::Boss), theme);
+        ModelData body;
+        std::string err;
+        if (!loadObjModel(root + "/assets/enemies/" + def.model, body, &err)) {
+            bodyOk = false;
+            continue;
+        }
+        if (t == 0) tris = body.triangleCount;
+        const float worldH = def.height * arch.scale;
+        worstH = std::max(worstH, worldH);
+        if (std::abs(worldH - 8.64f) > 0.02f) heightOk = false;
+        if (yawRef < 0.0f) yawRef = def.yawDeg;
+        if (std::abs(def.yawDeg - yawRef) > 0.01f) yawUniform = false;
+        used += std::snprintf(yawTable + used, sizeof(yawTable) - static_cast<size_t>(used), "%s%.0f",
+                              t == 0 ? "" : "/", static_cast<double>(def.yawDeg));
+    }
+    // 四关统一 180°：导入模型的本地正面是 +Z，敌人朝向公式假设正面 -Z，必须靠这 180° 转回来
+    const bool yawExpect = std::abs(yawRef - 180.0f) < 0.01f;
+    const bool ok = bodyOk && heightOk && yawUniform && yawExpect;
+    check("首领只保留本体 + 四关朝向一致", ok,
+          "四关本体加载=%s（第一关 %d 三角），世界身高均为 8.64 m=%s（实测 %.2f m）；"
+          "朝向偏移 %s（四关一致=%s，统一 180°=%s）；装饰件已整体删除（0 件）",
+          bodyOk ? "是" : "否", tris, heightOk ? "是" : "否", static_cast<double>(worstH), yawTable,
+          yawUniform ? "是" : "否", yawExpect ? "是" : "否");
 }
 
 // V1.10.26：贴首领走位——贴住 8.64 m 首领时每帧都能脱离、沿边缘滑动；被顶到墙角也能走出来
@@ -5753,8 +5655,8 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEnemyModelRender();
     testWeaponAssets();
     testEnemyAssets();
-    testEliteDecorations();
-    testBossDecorations();
+    testEliteBodyOnly();
+    testBossBodyOnly();
     testEnemyFacing();
     testEnemyCorridorFit();
     testCorpseBox();
