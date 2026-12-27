@@ -19,13 +19,15 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEAPONS = [
     # (输出名, obj 文件, 基准色, 偏航角度（度，模型绕 Y 轴）)
-    ("rifle", "m16.obj", (0.42, 0.44, 0.47), 180.0),
-    ("pistol", "pistol.obj", (0.46, 0.47, 0.50), 180.0),
-    ("shotgun", "12_gauge.obj", (0.52, 0.38, 0.26), 180.0),
-    ("laser", "sniper.obj", (0.30, 0.52, 0.66), 180.0),
-    ("blade", "karambit.obj", (0.70, 0.74, 0.80), 180.0),
-    ("tesla", "stg44.obj", (0.40, 0.40, 0.62), 0.0),
-    ("grenade", "rpg7_1.obj", (0.36, 0.44, 0.32), 0.0),
+    # V1.10.37：7 把枪/刀换成 Quaternius「Ultimate Gun Pack」（CC0），
+    # 源模型枪口 +X，经 tools/prep_weapon_models.py 转到本地 -Z（yawDeg = 180 不变）。
+    ("rifle", "rifle_ar1.obj", (0.42, 0.44, 0.47), 180.0),
+    ("pistol", "pistol_p4.obj", (0.46, 0.47, 0.50), 180.0),
+    ("shotgun", "shotgun_s3.obj", (0.52, 0.38, 0.26), 180.0),
+    ("laser", "laser_sr2.obj", (0.30, 0.52, 0.66), 180.0),
+    ("blade", "blade_bayonet.obj", (0.70, 0.74, 0.80), 180.0),
+    ("tesla", "tesla_bp2.obj", (0.40, 0.40, 0.62), 180.0),
+    ("grenade", "grenade_so.obj", (0.36, 0.44, 0.32), 180.0),
     ("drone", "drone.obj", (0.34, 0.46, 0.40), 180.0),
 ]
 

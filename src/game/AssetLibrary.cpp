@@ -11,15 +11,19 @@
 namespace kese {
 namespace {
 
+// V1.10.37：7 把武器换成 Quaternius「Ultimate Gun Pack」（CC0）的模型，比旧的 byzmod3d 低模
+// 多出枪托 / 提把 / 弹匣 / 导轨 / 瞄准镜等结构（7 个模型合计 4182 面，旧包 2682 面）。只换资产与朝向适配，
+// 握持 / 悬浮 / 枪口挂点逻辑未动：源模型枪口 +X，经 tools/prep_weapon_models.py 绕 Y +90° 转到 -Z，
+// 因此 yawDeg 仍是 180（与旧包同一约定）。无人机沿用仓库自制模型。
 const WeaponAssetDef kWeaponAssets[kWeaponCount] = {
     // id, 模型, 图标, 本地偏航, 手持长度, 平色
-    {"rifle", "m16.obj", "rifle.png", 180.0f, 0.55f, {0.46f, 0.48f, 0.52f}},
-    {"pistol", "pistol.obj", "pistol.png", 180.0f, 0.30f, {0.50f, 0.51f, 0.55f}},
-    {"shotgun", "12_gauge.obj", "shotgun.png", 180.0f, 0.52f, {0.55f, 0.40f, 0.28f}},
-    {"laser", "sniper.obj", "laser.png", 180.0f, 0.66f, {0.34f, 0.58f, 0.72f}},
-    {"blade", "karambit.obj", "blade.png", 180.0f, 0.34f, {0.74f, 0.78f, 0.84f}},
-    {"tesla", "stg44.obj", "tesla.png", 180.0f, 0.52f, {0.44f, 0.44f, 0.68f}},
-    {"grenade", "rpg7_1.obj", "grenade.png", 180.0f, 0.62f, {0.40f, 0.48f, 0.36f}},
+    {"rifle", "rifle_ar1.obj", "rifle.png", 180.0f, 0.58f, {0.46f, 0.48f, 0.52f}},
+    {"pistol", "pistol_p4.obj", "pistol.png", 180.0f, 0.30f, {0.50f, 0.51f, 0.55f}},
+    {"shotgun", "shotgun_s3.obj", "shotgun.png", 180.0f, 0.56f, {0.55f, 0.40f, 0.28f}},
+    {"laser", "laser_sr2.obj", "laser.png", 180.0f, 0.70f, {0.34f, 0.58f, 0.72f}},
+    {"blade", "blade_bayonet.obj", "blade.png", 180.0f, 0.34f, {0.74f, 0.80f, 0.86f}},
+    {"tesla", "tesla_bp2.obj", "tesla.png", 180.0f, 0.54f, {0.44f, 0.44f, 0.68f}},
+    {"grenade", "grenade_so.obj", "grenade.png", 180.0f, 0.52f, {0.40f, 0.48f, 0.36f}},
     {"drone", "drone.obj", "drone.png", 0.0f, 0.40f, {0.38f, 0.50f, 0.44f}},
 };
 
