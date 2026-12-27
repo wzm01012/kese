@@ -51,6 +51,9 @@ struct PlayerState {
     bool alive = true;
     float hurtFlash = 0.0f;
     float dodgeFlash = 0.0f;
+    float toxicExposure = 0.0f;       // 本轮在毒水里的连续停留时间，离开即清零
+    float poisonRemaining = 0.0f;     // 中毒剩余时间；离开后仍持续
+    float poisonTickTimer = 0.0f;     // 距离下一次每秒毒伤
 };
 
 // 一个武器槽的运行时状态（弹药/能量/射速计时全部独立）
@@ -110,6 +113,10 @@ struct Enemy {
     float attackCd = 0.0f;
     float hitFlash = 0.0f;
     float spawnAnim = 0.0f;
+    float spawnRise = 0.0f;          // 最终 Boss：剩余出土时间；>0 时冻结 AI 且不可受伤
+    float spawnRiseDuration = 4.0f;
+    float spawnRiseDepth = 0.0f;     // 仅视觉负 Y 偏移，不改变逻辑 XZ 坐标
+    float emergeFxTimer = 0.0f;
     float firstHitTime = -1.0f;
     float deathTime = 0.0f;
     float slideTimer = 0.0f;   // 撞到掩体后沿墙滑行的剩余时间
@@ -135,6 +142,13 @@ struct Enemy {
     glm::vec3 slamDir{0.0f, 0.0f, -1.0f};  // 冲撞方向（前摇结束时锁定）
     bool slamHit = false;        // 本次冲撞是否已撞到玩家
 };
+
+inline float enemySpawnYOffset(const Enemy& e) {
+    if (e.spawnRise <= 0.0f || e.spawnRiseDuration <= 0.0f) return 0.0f;
+    const float t = glm::clamp(1.0f - e.spawnRise / e.spawnRiseDuration, 0.0f, 1.0f);
+    const float smooth = t * t * (3.0f - 2.0f * t);
+    return -e.spawnRiseDepth * (1.0f - smooth);
+}
 
 struct ShotRecord {
     glm::vec3 camPos{0.0f};
@@ -167,6 +181,33 @@ struct ExplosionFx {
     float radius = 3.0f;
     float time = 0.0f;
     float life = 0.45f;
+};
+
+// 击杀/登场共用的真实粒子：速度、重力、阻尼、落地反弹与旋转均在 updateFx 中推进
+struct BurstParticle {
+    glm::vec3 pos{0.0f};
+    glm::vec3 vel{0.0f};
+    glm::vec3 color{1.0f};
+    float age = 0.0f;
+    float life = 1.0f;
+    float size = 0.10f;
+    float gravity = 9.0f;
+    float drag = 1.0f;
+    float spin = 0.0f;
+    float emissive = 1.0f;
+    int shape = 0;   // 0 厚重碎块 / 1 发光余烬 / 2 速度拉伸火花
+};
+
+struct BurstRing {
+    glm::vec3 pos{0.0f};
+    glm::vec3 color{1.0f};
+    float age = 0.0f;
+    float life = 0.5f;
+    float startRadius = 0.1f;
+    float endRadius = 2.0f;
+    float width = 0.08f;
+    float alpha = 0.65f;
+    float delay = 0.0f;
 };
 
 // V1.7：敌人弹幕（精英 / Boss 反击）。直线飞行，撞墙即消失，命中玩家按 damage 结算。
@@ -286,6 +327,8 @@ public:
     const std::vector<DamageNumber>& damageNumbers() const { return mDamageNumbers; }
     const std::vector<ShotRecord>& shots() const { return mShotRecords; }
     const std::vector<ExplosionFx>& explosions() const { return mExplosions; }
+    const std::vector<BurstParticle>& burstParticles() const { return mBurstParticles; }
+    const std::vector<BurstRing>& burstRings() const { return mBurstRings; }
     const std::vector<Pickup>& pickups() const { return mPickups; }
     int currency() const { return mCurrency; }
     int pickupsAlive() const;
@@ -579,6 +622,7 @@ private:
     // 更新
     void updateCamera();
     void updatePlayer(float dt, const GameInput& input);
+    void updatePoison(float dt);
     void separatePlayerFromEnemies(const GameInput& input);   // V1.10.26
     void updateWeapons(float dt, const GameInput& input);
     void updateBeamSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def, float dt, bool wantFire);
@@ -610,6 +654,8 @@ private:
     void damageEnemy(int index, float amount, const glm::vec3& dir);
     void damagePlayer(float amount);
     void onEnemyKilled(Enemy& enemy);
+    void spawnDeathFx(const Enemy& enemy);
+    void emitEmergeStep(const Enemy& enemy);
     void resolveAttack(Enemy& enemy);
     void trimCorpses();
 
@@ -693,6 +739,8 @@ private:
     std::vector<TracerFx> mTracers;
     std::vector<ImpactFx> mImpacts;
     std::vector<ExplosionFx> mExplosions;
+    std::vector<BurstParticle> mBurstParticles;
+    std::vector<BurstRing> mBurstRings;
     std::vector<BeamFx> mBeams;
     std::vector<EnemyBullet> mBullets;   // V1.7：精英 / Boss 弹幕
     int mVolleyShots = 0;                // 本局已发射的弹幕发数（自检用）

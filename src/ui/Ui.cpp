@@ -290,6 +290,31 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
         drawNotice();
         return;
     }
+    // 中毒视角：轻微绿色覆盖 + 从底部上升的绿色气泡，画在 HUD 下方保持文字清晰
+    if (player.poisonRemaining > 0.0f) {
+        const float fade = std::clamp(player.poisonRemaining, 0.0f, 1.0f);
+        const int tintAlpha = static_cast<int>((17.0f + 3.0f * std::sin(game.elapsed() * 2.0f)) * fade);
+        dl->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(42, 155, 62, tintAlpha));
+        auto hash = [](int i, int salt) {
+            const float v = std::sin(static_cast<float>(i) * 12.9898f + static_cast<float>(salt) * 78.233f) * 43758.5453f;
+            return v - std::floor(v);
+        };
+        for (int i = 0; i < 20; ++i) {
+            const float speed = 0.09f + 0.10f * hash(i, 3);
+            const float phase = std::fmod(game.elapsed() * speed + hash(i, 7), 1.0f);
+            const float bubbleFade = std::sin(phase * 3.14159265f) * fade;
+            const float radius = 7.0f + 23.0f * hash(i, 11);
+            const float x = hash(i, 13) * screen.x + std::sin(game.elapsed() * 1.4f + i) * 18.0f;
+            const float y = screen.y + radius * 2.0f - phase * (screen.y + radius * 4.0f);
+            const ImVec2 c(x, y);
+            const int ringAlpha = static_cast<int>((52.0f + 45.0f * hash(i, 17)) * bubbleFade);
+            dl->AddCircleFilled(c, radius, IM_COL32(70, 220, 100, static_cast<int>(ringAlpha * 0.12)), 24);
+            dl->AddCircle(c, radius, IM_COL32(112, 244, 135, ringAlpha), 24, 1.4f);
+            dl->AddCircleFilled(ImVec2(x - radius * 0.30f, y - radius * 0.32f), radius * 0.16f,
+                                IM_COL32(210, 255, 215, static_cast<int>(ringAlpha * 0.65)), 12);
+        }
+    }
+
     const HudLayout lay = computeHudLayout(screen.x, screen.y);
 
     // —— 准星（按当前手动槽的武器改形状：榴弹大缺口、近战贴身、激光细长）——
@@ -359,6 +384,14 @@ void Ui::drawHud(Game& game, const GameParams& params, const UiContext& ctx, boo
                           static_cast<int>(player.maxHp));
         }
         textWithShadow(dl, ImVec2(pos.x, pos.y - 24.0f), IM_COL32(230, 235, 240, 240), buf);
+        if (player.poisonRemaining > 0.0f) {
+            std::snprintf(buf, sizeof(buf), "感染 %d 秒 · 每秒 -1%% 最大生命",
+                          static_cast<int>(std::ceil(player.poisonRemaining)));
+            textWithShadow(dl, ImVec2(pos.x, pos.y - 48.0f), IM_COL32(126, 245, 128, 250), buf);
+        } else if (player.toxicExposure > 0.0f) {
+            std::snprintf(buf, sizeof(buf), "绿泡积聚 · %.1f 秒后感染", 1.0f - player.toxicExposure);
+            textWithShadow(dl, ImVec2(pos.x, pos.y - 48.0f), IM_COL32(184, 228, 105, 240), buf);
+        }
         if (player.shield > 0.5f) {
             const float sr = std::clamp(player.shield / std::max(game.mods().shieldMax, 1.0f), 0.0f, 1.0f);
             drawBar(dl, ImVec2(pos.x, pos.y - 7.0f), ImVec2(barSize.x, 5.0f), sr, IM_COL32(120, 210, 245, 230),

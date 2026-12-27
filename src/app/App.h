@@ -54,6 +54,10 @@ public:
     bool exportShopShots(const std::string& outDir, int width, int height);
     // V1.10.7：开火瞬间截图（枪口闪光回归验证；窗口必须等于截图分辨率）
     bool exportFireShots(const std::string& outDir, int width, int height);
+    // 毒沼验收：含 UI 的中毒气液视角 + 浅溪安全对照
+    bool exportPoisonShots(const std::string& outDir, int width, int height);
+    // 六类怪配色死亡粒子 + 四关 Boss 中心出土画面
+    bool exportImpactShots(const std::string& outDir, int width, int height);
     // V1.10.12：敌人模型特写（近战 / 远程 / 自爆 / 盾卫 / 精英 / 首领）+ 四关实景
     bool exportEnemyShots(const std::string& outDir, int width, int height);
     // V1.10.22：精英「守卫者」按关卡分模型的交付截图（四关近景 + 正面构图 + 战斗构图）

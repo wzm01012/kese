@@ -33,6 +33,8 @@ const glm::vec4 kMudWet(0.27f, 0.24f, 0.16f, 1.0f);
 const glm::vec4 kWater(0.22f, 0.40f, 0.34f, 0.78f);
 const glm::vec4 kWaterEdge(0.28f, 0.44f, 0.30f, 0.58f);
 const glm::vec4 kWaterBottom(0.17f, 0.26f, 0.20f, 1.0f);
+const glm::vec4 kToxicWater(0.20f, 0.56f, 0.16f, 0.82f);
+const glm::vec4 kToxicBottom(0.12f, 0.31f, 0.10f, 1.0f);
 const glm::vec4 kWoodMid(0.34f, 0.24f, 0.14f, 1.0f);
 const glm::vec4 kWoodDark(0.23f, 0.15f, 0.09f, 1.0f);
 const glm::vec4 kWoodPale(0.42f, 0.31f, 0.18f, 1.0f);
@@ -158,6 +160,22 @@ glm::vec3 Marsh::spawn(int index) const {
     return glm::vec3(p.x * mScale.x, 0.0f, p.z * mScale.z);
 }
 
+int Marsh::toxicWaterCount() const {
+    return static_cast<int>(std::count_if(mWaters.begin(), mWaters.end(), [](const Water& w) { return w.toxic; }));
+}
+
+bool Marsh::isToxic(const glm::vec3& worldPos) const {
+    const float localX = worldPos.x / glm::max(mScale.x, 0.001f);
+    const float localZ = worldPos.z / glm::max(mScale.z, 0.001f);
+    for (const Water& w : mWaters) {
+        if (!w.toxic) continue;
+        const float dx = (localX - w.pos.x) / (w.radiusX * 0.92f);
+        const float dz = (localZ - w.pos.z) / (w.radiusZ * 0.92f);
+        if (dx * dx + dz * dz <= 1.0f) return true;
+    }
+    return false;
+}
+
 void Marsh::collectSolids(std::vector<Aabb>& out) const {
     out.reserve(out.size() + mSolids.size());
     for (const Aabb& box : mSolids) {
@@ -193,6 +211,7 @@ void Marsh::buildRenderObjects(std::vector<RenderObject>& opaque, std::vector<Re
 
     emitRipples(transparent, time);
     emitSpores(transparent, time);
+    emitToxicBubbles(transparent, time);
 
     for (size_t i = opaqueBegin; i < opaque.size(); ++i) opaque[i].model = mScaleMat * opaque[i].model;
     for (size_t i = transparentBegin; i < transparent.size(); ++i) transparent[i].model = mScaleMat * transparent[i].model;
@@ -264,19 +283,20 @@ void Marsh::addSolidBox(const glm::vec3& center, const glm::vec3& size) {
     mSolids.push_back({center - size * 0.5f, center + size * 0.5f});
 }
 
-void Marsh::addWater(const glm::vec3& center, float radiusX, float radiusZ, float depth) {
+void Marsh::addWater(const glm::vec3& center, float radiusX, float radiusZ, float depth, bool toxic) {
     // 水下暗绿泥底 + 半透明水面（透明件由渲染队列统一远到近排序）
     // V1.10.35：泥底原来是 0.035 厚、中心 0.058，下半截插进草地基底（顶面 0.060）形成交叠面；
     // 改成薄板并整体抬到基底之上（底面 0.062 / 顶面 0.073），与水面 0.118 保持层距。
-    addDiscXZ(glm::vec3(center.x, 0.0675f, center.z), radiusX * 2.0f, radiusZ * 2.0f, 0.011f, kWaterBottom, false,
-              0.05f);
+    addDiscXZ(glm::vec3(center.x, 0.0675f, center.z), radiusX * 2.0f, radiusZ * 2.0f, 0.011f,
+              toxic ? kToxicBottom : kWaterBottom, false, 0.05f);
     addDiscXZ(glm::vec3(center.x, 0.118f, center.z), radiusX * 2.0f, radiusZ * 2.0f, 0.02f,
-              (depth > 0.7f) ? kWater : kWaterEdge, false, 0.70f);
+              toxic ? kToxicWater : ((depth > 0.7f) ? kWater : kWaterEdge), false, 0.70f);
     Water w;
     w.pos = glm::vec3(center.x, 0.118f, center.z);
     w.radiusX = radiusX;
     w.radiusZ = radiusZ;
     w.phase = static_cast<float>(mWaters.size()) * 0.7f;
+    w.toxic = toxic;
     mWaters.push_back(w);
 }
 
@@ -659,12 +679,13 @@ void Marsh::buildCliffs() {
 //  水：两个小水塘 + 一条蜿蜒浅溪（水量刻意压低，主体仍是草地 / 泥地）
 // ============================================================================
 void Marsh::buildWater() {
+    // 两个较深的绿色水塘是毒区，浅溪仍可安全通行
     // 水塘 A（左侧较大）
-    addWater(glm::vec3(-12.2f, 0.0f, 2.4f), 4.1f, 2.9f, 0.9f);
+    addWater(glm::vec3(-12.2f, 0.0f, 2.4f), 4.1f, 2.9f, 0.9f, true);
     mRipples.push_back({{-13.2f, 0.135f, 2.0f}, 2.1f, 1.5f, 0.0f, 0.42f});
     mRipples.push_back({{-10.6f, 0.135f, 3.3f}, 1.5f, 1.1f, 1.7f, 0.55f});
-    // 水塘 B（右侧较小）
-    addWater(glm::vec3(11.2f, 0.0f, -7.2f), 3.3f, 2.3f, 0.8f);
+    // 水塘 B（右侧较小，同为毒区）
+    addWater(glm::vec3(11.2f, 0.0f, -7.2f), 3.3f, 2.3f, 0.8f, true);
     mRipples.push_back({{11.9f, 0.135f, -6.7f}, 1.6f, 1.2f, 0.9f, 0.48f});
 
     // 浅溪：从水塘 A 东侧出发，向东南汇入水塘 B，再往南流出（互相叠压的椭圆水面）
@@ -896,6 +917,35 @@ void Marsh::emitRipples(std::vector<RenderObject>& transparent, float time) cons
         glint.castShadow = false;
         glint.model = boxMat(glm::vec3(r.pos.x, 0.140f, r.pos.z), glm::vec3(0.08f, 0.02f, 0.08f));
         transparent.push_back(glint);
+    }
+}
+
+void Marsh::emitToxicBubbles(std::vector<RenderObject>& transparent, float time) const {
+    for (size_t wi = 0; wi < mWaters.size(); ++wi) {
+        const Water& w = mWaters[wi];
+        if (!w.toxic) continue;
+        for (int i = 0; i < 8; ++i) {
+            const float h1 = hash01(i, static_cast<int>(wi), 401);
+            const float h2 = hash01(i, static_cast<int>(wi), 409);
+            const float h3 = hash01(i, static_cast<int>(wi), 419);
+            const float phase = std::fmod(time * (0.18f + 0.09f * h1) + h2, 1.0f);
+            const float angle = h3 * 6.2831853f;
+            const float radial = 0.18f + 0.58f * h2;
+            const float size = 0.10f + 0.15f * phase;
+            const float fade = std::sin(phase * 3.14159265f) * 0.42f;
+            RenderObject bubble;
+            bubble.mesh = &prims::sphere();
+            bubble.color = glm::vec4(0.38f, 0.96f, 0.24f, fade);
+            bubble.alpha = fade;
+            bubble.emissive = 0.75f;
+            bubble.specular = 0.35f;
+            bubble.castShadow = false;
+            bubble.model = boxMat(glm::vec3(w.pos.x + std::cos(angle) * w.radiusX * radial,
+                                            0.15f + phase * 0.72f,
+                                            w.pos.z + std::sin(angle) * w.radiusZ * radial),
+                                  glm::vec3(size));
+            transparent.push_back(bubble);
+        }
     }
 }
 

@@ -26,6 +26,8 @@ void printUsage() {
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
         "  --shot-fire <目录>    导出开火瞬间截图并断言准心区无白色方块（含 UI，窗口=截图分辨率）\n"
+        "  --shot-poison <目录> 导出第四关毒沼中毒视角 + 浅溪安全对照（含 UI）\n"
+        "  --shot-impact <目录> 导出六类怪死亡粒子 + 四关 Boss 中心出土（含 UI）\n"
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"
         "  --width/--height      窗口尺寸（默认 1280x720）\n"
         "  --panel               启动时打开参数面板\n"
@@ -42,6 +44,8 @@ int main(int argc, char** argv) {
     bool volleyShotMode = false;
     bool shopShotMode = false;
     bool fireShotMode = false;
+    bool poisonShotMode = false;
+    bool impactShotMode = false;
     bool enemyShotMode = false;
     bool candShotMode = false;   // V1.10.19 预览：候选模型对比图（不改游戏内守卫）
     bool eliteShotMode = false;  // V1.10.22：精英分模型（Mech / Giant）交付截图
@@ -78,6 +82,12 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-fire" && i + 1 < argc) {
             fireShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-poison" && i + 1 < argc) {
+            poisonShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-impact" && i + 1 < argc) {
+            impactShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-enemies" && i + 1 < argc) {
             enemyShotMode = true;
@@ -139,11 +149,11 @@ int main(int argc, char** argv) {
     app.params().safeRender = safeRender;
     app.setGlInfoOnly(glInfo);
 
-    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || enemyShotMode ||
+    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || poisonShotMode || impactShotMode || enemyShotMode ||
         candShotMode || eliteShotMode || bossShotMode || corpseShotMode || atmosphereShotMode || floorShotMode) {
         // 商店 / 开火 / 街区跑图 / 精英交付截图要把 UI 合成进图，窗口必须等于截图分辨率
         const bool needsWindowMatch =
-            shopShotMode || fireShotMode || mapShotMode || eliteShotMode || bossShotMode || corpseShotMode ||
+            shopShotMode || fireShotMode || poisonShotMode || impactShotMode || mapShotMode || eliteShotMode || bossShotMode || corpseShotMode ||
             atmosphereShotMode || floorShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
         const int capH = needsWindowMatch ? shotHeight : 360;
@@ -158,6 +168,10 @@ int main(int argc, char** argv) {
             ok = app.exportShopShots(shotDir, shotWidth, shotHeight);
         } else if (fireShotMode) {
             ok = app.exportFireShots(shotDir, shotWidth, shotHeight);
+        } else if (poisonShotMode) {
+            ok = app.exportPoisonShots(shotDir, shotWidth, shotHeight);
+        } else if (impactShotMode) {
+            ok = app.exportImpactShots(shotDir, shotWidth, shotHeight);
         } else if (volleyShotMode) {
             ok = app.exportVolleyShots(shotDir, shotWidth, shotHeight);
         } else if (mapShotMode) {

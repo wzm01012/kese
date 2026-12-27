@@ -3396,8 +3396,54 @@ void testShooterVolleyVisible() {
           static_cast<double>(f.game->stats().damageTaken));
 }
 
+void testShooterMoveWhileFiring() {
+    Fixture f;
+    f.game->debugEnableRooms(false);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearSlots();
+    f.game->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 14.0f), 0.0f);
+    f.game->debugSpawnEnemyOfType(EnemyType::Shooter, glm::vec3(0.0f, 0.0f, 0.0f));
+    auto distanceToPlayer = [&]() {
+        const glm::vec3& p = f.game->enemies()[0].pos;
+        return std::sqrt(p.x * p.x + (p.z - 14.0f) * (p.z - 14.0f));
+    };
+    const float initialDist = distanceToPlayer();
+    float previousDist = initialDist;
+    float chargeStart = -1.0f, chargeEnd = -1.0f, cooldownStart = -1.0f, cooldownEnd = -1.0f;
+    int chargeMoveFrames = 0, cooldownMoveFrames = 0;
+    GameInput idle;
+    for (int frame = 0; frame < 180; ++frame) {
+        f.game->update(kDt, idle);
+        const Enemy& e = f.game->enemies()[0];
+        const float dist = distanceToPlayer();
+        if (e.volleyCharge > 0.0f) {
+            if (chargeStart < 0.0f) chargeStart = dist;
+            chargeEnd = dist;
+            if (dist < previousDist - 0.0001f) ++chargeMoveFrames;
+        } else if (e.volleyPattern > 0) {
+            if (cooldownStart < 0.0f) cooldownStart = dist;
+            cooldownEnd = dist;
+            if (dist < previousDist - 0.0001f) ++cooldownMoveFrames;
+        }
+        previousDist = dist;
+    }
+    const Enemy& e = f.game->enemies()[0];
+    const float finalDist = distanceToPlayer();
+    const bool chargeAdvance = chargeMoveFrames >= 30 && chargeStart - chargeEnd > 1.0f;
+    const bool cooldownAdvance = cooldownMoveFrames >= 30 && cooldownStart - cooldownEnd > 0.8f;
+    const bool closedDistance = finalDist < initialDist - 3.0f;
+    const bool keptRange = finalDist > 7.0f;
+    const bool ok = chargeAdvance && cooldownAdvance && closedDistance && keptRange && e.volleyPattern >= 1 &&
+                    f.game->player().alive;
+    check("狙击体：蓄力/射击期间持续追击并保留弹幕", ok,
+          "蓄力移动帧=%d，位移=%.2f；射后移动帧=%d，位移=%.2f；距离 %.2f→%.2f；发数=%d",
+          chargeMoveFrames, static_cast<double>(chargeStart - chargeEnd), cooldownMoveFrames,
+          static_cast<double>(cooldownStart - cooldownEnd), static_cast<double>(initialDist),
+          static_cast<double>(finalDist), e.volleyPattern);
+}
+
 // V1.10.5：站着不动、没有任何敌人攻击时血量不下降（排除残留弹幕 / 环境危害 / 边界外伤害）。
-// 全代码只有三处会扣血：近战/远程敌人攻击、自爆体引爆、敌方弹丸命中；不存在光环或地形持续伤害。
+// 实验室无敌人时无扣血来源；第四关毒沼由独立用例覆盖。
 void testStationaryNoDamage() {
     Fixture f;
     f.game->debugClearSlots();
@@ -3850,6 +3896,68 @@ void testMarshScene() {
           static_cast<double>(keyIntensity), overcast ? "是" : "否", static_cast<double>(skyLum),
           darkSky ? "是" : "否", rightBlocked ? "是" : "否", backBlocked ? "是" : "否", clamped ? "是" : "否",
           aliveEnemies, enemiesInside ? "是" : "否", backToLab ? "是" : "否");
+}
+
+void testMarshPoison() {
+    Fixture f;
+    f.game->chooseLevel(3);
+    f.game->debugSetSpawning(false);
+    f.game->debugClearSlots();
+    const glm::vec3 pond(-12.2f, 0.0f, 2.4f);
+    const glm::vec3 stream(-3.6f, 0.0f, 0.0f);
+    const glm::vec3 bank(0.0f, 0.0f, 15.2f);
+    const bool regionsOk = f.room.marsh().toxicWaterCount() == 2 && f.room.marsh().isToxic(pond) &&
+                           !f.room.marsh().isToxic(stream) && !f.room.marsh().isToxic(bank);
+    f.clearAndPlace(pond, 0.0f);
+    GameInput sim;
+    for (int i = 0; i < 59; ++i) f.game->update(kDt, sim);
+    const bool earlySafe = f.game->player().poisonRemaining <= 0.0f;
+
+    // 连续停留不足一秒就离开，再次进入必须重新计时
+    f.game->debugPlacePlayer(bank, 0.0f);
+    f.game->update(kDt, sim);
+    const bool exposureCleared = f.game->player().toxicExposure <= 0.0f;
+    f.game->debugPlacePlayer(pond, 0.0f);
+    for (int i = 0; i < 59; ++i) f.game->update(kDt, sim);
+    const bool reentrySafe = f.game->player().poisonRemaining <= 0.0f;
+    for (int i = 0; i < 2; ++i) f.game->update(kDt, sim);
+    const bool triggered = f.game->player().poisonRemaining > 9.8f &&
+                           std::abs(f.game->player().hp - f.game->player().maxHp) < 0.001f;
+
+    for (int i = 0; i < 60; ++i) f.game->update(kDt, sim);
+    const bool firstTick = std::abs(f.game->player().hp - f.game->player().maxHp * 0.99f) < 0.02f;
+    const float hpAfterFirst = f.game->player().hp;
+    const float remainingAfterFirst = f.game->player().poisonRemaining;
+
+    // 离开毒水后仍持续剩余时间；从首次触发起总共十次、每次最大生命 1%
+    f.game->debugPlacePlayer(bank, 0.0f);
+    f.game->debugSetHp(hpAfterFirst);   // 调试传送默认回血，这里保持首跳后的血量
+    for (int i = 0; i < 9 * 60; ++i) f.game->update(kDt, sim);
+    const bool expired = f.game->player().poisonRemaining <= 0.0f;
+    const bool tenTicks = std::abs(f.game->player().hp - f.game->player().maxHp * 0.90f) < 0.03f &&
+                          std::abs(f.game->stats().damageTaken - f.game->player().maxHp * 0.10f) < 0.03f;
+    const float hpAfterPoison = f.game->player().hp;
+    const float damageAfterPoison = f.game->stats().damageTaken;
+
+    // 浅溪不是毒区；跨关重开清空中毒状态
+    f.game->chooseLevel(3);
+    f.game->debugSetSpawning(false);
+    f.clearAndPlace(stream, 0.0f);
+    const bool resetOk = f.game->player().poisonRemaining <= 0.0f && f.game->player().toxicExposure <= 0.0f;
+    for (int i = 0; i < 12 * 60; ++i) f.game->update(kDt, sim);
+    const bool streamSafe = f.game->player().poisonRemaining <= 0.0f &&
+                            std::abs(f.game->player().hp - f.game->player().maxHp) < 0.001f;
+
+    const bool ok = regionsOk && earlySafe && exposureCleared && reentrySafe && triggered && firstTick && expired &&
+                    tenTicks && resetOk && streamSafe && f.game->player().alive;
+    check("第四关：毒沼 1s 触发 / 10s 十次毒伤 / 浅溪安全", ok,
+          "毒区=2 且坐标正确=%s；不足1s=%s 离开清零=%s 重进重计=%s；触发=%s；首跳=%s；"
+          "结束=%s 十次1%%=%s；跨关重置=%s；浅溪12s安全=%s；首跳后 HP=%.2f 剩余=%.2fs；结束 HP=%.2f 承伤=%.2f",
+          regionsOk ? "是" : "否", earlySafe ? "是" : "否", exposureCleared ? "是" : "否",
+          reentrySafe ? "是" : "否", triggered ? "是" : "否", firstTick ? "是" : "否",
+          expired ? "是" : "否", tenTicks ? "是" : "否", resetOk ? "是" : "否", streamSafe ? "是" : "否",
+          static_cast<double>(hpAfterFirst), static_cast<double>(remainingAfterFirst),
+          static_cast<double>(hpAfterPoison), static_cast<double>(damageAfterPoison));
 }
 
 // ============================================================================
@@ -4437,10 +4545,13 @@ void testEnemyAssets() {
     bool textureOk = true;
     bool singleMeshOk = true;
     int palettes = 0;
-    // V1.10.23：槽位 0–5 六类本体、6 精英 Mimic、7–10 首领四关变体
+    // 槽位 0–5 六类本体、6 精英、7–10 首领、11–14 第一关、15–18 第三关、19–22 第四关
     auto artDef = [](int idx) -> const EnemyAssetDef& {
         if (idx < 6) return enemyAssetDef(idx);
         if (idx == 6) return enemyAssetDefFor(static_cast<int>(EnemyType::Elite), LevelTheme::City);
+        if (idx >= 19) return enemyAssetDefFor(idx - 19, LevelTheme::Marsh);
+        if (idx >= 15) return enemyAssetDefFor(idx - 15, LevelTheme::Courtyard);
+        if (idx >= 11) return enemyAssetDefFor(idx - 11, LevelTheme::City);
         const LevelTheme th = (idx == 7)   ? LevelTheme::City
                               : (idx == 8) ? LevelTheme::Lab
                               : (idx == 9) ? LevelTheme::Courtyard
@@ -4458,7 +4569,7 @@ void testEnemyAssets() {
         // V1.10.16：突袭体换成网上下载的高模（≈7.8k 三角）；
         // V1.10.23：精英 = Mimic（11.4k）/ Big arm（5.7k）；首领 = Mech（4.0k）/ 雪怪（3.1k）/
         //           重甲骷髅（6.9k）/ 巨骨战锤（11.7k，唯一 1024² 全彩图集）
-        const bool atlasArt = (i == 4 || i == 6 || i == 7 || i == 8 || i == 9);
+        const bool atlasArt = (i == 4 || i == 6 || i == 7 || i == 8 || i == 9 || i >= 11);
         int triLimit = 2600;
         if (i == 0) triLimit = 8000;
         else if (i == 4) triLimit = 6500;
@@ -4588,15 +4699,92 @@ void testEnemyAssets() {
     missing.load("/nonexistent-kese-assets-dir");
     const bool fallback = missing.enemyModel(0) == nullptr && missing.enemyMesh(0) == nullptr &&
                           missing.enemyModel(-1) == nullptr;
-    const bool ok = loaded == enemyArtCount() && loaded == 11 && triangles < 60000 && budgetOk && shapesOk &&
-                    namesOk && license && tiersOk && fallback && uvOk && paletteOk && textureOk && palettes == 11 &&
+    const bool ok = loaded == enemyArtCount() && loaded == 23 && triangles < 80000 && budgetOk && shapesOk &&
+                    namesOk && license && tiersOk && fallback && uvOk && paletteOk && textureOk && palettes == 23 &&
                     singleMeshOk;
     check("敌人模型资产：CC0 + 贴图 + 许可记录", ok,
-          "模型 %d/11（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/11（调色板规格=%s，近战 / 巨骨战锤全彩，精英与首领原生图集=%s），"
+          "模型 %d/23（共 %d 三角形，预算内=%s），站姿比例=%s，字段=%s，UV 覆盖=%s，贴图 %d/23（调色板规格=%s，近战 / 巨骨战锤全彩，精英与首领原生图集=%s），"
           "单网格无材质分组=%s，许可文件含 CC0=%s，体型阶梯=%s，缺失时回退=%s",
           loaded, triangles, budgetOk ? "是" : "否", shapesOk ? "是" : "否", namesOk ? "是" : "否",
           uvOk ? "是" : "否", palettes, paletteOk ? "是" : "否", textureOk ? "是" : "否",
           singleMeshOk ? "是" : "否", license ? "是" : "否", tiersOk ? "是" : "否", fallback ? "是" : "否");
+}
+
+void testCityEnemyVariants() {
+    const char* expected[] = {"city_grunt", "city_shooter", "city_bomber", "city_shield"};
+    bool cityOk = true, otherOk = true, heightOk = true;
+    for (int type = 0; type < 4; ++type) {
+        const EnemyAssetDef& city = enemyAssetDefFor(type, LevelTheme::City);
+        const EnemyAssetDef& base = enemyAssetDef(type);
+        cityOk = cityOk && std::string(city.model) == std::string(expected[type]) + ".obj" &&
+                 std::string(city.palette).find("city_") == 0 && enemyArtIndex(type, LevelTheme::City) == 11 + type;
+        heightOk = heightOk && std::abs(city.height - base.height) < 0.001f && city.yawDeg == base.yawDeg;
+        for (LevelTheme theme : {LevelTheme::Lab}) {
+            otherOk = otherOk && enemyArtIndex(type, theme) == type &&
+                      std::string(enemyAssetDefFor(type, theme).model) == std::string(base.model);
+        }
+    }
+    const bool eliteBossOk = enemyArtIndex(static_cast<int>(EnemyType::Elite), LevelTheme::City) == 6 &&
+                             enemyArtIndex(static_cast<int>(EnemyType::Boss), LevelTheme::City) == 7;
+    check("第一关小怪：四套参考图独立模型，其余关不变", cityOk && otherOk && heightOk && eliteBossOk,
+          "城市独立槽位=%s，原身高/朝向=%s，第二关原模型=%s，精英/Boss 映射不变=%s",
+          cityOk ? "是" : "否", heightOk ? "是" : "否", otherOk ? "是" : "否", eliteBossOk ? "是" : "否");
+}
+
+void testCourtyardEnemyVariants() {
+    const char* expected[] = {"court_grunt", "court_shooter", "court_bomber", "court_shield"};
+    bool courtOk = true, cityOk = true, otherOk = true, heightOk = true;
+    for (int type = 0; type < 4; ++type) {
+        const EnemyAssetDef& court = enemyAssetDefFor(type, LevelTheme::Courtyard);
+        const EnemyAssetDef& city = enemyAssetDefFor(type, LevelTheme::City);
+        const EnemyAssetDef& base = enemyAssetDef(type);
+        courtOk = courtOk && std::string(court.model) == std::string(expected[type]) + ".obj" &&
+                  std::string(court.palette).find("court_") == 0 &&
+                  enemyArtIndex(type, LevelTheme::Courtyard) == 15 + type;
+        cityOk = cityOk && std::string(city.model).find("city_") == 0 &&
+                 enemyArtIndex(type, LevelTheme::City) == 11 + type;
+        heightOk = heightOk && std::abs(court.height - base.height) < 0.001f && court.yawDeg == base.yawDeg;
+        for (LevelTheme theme : {LevelTheme::Lab}) {
+            otherOk = otherOk && enemyArtIndex(type, theme) == type &&
+                      std::string(enemyAssetDefFor(type, theme).model) == std::string(base.model);
+        }
+    }
+    const bool eliteBossOk = enemyArtIndex(static_cast<int>(EnemyType::Elite), LevelTheme::Courtyard) == 4 &&
+                             enemyArtIndex(static_cast<int>(EnemyType::Boss), LevelTheme::Courtyard) == 9;
+    check("第三关小怪：四套庭院独立模型，其余内容不变",
+          courtOk && cityOk && otherOk && heightOk && eliteBossOk,
+          "庭院独立槽位=%s，第一关城市模型不变=%s，原身高/朝向=%s，第二关原模型=%s，精英/Boss 映射不变=%s",
+          courtOk ? "是" : "否", cityOk ? "是" : "否", heightOk ? "是" : "否", otherOk ? "是" : "否",
+          eliteBossOk ? "是" : "否");
+}
+
+void testMarshEnemyVariants() {
+    const char* expected[] = {"marsh_grunt", "marsh_shooter", "marsh_bomber", "marsh_shield"};
+    bool marshOk = true, cityOk = true, courtOk = true, labOk = true, heightOk = true;
+    for (int type = 0; type < 4; ++type) {
+        const EnemyAssetDef& marsh = enemyAssetDefFor(type, LevelTheme::Marsh);
+        const EnemyAssetDef& city = enemyAssetDefFor(type, LevelTheme::City);
+        const EnemyAssetDef& court = enemyAssetDefFor(type, LevelTheme::Courtyard);
+        const EnemyAssetDef& lab = enemyAssetDefFor(type, LevelTheme::Lab);
+        const EnemyAssetDef& base = enemyAssetDef(type);
+        marshOk = marshOk && std::string(marsh.model) == std::string(expected[type]) + ".obj" &&
+                  std::string(marsh.palette).find("marsh_") == 0 &&
+                  enemyArtIndex(type, LevelTheme::Marsh) == 19 + type;
+        cityOk = cityOk && std::string(city.model).find("city_") == 0 &&
+                 enemyArtIndex(type, LevelTheme::City) == 11 + type;
+        courtOk = courtOk && std::string(court.model).find("court_") == 0 &&
+                  enemyArtIndex(type, LevelTheme::Courtyard) == 15 + type;
+        labOk = labOk && enemyArtIndex(type, LevelTheme::Lab) == type &&
+                std::string(lab.model) == std::string(base.model);
+        heightOk = heightOk && std::abs(marsh.height - base.height) < 0.001f && marsh.yawDeg == base.yawDeg;
+    }
+    const bool eliteBossOk = enemyArtIndex(static_cast<int>(EnemyType::Elite), LevelTheme::Marsh) == 4 &&
+                             enemyArtIndex(static_cast<int>(EnemyType::Boss), LevelTheme::Marsh) == 10;
+    check("第四关小怪：四套雾沼独立模型，其余内容不变",
+          marshOk && cityOk && courtOk && labOk && heightOk && eliteBossOk,
+          "雾沼独立槽位=%s，第一/三关模型不变=%s/%s，第二关原模型=%s，原身高/朝向=%s，精英/Boss 映射不变=%s",
+          marshOk ? "是" : "否", cityOk ? "是" : "否", courtOk ? "是" : "否", labOk ? "是" : "否",
+          heightOk ? "是" : "否", eliteBossOk ? "是" : "否");
 }
 
 // 71.2 V1.10.14：敌人正面始终朝玩家——平滑转向（不瞬间弹转）+ 死区（贴身不抖）
@@ -5550,6 +5738,113 @@ void testMeleeSwingCurve() {
           arc ? "是" : "否");
 }
 
+void testColoredDeathBursts() {
+    Fixture f;
+    const EnemyType types[] = {EnemyType::Grunt, EnemyType::Shooter, EnemyType::Bomber,
+                               EnemyType::Shield, EnemyType::Elite};
+    bool countsOk = true, colorsOk = true, ringsOk = true;
+    for (int level : {0, 2, 3}) {
+        f.game->chooseLevel(level);
+        f.game->debugEnableRooms(false);
+        f.game->debugSetSpawning(false);
+        f.game->debugClearSlots();
+        for (EnemyType type : types) {
+            f.game->debugClearEnemies();
+            const size_t before = f.game->burstParticles().size();
+            const size_t ringsBefore = f.game->burstRings().size();
+            f.game->debugSpawnEnemyOfType(type, glm::vec3(0.0f, 0.0f, 0.0f));
+            glm::vec3 base = f.game->enemies()[0].color;
+            if (type != EnemyType::Elite) {
+                const glm::vec3 cityColors[] = {
+                    {0.70f, 0.18f, 0.48f}, {0.32f, 0.50f, 0.64f},
+                    {0.48f, 0.18f, 0.68f}, {0.78f, 0.16f, 0.18f}
+                };
+                const glm::vec3 courtyardColors[] = {
+                    {0.62f, 0.40f, 0.20f}, {0.78f, 0.56f, 0.24f},
+                    {0.95f, 0.48f, 0.10f}, {0.58f, 0.36f, 0.50f}
+                };
+                const glm::vec3 marshColors[] = {
+                    {0.20f, 0.65f, 0.52f}, {0.26f, 0.30f, 0.48f},
+                    {0.62f, 0.95f, 0.16f}, {0.58f, 0.40f, 0.18f}
+                };
+                base = level == 0 ? cityColors[static_cast<int>(type)]
+                       : level == 2 ? courtyardColors[static_cast<int>(type)]
+                                    : marshColors[static_cast<int>(type)];
+            }
+            f.game->debugKillAll();
+            const size_t after = f.game->burstParticles().size();
+            const size_t expected = type == EnemyType::Elite ? 110 : 45;
+            countsOk = countsOk && after - before >= expected;
+            ringsOk = ringsOk && f.game->burstRings().size() > ringsBefore;
+            glm::vec3 avg(0.0f);
+            for (size_t i = before; i < after; ++i) avg += f.game->burstParticles()[i].color;
+            avg /= static_cast<float>(glm::max<size_t>(after - before, 1));
+            const float hue = glm::dot(glm::normalize(avg), glm::normalize(base));
+            colorsOk = colorsOk && hue > 0.88f;
+        }
+    }
+    check("六类怪物：自身配色厚重击杀粒子", countsOk && colorsOk && ringsOk,
+          "第一/三/四关普通与精英粒子数量=%s，平均色相一致=%s，冲击环=%s；Boss 在中心出土用例另验",
+          countsOk ? "是" : "否", colorsOk ? "是" : "否", ringsOk ? "是" : "否");
+}
+
+void testBossCenterEmergence() {
+    Fixture f;
+    bool allOk = true, centersClear = true;
+    int passedMask = 0;
+    for (int level = 0; level < 4; ++level) {
+        f.game->chooseLevel(level);
+        f.game->debugClearSlots();
+        f.game->debugSetSpawning(false);
+        f.game->debugStartRoom(f.game->roomTotal() - 1);
+        int bossIndex = -1;
+        for (int i = 0; i < static_cast<int>(f.game->enemies().size()); ++i) {
+            if (f.game->enemies()[static_cast<size_t>(i)].type == EnemyType::Boss) { bossIndex = i; break; }
+        }
+        if (bossIndex < 0) { allOk = false; continue; }
+        const Enemy& initial = f.game->enemies()[static_cast<size_t>(bossIndex)];
+        glm::vec3 resolved(0.0f);
+        f.room.resolveCircle(resolved, initial.radius);
+        const bool centerClear = glm::length(glm::vec2(resolved.x, resolved.z)) < 0.02f;
+        centersClear = centersClear && centerClear;
+        const bool centered = glm::length(glm::vec2(initial.pos.x, initial.pos.z)) < 0.001f;
+        const float initialOffset = enemySpawnYOffset(initial);
+        const float hp0 = initial.hp;
+        f.game->debugKillAll();   // 出土期间 Boss 必须免伤；普通怪可被清除
+        const bool immune = f.game->enemies()[static_cast<size_t>(bossIndex)].alive &&
+                            f.game->enemies()[static_cast<size_t>(bossIndex)].hp == hp0;
+        GameInput idle;
+        for (int i = 0; i < 120; ++i) f.game->update(kDt, idle);
+        bossIndex = -1;
+        for (int i = 0; i < static_cast<int>(f.game->enemies().size()); ++i) {
+            if (f.game->enemies()[static_cast<size_t>(i)].type == EnemyType::Boss) { bossIndex = i; break; }
+        }
+        if (bossIndex < 0) { allOk = false; continue; }
+        const Enemy& mid = f.game->enemies()[static_cast<size_t>(bossIndex)];
+        const bool midRise = mid.spawnRise > 1.7f && mid.spawnRise < 2.3f &&
+                             enemySpawnYOffset(mid) < -0.1f && enemySpawnYOffset(mid) > initialOffset;
+        const bool frozen = glm::length(glm::vec2(mid.pos.x, mid.pos.z)) < 0.001f &&
+                            f.game->enemyBullets().empty() && f.game->player().hp == f.game->player().maxHp;
+        for (int i = 0; i < 121; ++i) f.game->update(kDt, idle);
+        for (int i = 0; i < static_cast<int>(f.game->enemies().size()); ++i) {
+            if (f.game->enemies()[static_cast<size_t>(i)].type == EnemyType::Boss) { bossIndex = i; break; }
+        }
+        const Enemy& done = f.game->enemies()[static_cast<size_t>(bossIndex)];
+        const bool finished = done.spawnRise <= 0.0f && std::abs(enemySpawnYOffset(done)) < 0.001f;
+        const size_t particlesBefore = f.game->burstParticles().size();
+        const size_t ringsBefore = f.game->burstRings().size();
+        f.game->debugKillAll();
+        const bool bossBurst = f.game->burstParticles().size() - particlesBefore >= 170 &&
+                               f.game->burstRings().size() > ringsBefore;
+        const bool levelOk = centerClear && centered && immune && midRise && frozen && finished && bossBurst;
+        if (levelOk) passedMask |= (1 << level);
+        allOk = allOk && levelOk;
+    }
+    check("四关最终 Boss：中心 4s 出土 / 免伤 / 配色爆发", allOk,
+          "通过位掩码=%d（15=四关全过），中心无碰撞=%s；初始深入地底→2s 上升→4s 落地，期间不攻击",
+          passedMask, centersClear ? "是" : "否");
+}
+
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
@@ -5638,6 +5933,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testBossVolley();
     testBulletRenderObjects();
     testShooterVolleyVisible();
+    testShooterMoveWhileFiring();
     testStationaryNoDamage();
     testShootFeel();
     testLevelSelect();
@@ -5646,6 +5942,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testStartupLevelSelect();
     testCourtyardScene();
     testMarshScene();
+    testMarshPoison();
     testCityScene();
     testCitySpawnClearance();
     testCityBoss();
@@ -5655,6 +5952,9 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEnemyModelRender();
     testWeaponAssets();
     testEnemyAssets();
+    testCityEnemyVariants();
+    testCourtyardEnemyVariants();
+    testMarshEnemyVariants();
     testEliteBodyOnly();
     testBossBodyOnly();
     testEnemyFacing();
@@ -5674,6 +5974,8 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testFloatingWeapons();
     testShowcaseTracer();
     testMeleeSwingCurve();
+    testColoredDeathBursts();
+    testBossCenterEmergence();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

@@ -234,13 +234,13 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
     };
     const CloseupCase closeups[] = {
         {EnemyType::Grunt, 1.40f, 1.55f, 2.40f, 0.95f, 45.0f, "enemy_melee_grunt.png",
-         "近战 · 突袭体（下载模型 + 512×512 贴图）"},
+         "近战 · 突袭体（紫红霓虹裂光街头异变体）"},
         {EnemyType::Shooter, 2.40f, 1.45f, 3.10f, 0.95f, 45.0f, "enemy_ranged_shooter.png",
-         "远程 · 狙击体（瘦高长袍 + 尖顶）"},
+         "远程 · 狙击体（灰蓝重甲 + 橙色能量枪）"},
         {EnemyType::Bomber, 1.40f, 1.05f, 3.00f, 0.75f, 45.0f, "enemy_bomber.png",
-         "自爆体（尖刺圆壳 + 爆裂体）"},
+         "自爆体（悬浮紫眼三足机械 + 危险核心）"},
         {EnemyType::Shield, 2.40f, 1.55f, 2.80f, 1.00f, 46.0f, "enemy_shield.png",
-         "盾卫（圆盾躯体 + 覆面头盔）"},
+         "盾卫（红铜重甲 + 紫色能量镰 + 路障盾）"},
         {EnemyType::Elite, 0.00f, 3.10f, 0.10f, 2.30f, 50.0f, "enemy_elite.png",
          "精英 · 守卫者（Quaternius 巨躯 + 装饰件：肩甲 / 头冠 / 面罩 / 披风 / 巨斧）"},
         {EnemyType::Boss, 10.5f, 9.20f, -5.00f, 4.40f, 50.0f, "enemy_boss.png",
@@ -248,6 +248,56 @@ bool App::exportEnemyShots(const std::string& outDir, int width, int height) {
     };
     for (const CloseupCase& c : closeups) {
         mGame->chooseLevel(0);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+        mGame->debugSpawnEnemyOfType(c.type, glm::vec3(0.0f, 0.0f, 6.0f));
+        mGame->debugFinishSpawnAnims();
+        const Camera cam =
+            makeCam(glm::vec3(c.eyeX, c.eyeY, c.eyeZ), glm::vec3(0.0f, c.targetY, 6.0f), c.fov);
+        ok = shoot(cam, c.file) && ok;
+        logInfo("[敌人截图] %s → %s", c.label, c.file);
+    }
+
+    // 第三关四套庭院小怪特写：沿用第一关机位，只切换到阳光庭院和独立资源槽。
+    const CloseupCase courtCloseups[] = {
+        {EnemyType::Grunt, 1.40f, 1.55f, 2.40f, 0.95f, 45.0f, "court_grunt.png",
+         "第三关近战 · 突袭体（砂岩双角沙兽）"},
+        {EnemyType::Shooter, 2.40f, 1.45f, 3.10f, 0.95f, 45.0f, "court_shooter.png",
+         "第三关远程 · 狙击体（沙涡魔躯 + 浮空沙弹）"},
+        {EnemyType::Bomber, 1.40f, 1.05f, 3.00f, 0.75f, 45.0f, "court_bomber.png",
+         "第三关自爆体（圆胖沙兽 + 琥珀裂核）"},
+        {EnemyType::Shield, 2.40f, 1.55f, 2.80f, 1.00f, 46.0f, "court_shield.png",
+         "第三关盾卫（金紫遮蔽者 + 双浮护球）"},
+    };
+    for (const CloseupCase& c : courtCloseups) {
+        mGame->chooseLevel(2);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+        mGame->debugSpawnEnemyOfType(c.type, glm::vec3(0.0f, 0.0f, 6.0f));
+        mGame->debugFinishSpawnAnims();
+        const Camera cam =
+            makeCam(glm::vec3(c.eyeX, c.eyeY, c.eyeZ), glm::vec3(0.0f, c.targetY, 6.0f), c.fov);
+        ok = shoot(cam, c.file) && ok;
+        logInfo("[敌人截图] %s → %s", c.label, c.file);
+    }
+
+    // 第四关四套雾沼小怪特写：只切换主题与独立资源槽，原有关卡截图保持原样。
+    const CloseupCase marshCloseups[] = {
+        {EnemyType::Grunt, 1.40f, 1.55f, 1.90f, 0.95f, 45.0f, "marsh_grunt.png",
+         "第四关近战 · 突袭体（多肢苔骨掠行者 + 青孢紫须）"},
+        {EnemyType::Shooter, 2.20f, 1.70f, 2.50f, 1.40f, 48.0f, "marsh_shooter.png",
+         "第四关远程 · 狙击体（雾沼织魂者 + 浮空毒球）"},
+        {EnemyType::Bomber, 1.40f, 1.15f, 2.70f, 0.80f, 45.0f, "marsh_bomber.png",
+         "第四关自爆体（酸绿荧光骷髅 + 孢子爆囊）"},
+        {EnemyType::Shield, 2.20f, 1.65f, 1.90f, 1.05f, 48.0f, "marsh_shield.png",
+         "第四关盾卫（腐沼根碑卫 + 树皮盾）"},
+    };
+    for (const CloseupCase& c : marshCloseups) {
+        mGame->chooseLevel(3);
         mGame->debugEnableRooms(false);
         mGame->debugSetSpawning(false);
         mGame->debugClearEnemies();
@@ -996,6 +1046,81 @@ bool App::exportShopShots(const std::string& outDir, int width, int height) {
 // V1.10.7：开火瞬间截图——验证枪口闪光（用户反馈「每次发射出现一个白色方块」）。
 // 固定机位、固定步长：先空转稳定画面，再按住开火，取枪口火光最强的一帧；
 // 顺带对步枪 / 霰弹枪 / 轻机枪各截一张，并对准心区做「近白像素」像素断言。
+bool App::exportPoisonShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    constexpr float dt = 1.0f / 60.0f;
+    GameInput idle;
+
+    mGame->chooseLevel(3);
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugClearSlots();
+    mGame->debugPlacePlayer(glm::vec3(-12.2f, 0.0f, 2.4f), 0.0f);
+    for (int i = 0; i < 61; ++i) mGame->update(dt, idle);
+    const bool poisonActive = mGame->player().poisonRemaining > 9.7f;
+    logInfo("[毒沼截图] 中毒状态=%s，剩余 %.2fs，生命 %.1f/%.1f", poisonActive ? "已触发" : "未触发",
+            mGame->player().poisonRemaining, mGame->player().hp, mGame->player().maxHp);
+    bool ok = captureUiFrame(outDir + "/poison_active.png", width, height);
+
+    mGame->chooseLevel(3);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugPlacePlayer(glm::vec3(-3.6f, 0.0f, 0.0f), 0.0f);
+    for (int i = 0; i < 120; ++i) mGame->update(dt, idle);
+    const bool streamSafe = mGame->player().poisonRemaining <= 0.0f;
+    ok = captureUiFrame(outDir + "/marsh_stream_safe.png", width, height) && ok;
+    logInfo("[毒沼截图] 浅溪安全=%s", streamSafe ? "是" : "否");
+    return ok && poisonActive && streamSafe;
+}
+
+bool App::exportImpactShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    constexpr float dt = 1.0f / 60.0f;
+    GameInput idle;
+    bool ok = true;
+    const EnemyType types[] = {EnemyType::Grunt, EnemyType::Shooter, EnemyType::Bomber,
+                               EnemyType::Shield, EnemyType::Elite, EnemyType::Boss};
+    const char* names[] = {"grunt", "shooter", "bomber", "shield", "elite", "boss"};
+    for (int i = 0; i < 6; ++i) {
+        mGame->chooseLevel(0);
+        mGame->debugEnableRooms(false);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearEnemies();
+        mGame->debugClearSlots();
+        mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 12.0f), 0.0f);
+        if (types[i] == EnemyType::Boss) {
+            mGame->debugSpawnBossAt(glm::vec3(0.0f, 0.0f, 2.0f), false);
+        } else {
+            mGame->debugSpawnEnemyOfType(types[i], glm::vec3(0.0f, 0.0f, 5.0f));
+        }
+        mGame->debugKillAll();
+        const bool hasFx = !mGame->burstParticles().empty() && !mGame->burstRings().empty();
+        for (int frame = 0; frame < 8; ++frame) mGame->update(dt, idle);
+        const bool saved = captureUiFrame(outDir + "/death_" + names[i] + ".png", width, height);
+        ok = saved && hasFx && ok;
+    }
+
+    for (int level = 0; level < 4; ++level) {
+        mGame->chooseLevel(level);
+        mGame->debugEnableRooms(true);
+        mGame->debugSetSpawning(false);
+        mGame->debugClearSlots();
+        mGame->debugStartRoom(mGame->roomTotal() - 1);
+        for (int frame = 0; frame < 120; ++frame) mGame->update(dt, idle);
+        bool midOk = false;
+        for (const Enemy& e : mGame->enemies()) {
+            if (!e.alive || e.type != EnemyType::Boss) continue;
+            midOk = glm::length(glm::vec2(e.pos.x, e.pos.z)) < 0.001f && e.spawnRise > 1.7f &&
+                    e.spawnRise < 2.3f && enemySpawnYOffset(e) < -0.1f;
+        }
+        const bool saved = captureUiFrame(outDir + "/emerge_level_" + std::to_string(level + 1) + ".png", width, height);
+        ok = saved && midOk && ok;
+    }
+    logInfo("[强化截图] 六类死亡粒子 + 四关 Boss 出土：%s", ok ? "通过" : "失败");
+    return ok;
+}
+
 bool App::exportFireShots(const std::string& outDir, int width, int height) {
     std::filesystem::create_directories(outDir);
     int fbW = 0;

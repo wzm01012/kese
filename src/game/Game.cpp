@@ -137,6 +137,8 @@ void Game::reset() {
     mTracers.clear();
     mImpacts.clear();
     mExplosions.clear();
+    mBurstParticles.clear();
+    mBurstRings.clear();
     mBeams.clear();
     mBullets.clear();
     mVolleyShots = 0;
@@ -450,7 +452,7 @@ void Game::updatePlayer(float dt, const GameInput& input) {
 void Game::separatePlayerFromEnemies(const GameInput& input) {
     const float pr = mParams.playerRadius;
     for (const Enemy& e : mEnemies) {
-        if (!e.alive || e.spawnAnim < 0.0f) continue;
+        if (!e.alive || e.spawnAnim < 0.0f || e.spawnRise > 0.0f) continue;
         glm::vec3 delta = mPlayer.pos - e.pos;
         delta.y = 0.0f;
         const float dist = glm::length(delta);
@@ -495,7 +497,7 @@ Game::AimTarget Game::pickTarget(float range, bool requireLos) const {
     float bestDist = 1.0e9f;
     for (size_t i = 0; i < mEnemies.size(); ++i) {
         const Enemy& e = mEnemies[i];
-        if (!e.alive) continue;
+        if (!e.alive || e.spawnRise > 0.0f) continue;
         if (!inAttackRange(e.pos)) continue;   // V1.8：圈外不锁敌
         const glm::vec3 aim = e.pos + glm::vec3(0.0f, 1.05f * e.scale, 0.0f);
         const float dist = glm::length(aim - eye);
@@ -534,7 +536,7 @@ Game::RayHit Game::castShot(const glm::vec3& origin, const glm::vec3& dir, float
 
     for (size_t i = 0; i < mEnemies.size(); ++i) {
         const Enemy& e = mEnemies[i];
-        if (!e.alive) continue;
+        if (!e.alive || e.spawnRise > 0.0f) continue;
         if (!inAttackRange(e.pos)) continue;   // V1.8：攻击范围圈外不结算（射线直接穿过）
         // V1.10.12：命中胶囊按当前类型模型的高度与碰撞半径取值，保证“打得到看到的身体”；
         // V1.10.13：若该类型使用第三方模型，胶囊高度 / 半径改为跟模型包围盒走
@@ -623,7 +625,7 @@ float Game::rollCrit(float base, float extraChance) const {
 void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
     if (index < 0 || index >= static_cast<int>(mEnemies.size())) return;
     Enemy& e = mEnemies[static_cast<size_t>(index)];
-    if (!e.alive) return;
+    if (!e.alive || e.spawnRise > 0.0f) return;
 
     e.hp -= amount;
     e.hitFlash = 0.12f;
@@ -654,6 +656,7 @@ void Game::damageEnemy(int index, float amount, const glm::vec3& dir) {
 void Game::onEnemyKilled(Enemy& enemy) {
     mStats.kills += 1;
     ++mNodeKills;
+    spawnDeathFx(enemy);
 
     // V1.6 Brotato 材料逻辑：每只怪必掉 1 份材料（经验 + 货币），拾取后才入账
     if (enemy.xp > 0.0f || enemy.gold > 0.0f) {
@@ -667,7 +670,199 @@ void Game::onEnemyKilled(Enemy& enemy) {
             static_cast<int>(randomRange(0.0f, static_cast<float>(kWeaponCount) - 0.001f)), 0, kWeaponCount - 1);
         acquireWeapon(static_cast<WeaponId>(id));
     }
-}// ============================================================================
+}
+
+void Game::spawnDeathFx(const Enemy& enemy) {
+    int sparks = 24, chunks = 14, embers = 8;
+    float power = 4.8f, ringEnd = 1.7f, originHeight = 0.65f;
+    switch (enemy.type) {
+        case EnemyType::Grunt:   break;
+        case EnemyType::Shooter: sparks = 36; chunks = 12; embers = 14; power = 6.4f; ringEnd = 2.0f; break;
+        case EnemyType::Bomber:  sparks = 40; chunks = 22; embers = 16; power = 7.8f; ringEnd = 3.1f; break;
+        case EnemyType::Shield:  sparks = 26; chunks = 26; embers = 14; power = 5.4f; ringEnd = 2.5f; break;
+        case EnemyType::Elite:
+            sparks = 55; chunks = 34; embers = 22; power = 8.6f; ringEnd = 4.0f; originHeight = 1.15f;
+            break;
+        case EnemyType::Boss:
+            sparks = 90; chunks = 56; embers = 32; power = 11.0f; ringEnd = 6.2f; originHeight = 1.65f;
+            break;
+        case EnemyType::Count: break;
+    }
+    const bool isElite = enemy.type == EnemyType::Elite;
+    const bool isBoss = enemy.type == EnemyType::Boss;
+    const bool heavy = isElite || isBoss;
+    const float sizeScale = glm::clamp(enemy.scale, 0.85f, 1.65f);
+    const glm::vec3 origin = enemy.pos + glm::vec3(0.0f, originHeight * sizeScale, 0.0f);
+
+    glm::vec3 base = enemy.color;
+    const int normalType = static_cast<int>(enemy.type);
+    if (mLevelIndex == 0 && normalType >= 0 && normalType < 4) {
+        // 第一关参考图新模型：紫红异变 / 蓝灰重甲 / 紫色机械 / 红铜重甲
+        const glm::vec3 cityColors[] = {
+            {0.70f, 0.18f, 0.48f}, {0.32f, 0.50f, 0.64f},
+            {0.48f, 0.18f, 0.68f}, {0.78f, 0.16f, 0.18f}
+        };
+        base = cityColors[normalType];
+    } else if (mLevelIndex == 2 && normalType >= 0 && normalType < 4) {
+        // 第三关庭院新模型：砂棕沙兽 / 砂金魔躯 / 琥珀裂核 / 紫金遮蔽者
+        const glm::vec3 courtyardColors[] = {
+            {0.62f, 0.40f, 0.20f}, {0.78f, 0.56f, 0.24f},
+            {0.95f, 0.48f, 0.10f}, {0.58f, 0.36f, 0.50f}
+        };
+        base = courtyardColors[normalType];
+    } else if (mLevelIndex == 3 && normalType >= 0 && normalType < 4) {
+        // 第四关雾沼新模型：青绿苔骨 / 深青紫织魂 / 酸绿荧光 / 苔木橙根碑
+        const glm::vec3 marshColors[] = {
+            {0.20f, 0.65f, 0.52f}, {0.26f, 0.30f, 0.48f},
+            {0.62f, 0.95f, 0.16f}, {0.58f, 0.40f, 0.18f}
+        };
+        base = marshColors[normalType];
+    }
+    if (enemy.type == EnemyType::Boss) {
+        // 与四关实际 Boss 外观一致：红紫魔神 / 蓝金重甲 / 砂金蛛皇 / 荧绿万眼魔躯
+        const glm::vec3 bossColors[] = {
+            {0.78f, 0.16f, 0.34f}, {0.24f, 0.48f, 0.82f},
+            {0.84f, 0.52f, 0.18f}, {0.20f, 0.88f, 0.30f}
+        };
+        base = bossColors[std::clamp(mLevelIndex, 0, 3)];
+    }
+    const float peak = glm::max(base.r, glm::max(base.g, base.b));
+    base /= glm::max(peak, 0.70f);
+    const glm::vec3 bright = glm::mix(base, glm::vec3(1.0f), 0.32f);
+    const glm::vec3 dark = base * 0.38f;
+    constexpr float kTau = 6.2831853f;
+    constexpr size_t kMaxParticles = 2400;
+    auto direction = [&](float minUp, float maxUp) {
+        const float a = randomRange(0.0f, kTau);
+        return glm::normalize(glm::vec3(std::cos(a), randomRange(minUp, maxUp), std::sin(a)));
+    };
+    auto append = [&](const BurstParticle& p) {
+        if (mBurstParticles.size() >= kMaxParticles) mBurstParticles.erase(mBurstParticles.begin());
+        mBurstParticles.push_back(p);
+    };
+
+    for (int i = 0; i < sparks; ++i) {
+        const glm::vec3 dir = direction(0.15f, 1.10f);
+        BurstParticle p;
+        p.pos = origin + dir * randomRange(0.02f, 0.22f) * sizeScale;
+        p.vel = dir * power * randomRange(0.62f, 1.18f);
+        p.color = glm::mix(base, bright, randomRange(0.35f, 1.0f));
+        p.life = randomRange(0.36f, heavy ? 0.95f : 0.72f);
+        p.size = randomRange(0.035f, 0.075f) * (heavy ? 1.35f : 1.0f);
+        p.gravity = 10.5f;
+        p.drag = 1.1f;
+        p.emissive = 1.45f;
+        p.shape = 2;
+        append(p);
+    }
+    for (int i = 0; i < chunks; ++i) {
+        const glm::vec3 dir = direction(0.28f, 0.95f);
+        BurstParticle p;
+        p.pos = origin + dir * randomRange(0.05f, 0.30f) * sizeScale;
+        p.vel = dir * power * randomRange(0.28f, 0.58f);
+        p.color = glm::mix(dark, base, randomRange(0.25f, 0.95f));
+        p.life = randomRange(0.90f, heavy ? 1.75f : 1.35f);
+        p.size = randomRange(heavy ? 0.12f : 0.09f, heavy ? 0.27f : 0.20f) * sizeScale;
+        p.gravity = 12.0f;
+        p.drag = 1.55f;
+        p.spin = randomRange(-7.0f, 7.0f);
+        p.emissive = 0.10f;
+        p.shape = 0;
+        append(p);
+    }
+    for (int i = 0; i < embers; ++i) {
+        const glm::vec3 dir = direction(0.65f, 1.40f);
+        BurstParticle p;
+        p.pos = origin + dir * randomRange(0.05f, 0.25f) * sizeScale;
+        p.vel = dir * randomRange(0.7f, heavy ? 2.8f : 1.9f);
+        p.color = glm::mix(base, bright, randomRange(0.0f, 0.65f));
+        p.life = randomRange(1.0f, heavy ? 2.15f : 1.65f);
+        p.size = randomRange(0.045f, 0.11f) * sizeScale;
+        p.gravity = -0.35f;
+        p.drag = 0.75f;
+        p.emissive = 0.95f;
+        p.shape = 1;
+        append(p);
+    }
+
+    BurstParticle flash;
+    flash.pos = origin;
+    flash.color = glm::mix(base, bright, 0.35f);
+    flash.life = heavy ? 0.18f : 0.12f;
+    flash.size = (heavy ? 0.60f : 0.42f) * sizeScale;
+    flash.gravity = 0.0f;
+    flash.drag = 0.0f;
+    flash.emissive = 1.25f;
+    flash.shape = 1;
+    append(flash);
+
+    if (isElite || isBoss) {
+        const float kick = isBoss ? 1.10f : 0.32f;
+        mWeapons.punchPitch = glm::clamp(mWeapons.punchPitch - kick, -3.0f, 3.0f);
+        mWeapons.punchYaw = glm::clamp(mWeapons.punchYaw + randomRange(-0.35f, 0.35f) * kick, -1.5f, 1.5f);
+    }
+
+    BurstRing ring;
+    ring.pos = glm::vec3(enemy.pos.x, 0.10f, enemy.pos.z);
+    ring.color = bright;
+    ring.life = heavy ? 0.78f : 0.46f;
+    ring.endRadius = ringEnd;
+    ring.width = heavy ? 0.18f : 0.09f;
+    ring.alpha = heavy ? 0.78f : 0.62f;
+    if (mBurstRings.size() >= 48) mBurstRings.erase(mBurstRings.begin());
+    mBurstRings.push_back(ring);
+    if (heavy || enemy.type == EnemyType::Shield) {
+        ring.age = -0.12f;
+        ring.delay = 0.12f;
+        ring.life *= 1.15f;
+        ring.endRadius *= 0.72f;
+        ring.color = base;
+        mBurstRings.push_back(ring);
+    }
+
+    if (mAudio && heavy) mAudio->play(Sfx::Cannon, enemy.type == EnemyType::Boss ? 0.72f : 0.48f);
+}
+
+void Game::emitEmergeStep(const Enemy& enemy) {
+    const glm::vec3 dustColors[] = {
+        {0.48f, 0.50f, 0.52f}, {0.48f, 0.34f, 0.24f},
+        {0.68f, 0.56f, 0.36f}, {0.28f, 0.52f, 0.20f}
+    };
+    const glm::vec3 dust = dustColors[std::clamp(mLevelIndex, 0, 3)];
+    const float progress = glm::clamp(1.0f - enemy.spawnRise / glm::max(enemy.spawnRiseDuration, 0.01f), 0.0f, 1.0f);
+    for (int i = 0; i < 5; ++i) {
+        const float a = randomRange(0.0f, 6.2831853f);
+        const float r = enemy.radius * randomRange(0.40f, 1.15f);
+        const glm::vec3 outward(std::cos(a), 0.0f, std::sin(a));
+        BurstParticle p;
+        p.pos = enemy.pos + outward * r + glm::vec3(0.0f, 0.12f, 0.0f);
+        p.vel = outward * randomRange(0.8f, 2.5f) + glm::vec3(0.0f, randomRange(1.0f, 3.2f), 0.0f);
+        p.color = glm::mix(dust, glm::vec3(0.82f, 0.76f, 0.62f), randomRange(0.0f, 0.28f));
+        p.life = randomRange(0.55f, 1.15f);
+        p.size = randomRange(0.08f, 0.19f);
+        p.gravity = 8.5f;
+        p.drag = 1.7f;
+        p.spin = randomRange(-5.0f, 5.0f);
+        p.shape = (i == 0) ? 1 : 0;
+        p.emissive = (p.shape == 1) ? 0.35f : 0.03f;
+        if (mBurstParticles.size() >= 2400) mBurstParticles.erase(mBurstParticles.begin());
+        mBurstParticles.push_back(p);
+    }
+    if (randomRange(0.0f, 1.0f) < 0.30f) {
+        BurstRing ring;
+        ring.pos = glm::vec3(enemy.pos.x, 0.11f, enemy.pos.z);
+        ring.color = dust;
+        ring.life = 0.62f;
+        ring.startRadius = enemy.radius * 0.35f;
+        ring.endRadius = enemy.radius * (1.05f + 0.55f * progress);
+        ring.width = 0.08f;
+        ring.alpha = 0.25f;
+        if (mBurstRings.size() >= 48) mBurstRings.erase(mBurstRings.begin());
+        mBurstRings.push_back(ring);
+    }
+}
+
+// ============================================================================
 //  掉落物：掉落 → 吸附 → 拾取（经验 + 货币同时加）
 // ============================================================================
 void Game::addGold(float amount) {
@@ -869,6 +1064,48 @@ void Game::damagePlayer(float amount) {
 
 void Game::healPlayer(float amount) {
     mPlayer.hp = glm::min(mPlayer.maxHp, mPlayer.hp + amount);
+}
+
+void Game::updatePoison(float dt) {
+    constexpr float kExposureSeconds = 1.0f;
+    constexpr float kPoisonSeconds = 10.0f;
+    constexpr float kTickSeconds = 1.0f;
+
+    if (mPlayer.poisonRemaining > 0.0f) {
+        mPlayer.poisonRemaining = glm::max(0.0f, mPlayer.poisonRemaining - dt);
+        mPlayer.poisonTickTimer -= dt;
+        if (mPlayer.poisonTickTimer <= 0.0001f && mPlayer.alive) {
+            // 毒伤按最大生命 1% 直接扣除：不吃减伤、不消耗护盾，也不踢动瞄准镜头
+            const float damage = glm::min(mPlayer.hp, mPlayer.maxHp * 0.01f);
+            mPlayer.hp = glm::max(0.0f, mPlayer.hp - damage);
+            mStats.damageTaken += damage;
+            if (mPlayer.hp <= 0.0f) mPlayer.alive = false;
+            mPlayer.poisonTickTimer = kTickSeconds + glm::min(0.0f, mPlayer.poisonTickTimer);
+        }
+        if (mPlayer.poisonRemaining <= 0.0f) mPlayer.poisonTickTimer = 0.0f;
+    }
+
+    if (!mPlayer.alive) {
+        mPlayer.toxicExposure = 0.0f;
+        return;
+    }
+
+    const bool inToxicWater = mRoom.marshScene() && mRoom.marsh().isToxic(mPlayer.pos);
+    if (!inToxicWater) {
+        // 必须连续停留满一秒；提前离开会重新计时，但不会清除已经存在的中毒
+        mPlayer.toxicExposure = 0.0f;
+        return;
+    }
+
+    if (mPlayer.poisonRemaining <= 0.0f) {
+        mPlayer.toxicExposure = glm::min(kExposureSeconds, mPlayer.toxicExposure + dt);
+        if (mPlayer.toxicExposure >= kExposureSeconds) {
+            mPlayer.poisonRemaining = kPoisonSeconds;
+            mPlayer.poisonTickTimer = kTickSeconds;
+            mPlayer.toxicExposure = 0.0f;
+            setBanner("绿泡感染：持续 10 秒 · 每秒损失 1% 最大生命", 2.2f);
+        }
+    }
 }
 
 // ============================================================================
@@ -1390,6 +1627,16 @@ void Game::updateEnemies(float dt) {
         if (!e.alive) continue;
 
         e.hitFlash = glm::max(0.0f, e.hitFlash - dt);
+        if (e.spawnRise > 0.0f) {
+            e.spawnRise = glm::max(0.0f, e.spawnRise - dt);
+            e.spawnAnim = 1.0f;
+            e.emergeFxTimer -= dt;
+            if (e.emergeFxTimer <= 0.0f) {
+                e.emergeFxTimer += 0.10f;
+                emitEmergeStep(e);
+            }
+            continue;
+        }
         // V1.10.0 出生预警：spawnAnim < 0 表示还在预警期（地面红叉），此时不移动 / 不攻击 / 不结算碰撞
         if (e.spawnAnim < 0.0f) {
             e.spawnAnim = glm::min(0.0f, e.spawnAnim + dt);
@@ -1569,9 +1816,10 @@ void Game::updateEnemies(float dt) {
         }
         if (!e.alive) continue;
 
-        if (e.state == Enemy::State::Chase && !charging && !e.ranged) {
+        const bool advanceWhileFiring = e.type == EnemyType::Shooter;
+        if (e.state == Enemy::State::Chase && ((!charging && !e.ranged) || advanceWhileFiring)) {
             const bool visible = mRoom.lineOfSight(enemyEye(e), playerEye);
-            if (distXZ <= e.attackRange && e.attackCd <= 0.0f && visible && engaged < mAttackersCap) {
+            if (!e.ranged && distXZ <= e.attackRange && e.attackCd <= 0.0f && visible && engaged < mAttackersCap) {
                 e.state = Enemy::State::Windup;
                 e.stateTime = 0.0f;
                 ++engaged;
@@ -1818,6 +2066,30 @@ void Game::updateFx(float dt) {
                                      [](const ExplosionFx& e) { return e.time >= e.life; }),
                       mExplosions.end());
 
+    for (BurstParticle& p : mBurstParticles) {
+        p.age += dt;
+        if (p.age >= p.life) continue;
+        const float damp = glm::max(0.0f, 1.0f - p.drag * dt);
+        p.vel *= damp;
+        p.vel.y -= p.gravity * dt;
+        p.pos += p.vel * dt;
+        const float floorY = 0.06f + p.size * 0.25f;
+        if (p.shape != 1 && p.pos.y < floorY) {
+            p.pos.y = floorY;
+            if (p.vel.y < 0.0f) p.vel.y = -p.vel.y * 0.26f;
+            p.vel.x *= 0.72f;
+            p.vel.z *= 0.72f;
+            p.spin *= 0.78f;
+        }
+    }
+    mBurstParticles.erase(std::remove_if(mBurstParticles.begin(), mBurstParticles.end(),
+                                         [](const BurstParticle& p) { return p.age >= p.life; }),
+                          mBurstParticles.end());
+    for (BurstRing& r : mBurstRings) r.age += dt;
+    mBurstRings.erase(std::remove_if(mBurstRings.begin(), mBurstRings.end(),
+                                     [](const BurstRing& r) { return r.age >= r.life; }),
+                      mBurstRings.end());
+
     // 榴弹 T3 的二段爆
     for (DelayedBlast& b : mDelayedBlasts) b.delay -= dt;
     for (size_t i = 0; i < mDelayedBlasts.size();) {
@@ -1942,6 +2214,7 @@ void Game::update(float dt, const GameInput& input) {
     }
     // V1.10.26：玩家与敌人（尤其 8.64 m 首领）的软碰撞分离——保证贴住也能脱离、能沿边缘滑动
     separatePlayerFromEnemies(input);
+    updatePoison(dt);
     updatePickups(dt);
     updateRoom(dt);
 }
@@ -2177,10 +2450,15 @@ void Game::startRoom(int index) {
     mEliteWeaponDropped = false;
 
     mEnemies.clear();
+    mBurstParticles.clear();
+    mBurstRings.clear();
     mDelayedBlasts.clear();
     // GDD v0.8 §2.2：进入下一个节点生命回满、护盾重置（房内不再有任何自动回血）
     mPlayer.hp = mPlayer.maxHp;
     mPlayer.shield = mMods.shieldMax;
+    mPlayer.toxicExposure = 0.0f;
+    mPlayer.poisonRemaining = 0.0f;
+    mPlayer.poisonTickTimer = 0.0f;
 
     buildSpawnPlan(node);
     // V1.7：额外精英占用编成最前面的名额（总数 / 预算不变，精英占比随波次上升）
@@ -2192,7 +2470,7 @@ void Game::startRoom(int index) {
     // V1.10.25：首领波改为「首领开场即在场 + 普通怪照常继续刷」，首领不计入预算
     mWaveBossSpawned = false;
     if (node.boss && !node.elite) {
-        spawnEnemyAt(EnemyType::Boss, sampleSpawnPoint(EnemyType::Boss), false);
+        spawnEnemyAt(EnemyType::Boss, glm::vec3(0.0f), false);
         mWaveBossSpawned = true;
     }
     mBullets.clear();
@@ -2299,6 +2577,9 @@ void Game::debugSpawnBossAt(const glm::vec3& pos, bool windup) {
     spawnEnemyAt(EnemyType::Boss, pos, false, false);
     for (Enemy& e : mEnemies) {
         if (!e.alive || e.type != EnemyType::Boss) continue;
+        // 调试 / 旧截图入口需要立即可行动的 Boss；正式最终 Boss 仍走 4 秒中心出土
+        e.spawnRise = 0.0f;
+        e.spawnAnim = 1.0f;
         if (!windup) break;
         glm::vec3 d = mPlayer.pos - e.pos;
         d.y = 0.0f;
@@ -2431,6 +2712,9 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
     const auto& nodes = roomNodes();
     const bool midBoss = boss && mRoomIndex >= 0 && mRoomIndex < static_cast<int>(nodes.size()) &&
                          nodes[static_cast<size_t>(mRoomIndex)].elite;
+    const bool finalBoss = boss && mRoomIndex >= 0 && mRoomIndex < static_cast<int>(nodes.size()) &&
+                           nodes[static_cast<size_t>(mRoomIndex)].boss &&
+                           !nodes[static_cast<size_t>(mRoomIndex)].elite;
     // V1.7 逐波成长：生命 / 伤害 / 移速随波次加码（Boss 血量是固定的纪念碑，不参与生命成长）
     const float waveHp = waveScale ? mParams.waveHpMul(mRoomIndex) : 1.0f;
     const float waveDmg = waveScale ? mParams.waveDmgMul(mRoomIndex) : 1.0f;
@@ -2472,8 +2756,14 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
             e.yawDeg = glm::degrees(std::atan2(-dx, -dz));
         }
     }
-    // V1.10.0：正式刷怪先进预警期（地面红叉），预警结束才动起来；调试假人立即在场
-    e.spawnAnim = waveScale ? -spawnWarnSeconds() : 0.0f;
+    // V1.10.0：正式刷怪先进预警期；最终 Boss 改用 4 秒地下升起，期间冻结 AI / 不可受伤
+    e.spawnAnim = finalBoss ? 1.0f : (waveScale ? -spawnWarnSeconds() : 0.0f);
+    if (finalBoss) {
+        e.spawnRiseDuration = 4.0f;
+        e.spawnRise = e.spawnRiseDuration;
+        e.spawnRiseDepth = 3.4f * e.scale;
+        e.emergeFxTimer = 0.0f;
+    }
     e.slot = static_cast<int>(mEnemies.size());
     // V1.10.11：本关 BOSS 的冲撞行为开关
     e.charger = boss && !midBoss && level.bossCharge;
@@ -2489,7 +2779,27 @@ void Game::spawnEnemyAt(EnemyType type, const glm::vec3& pos, bool reinforce, bo
         default: e.turnSpeedDeg = 400.0f; break;
     }
     mRoom.resolveCircle(e.pos, e.radius);
+    if (finalBoss) {
+        e.pos.x = 0.0f;
+        e.pos.z = 0.0f;
+    }
     mEnemies.push_back(e);
+
+    if (finalBoss) {
+        const glm::vec3 dustColors[] = {
+            {0.48f, 0.50f, 0.52f}, {0.48f, 0.34f, 0.24f},
+            {0.68f, 0.56f, 0.36f}, {0.28f, 0.52f, 0.20f}
+        };
+        BurstRing ring;
+        ring.pos = glm::vec3(0.0f, 0.10f, 0.0f);
+        ring.color = dustColors[std::clamp(mLevelIndex, 0, 3)];
+        ring.life = e.spawnRiseDuration;
+        ring.startRadius = 0.25f;
+        ring.endRadius = e.radius * 1.9f;
+        ring.width = 0.12f;
+        ring.alpha = 0.30f;
+        mBurstRings.push_back(ring);
+    }
 
     // V1.10.11：BOSS 登场提醒（横幅 + 音效），第十波进场第一眼就能看到
     if (boss && !midBoss) {
@@ -3712,6 +4022,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             const EnemyPalette pal = enemyPalette(e.type, currentLevel().theme);
             const glm::mat4 rot =
                 glm::rotate(glm::mat4(1.0f), glm::radians(e.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+            const glm::vec3 renderPos = e.pos + glm::vec3(0.0f, enemySpawnYOffset(e), 0.0f);
             if (importedMesh != nullptr && importedData != nullptr) {
                 const EnemyAssetDef& def = enemyAssetDefFor(typeIdx, currentLevel().theme);
                 const glm::vec3 msize = importedData->size();
@@ -3735,7 +4046,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 body.color = glm::vec4(bodyColor, 1.0f);
                 body.specular = 0.08f;
                 body.castShadow = true;
-                glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos);
+                glm::mat4 m = glm::translate(glm::mat4(1.0f), renderPos);
                 m = m * rot;
                 if (def.yawDeg != 0.0f) m = glm::rotate(m, glm::radians(def.yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
                 m = glm::scale(m, glm::vec3(ms));
@@ -3763,7 +4074,7 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                     // 只让体积较大的装甲件投影，护目镜 / 发光件 / 刀刃不进阴影 pass（软渲省一半以上开销）
                     const float volume = part.size.x * part.size.y * part.size.z;
                     piece.castShadow = (part.emissive <= 0.0f && volume >= 0.02f);
-                    glm::mat4 m = glm::translate(glm::mat4(1.0f), e.pos);
+                    glm::mat4 m = glm::translate(glm::mat4(1.0f), renderPos);
                     m = m * rot;
                     m = glm::scale(m, glm::vec3(scale));
                     m = glm::translate(m, part.center);
@@ -3774,6 +4085,31 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                     piece.model = m;
                     out.opaque.push_back(piece);
                 }
+            }
+
+            // 第一关悬浮自爆体：透明发光环抬离街面，避免模型薄片光圈被地面深度遮挡。
+            if (e.type == EnemyType::Bomber && currentLevel().theme == LevelTheme::City) {
+                const float pulse = 0.90f + 0.10f * std::sin(mElapsed * 5.0f + static_cast<float>(e.uid));
+                RenderObject halo;
+                halo.mesh = &prims::torus();
+                halo.color = glm::vec4(0.95f, 0.24f, 0.78f, 0.68f * pulse);
+                halo.alpha = halo.color.a;
+                halo.emissive = 1.65f;
+                halo.castShadow = false;
+                const float radius = 0.56f * pulse;
+                halo.model = boxMatrix(renderPos + glm::vec3(0.0f, 0.12f, 0.0f),
+                                       glm::vec3(radius * 2.0f, 0.40f, radius * 2.0f));
+                out.transparent.push_back(halo);
+
+                RenderObject glow;
+                glow.mesh = &prims::cylinder();
+                glow.color = glm::vec4(1.0f, 0.62f, 0.94f, 0.28f * pulse);
+                glow.alpha = glow.color.a;
+                glow.emissive = 1.40f;
+                glow.castShadow = false;
+                glow.model = boxMatrix(renderPos + glm::vec3(0.0f, 0.095f, 0.0f),
+                                       glm::vec3(0.38f, 0.018f, 0.38f));
+                out.transparent.push_back(glow);
             }
 
             if (windupT > 0.0f) {
@@ -4323,6 +4659,50 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         core.castShadow = false;
         core.model = segmentMatrix(beam.a, beam.b, width * 0.34f);
         out.transparent.push_back(core);
+    }
+
+    // 击杀粒子：厚重碎块 / 发光余烬 / 速度拉伸火花 + 双层冲击环
+    for (const BurstParticle& p : mBurstParticles) {
+        const float t = glm::clamp(p.age / glm::max(p.life, 0.001f), 0.0f, 1.0f);
+        const float fade = 1.0f - t;
+        RenderObject o;
+        o.castShadow = false;
+        o.emissive = p.emissive;
+        if (p.shape == 0) {
+            const float s = p.size * (1.0f - t * t);
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), p.pos);
+            m = glm::rotate(m, p.spin * p.age, glm::vec3(0.0f, 1.0f, 0.0f));
+            m = glm::rotate(m, p.spin * p.age * 0.63f, glm::vec3(1.0f, 0.0f, 0.0f));
+            m = glm::scale(m, glm::vec3(s, s * 0.68f, s * 1.28f));
+            o.mesh = &prims::cube();
+            o.model = m;
+            o.color = glm::vec4(p.color, glm::min(0.96f, fade * 1.65f));
+        } else if (p.shape == 2 && glm::length(p.vel) > 0.05f) {
+            o.mesh = &prims::cube();
+            o.model = segmentMatrix(p.pos, p.pos - p.vel * 0.030f, p.size * (0.65f + 0.35f * fade));
+            o.color = glm::vec4(p.color, fade * fade);
+        } else {
+            o.mesh = &prims::sphere();
+            const float s = p.size * (1.0f + t * 0.55f) * fade;
+            o.model = boxMatrix(p.pos, glm::vec3(s));
+            o.color = glm::vec4(p.color, fade * 0.82f);
+        }
+        o.alpha = o.color.a;
+        out.transparent.push_back(o);
+    }
+    for (const BurstRing& r : mBurstRings) {
+        if (r.age < 0.0f) continue;
+        const float t = glm::clamp(r.age / glm::max(r.life, 0.001f), 0.0f, 1.0f);
+        const float u = 1.0f - std::pow(1.0f - t, 3.0f);
+        const float radius = glm::mix(r.startRadius, r.endRadius, u);
+        RenderObject ring;
+        ring.mesh = &prims::torus();
+        ring.color = glm::vec4(r.color, r.alpha * std::pow(1.0f - t, 1.35f));
+        ring.alpha = ring.color.a;
+        ring.emissive = 1.35f;
+        ring.castShadow = false;
+        ring.model = boxMatrix(r.pos, glm::vec3(radius * 2.0f, r.width * 10.0f, radius * 2.0f));
+        out.transparent.push_back(ring);
     }
 
     // 爆炸：中心火团 + 地面冲击波

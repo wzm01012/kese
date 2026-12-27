@@ -34,6 +34,8 @@ public:
     int pieceCount() const { return static_cast<int>(mPieces.size()); }
     int solidCount() const { return static_cast<int>(mSolids.size()); }
     int waterCount() const { return static_cast<int>(mWaters.size()); }
+    int toxicWaterCount() const;
+    bool isToxic(const glm::vec3& worldPos) const;
     int rippleCount() const { return static_cast<int>(mRipples.size()); }
     int reedCount() const { return mReedCount; }
     int bridgeCount() const { return mBridgeCount; }
@@ -62,6 +64,7 @@ private:
         float radiusX = 1.0f;
         float radiusZ = 1.0f;
         float phase = 0.0f;
+        bool toxic = false;
     };
     struct Ripple {
         glm::vec3 pos{0.0f};
@@ -91,7 +94,7 @@ private:
     void addBeam(const glm::vec3& a, const glm::vec3& b, float diameter, const glm::vec4& color,
                  bool castShadow = false, float specular = 0.3f, float emissive = 0.0f);
     void addSolidBox(const glm::vec3& center, const glm::vec3& size);
-    void addWater(const glm::vec3& center, float radiusX, float radiusZ, float depth);
+    void addWater(const glm::vec3& center, float radiusX, float radiusZ, float depth, bool toxic = false);
     void addReedClump(const glm::vec3& base, int blades, int seed);
     void addBoulder(const glm::vec3& base, float size, int seed, bool solid);
 
@@ -108,6 +111,7 @@ private:
     // —— 每帧动态特效 ——
     void emitRipples(std::vector<RenderObject>& transparent, float time) const;
     void emitSpores(std::vector<RenderObject>& transparent, float time) const;
+    void emitToxicBubbles(std::vector<RenderObject>& transparent, float time) const;
 
     std::vector<Piece> mPieces;
     std::vector<Aabb> mSolids;

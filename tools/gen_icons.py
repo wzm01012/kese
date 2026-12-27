@@ -19,7 +19,7 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEAPONS = [
     # (输出名, obj 文件, 基准色, 偏航角度（度，模型绕 Y 轴）)
-    # V1.10.37：7 把枪/刀换成 Quaternius「Ultimate Gun Pack」（CC0），
+    # V1.10.38：7 把枪/刀换成 Quaternius「Ultimate Gun Pack」（CC0），
     # 源模型枪口 +X，经 tools/prep_weapon_models.py 转到本地 -Z（yawDeg = 180 不变）。
     ("rifle", "rifle_ar1.obj", (0.42, 0.44, 0.47), 180.0),
     ("pistol", "pistol_p4.obj", (0.46, 0.47, 0.50), 180.0),

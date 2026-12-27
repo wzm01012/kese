@@ -11,7 +11,7 @@
 namespace kese {
 namespace {
 
-// V1.10.37：7 把武器换成 Quaternius「Ultimate Gun Pack」（CC0）的模型，比旧的 byzmod3d 低模
+// V1.10.38：7 把武器换成 Quaternius「Ultimate Gun Pack」（CC0）的模型，比旧的 byzmod3d 低模
 // 多出枪托 / 提把 / 弹匣 / 导轨 / 瞄准镜等结构（7 个模型合计 4182 面，旧包 2682 面）。只换资产与朝向适配，
 // 握持 / 悬浮 / 枪口挂点逻辑未动：源模型枪口 +X，经 tools/prep_weapon_models.py 绕 Y +90° 转到 -Z，
 // 因此 yawDeg 仍是 180（与旧包同一约定）。无人机沿用仓库自制模型。
@@ -65,10 +65,38 @@ const EnemyAssetDef kBossAssets[4] = {
     {"boss_axe", "boss_axe.obj", "boss_axe_texture.png", 2.16f, 180.0f},             // 第四关：巨骨战锤（V1.10.36 修正朝向）
 };
 
+// 第一关四类小怪独立外观：按玩家四张参考图制作的原创程序化低模，其他三关继续用原资产。
+// 保持原类型身高档位和本地正面 +Z → yaw 180°，命中胶囊 / 朝向 / 死亡特效均沿用现有逻辑。
+const EnemyAssetDef kCityEnemyAssets[4] = {
+    {"city_grunt", "city_grunt.obj", "city_grunt_palette.png", 2.05f, 180.0f},
+    {"city_shooter", "city_shooter.obj", "city_shooter_palette.png", 2.80f, 180.0f},
+    {"city_bomber", "city_bomber.obj", "city_bomber_palette.png", 1.65f, 180.0f},
+    {"city_shield", "city_shield.obj", "city_shield_palette.png", 2.03f, 180.0f},
+};
+
+// 第三关四类小怪独立外观：砂岩双角沙兽 / 沙涡魔躯 / 琥珀自爆沙兽 / 金紫遮蔽者。
+// 仅替换 Courtyard 的普通怪模型；原身高、朝向、命中胶囊、AI 与其他关卡资产保持不变。
+const EnemyAssetDef kCourtyardEnemyAssets[4] = {
+    {"court_grunt", "court_grunt.obj", "court_grunt_palette.png", 2.05f, 180.0f},
+    {"court_shooter", "court_shooter.obj", "court_shooter_palette.png", 2.80f, 180.0f},
+    {"court_bomber", "court_bomber.obj", "court_bomber_palette.png", 1.65f, 180.0f},
+    {"court_shield", "court_shield.obj", "court_shield_palette.png", 2.03f, 180.0f},
+};
+
+// 第四关四类小怪独立外观：苔骨掠行者 / 雾沼织魂者 / 荧光自爆骷髅 / 腐沼根碑卫。
+// 仅替换 Marsh 的普通怪模型；精英、Boss、AI、碰撞和其余关卡均沿用原配置。
+const EnemyAssetDef kMarshEnemyAssets[4] = {
+    {"marsh_grunt", "marsh_grunt.obj", "marsh_grunt_palette.png", 2.05f, 180.0f},
+    {"marsh_shooter", "marsh_shooter.obj", "marsh_shooter_palette.png", 2.80f, 180.0f},
+    {"marsh_bomber", "marsh_bomber.obj", "marsh_bomber_palette.png", 1.65f, 180.0f},
+    {"marsh_shield", "marsh_shield.obj", "marsh_shield_palette.png", 2.03f, 180.0f},
+};
+
 bool inEnemyRange(int typeIndex) { return typeIndex >= 0 && typeIndex < 6; }
 
-// 资产槽 0–10：0–5 六类本体，6 精英 Mech 变体，7–10 首领四关变体
-bool inEnemyArtRange(int index) { return index >= 0 && index < 11; }
+// 资产槽 0–22：0–5 六类本体，6 精英 Mech 变体，7–10 首领四关变体，
+// 11–14 第一关小怪变体，15–18 第三关小怪变体，19–22 第四关小怪变体
+bool inEnemyArtRange(int index) { return index >= 0 && index < 23; }
 
 bool mechTheme(LevelTheme theme) { return theme == LevelTheme::City || theme == LevelTheme::Lab; }
 
@@ -92,10 +120,13 @@ const EnemyAssetDef& enemyAssetDef(int typeIndex) {
 
 int enemyAssetCount() { return 6; }
 
-int enemyArtCount() { return 11; }
+int enemyArtCount() { return 23; }
 
 int enemyArtIndex(int typeIndex, LevelTheme theme) {
     if (!inEnemyRange(typeIndex)) return 0;
+    if (theme == LevelTheme::City && typeIndex <= static_cast<int>(EnemyType::Shield)) return 11 + typeIndex;
+    if (theme == LevelTheme::Courtyard && typeIndex <= static_cast<int>(EnemyType::Shield)) return 15 + typeIndex;
+    if (theme == LevelTheme::Marsh && typeIndex <= static_cast<int>(EnemyType::Shield)) return 19 + typeIndex;
     if (typeIndex == static_cast<int>(EnemyType::Elite) && mechTheme(theme)) return 6;
     if (typeIndex == static_cast<int>(EnemyType::Boss)) return 7 + bossThemeSlot(theme);
     return typeIndex;
@@ -103,6 +134,9 @@ int enemyArtIndex(int typeIndex, LevelTheme theme) {
 
 const EnemyAssetDef& enemyAssetDefFor(int typeIndex, LevelTheme theme) {
     const int art = enemyArtIndex(typeIndex, theme);
+    if (art >= 19) return kMarshEnemyAssets[art - 19];
+    if (art >= 15) return kCourtyardEnemyAssets[art - 15];
+    if (art >= 11) return kCityEnemyAssets[art - 11];
     if (art == 6) return kEliteMechAsset;
     if (art >= 7) return kBossAssets[art - 7];
     return enemyAssetDef(art);
@@ -129,8 +163,8 @@ bool AssetLibrary::load(const std::string& assetRoot) {
     mWeaponIcons.assign(kWeaponCount, ImageData{});
     mModels.clear();
     mModels.resize(kWeaponCount);
-    mEnemyModels.assign(11, ModelData{});
-    mEnemyPalettes.assign(11, ImageData{});
+    mEnemyModels.assign(23, ModelData{});
+    mEnemyPalettes.assign(23, ImageData{});
     mEnemyModelCount = 0;
 
     // —— 8 把武器模型 ——
@@ -152,9 +186,15 @@ bool AssetLibrary::load(const std::string& assetRoot) {
 
     // —— 6 类敌人模型（V1.10.13，第三方 CC0；V1.10.14 起连贴图一起加载）——
     // V1.10.22：第 7 槽是精英的第二套本体（第一/二关 Mech），与六类走同一条加载路径
-    // V1.10.23：7–10 槽是首领四关变体（一关 Mech 复用精英那两只文件，档位不同）
+    // V1.10.23：7–10 槽是首领四关变体；11–14 槽是第一关四类小怪独立外观
+    // 15–18 槽是第三关四类小怪独立外观；19–22 槽是第四关四类小怪独立外观。
     for (int i = 0; i < enemyArtCount(); ++i) {
-        const EnemyAssetDef& art = (i < 6) ? enemyAssetDef(i) : (i == 6 ? kEliteMechAsset : kBossAssets[i - 7]);
+        const EnemyAssetDef& art = (i < 6) ? enemyAssetDef(i)
+                                   : (i == 6) ? kEliteMechAsset
+                                   : (i < 11) ? kBossAssets[i - 7]
+                                   : (i < 15) ? kCityEnemyAssets[i - 11]
+                                   : (i < 19) ? kCourtyardEnemyAssets[i - 15]
+                                              : kMarshEnemyAssets[i - 19];
         const std::string path = assetRoot + "/assets/enemies/" + art.model;
         std::string err;
         ModelData model;
