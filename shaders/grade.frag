@@ -1,15 +1,20 @@
 #version 450 core
-// 后处理末段：色阶（对比度/饱和/轻微提亮）+ 暗角，然后交给 ImGui 上屏
+// 后处理末段：色阶（对比度/饱和/轻微提亮）+ 暗角 + V1.10.39 bloom 叠加，然后交给 ImGui 上屏
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
 
 uniform sampler2D uSource;
+uniform sampler2D uBloom;
+uniform float uBloomStrength;
 uniform float uSaturation;
 uniform float uContrast;
 uniform float uVignette;
 
 void main() {
     vec3 c = texture(uSource, vUv).rgb;
+    if (uBloomStrength > 0.0) {
+        c += texture(uBloom, vUv).rgb * uBloomStrength;
+    }
 
     c = (c - 0.5) * uContrast + 0.5;
     float l = dot(c, vec3(0.299, 0.587, 0.114));

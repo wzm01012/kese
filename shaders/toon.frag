@@ -7,6 +7,7 @@ in vec2 vUv;
 in float vViewDepth;
 
 #include "common.glsl"
+#include "pbr.glsl"
 
 layout(location = 0) out vec4 oColor;   // 颜色
 layout(location = 1) out vec4 oNormal;  // 视空间法线
@@ -14,18 +15,39 @@ layout(location = 2) out vec4 oDepth;   // 线性深度（视空间 z）
 
 uniform sampler2D uShadowMap;
 uniform sampler2D uAlbedo;   // 反照率贴图：无贴图时绑定 1x1 白图，平色路径结果不变
+uniform sampler2D uNormalMap;
+uniform sampler2D uSpecMap;
+uniform sampler2D uEmissiveMap;
 
 void main() {
     vec3 n = normalize(vNormalWorld);
     vec3 l = normalize(-uLightDir.xyz);
     vec3 v = normalize(uCameraPos.xyz - vWorldPos);
 
-    float lambert = halfLambert(n, l);
-    float band = toonStep3(lambert);                 // 0.45 / 0.75 / 1.0
+    vec3 base = uBaseColor.rgb * texture(uAlbedo, vUv).rgb;
     float shadow = sampleShadow(uShadowMap, vWorldPos, n);
 
-    vec3 base = uBaseColor.rgb * texture(uAlbedo, vUv).rgb;
-    vec3 ambient = hemisphereAmbient(n);   // 半球环境光，保证暗部不塌成全黑
+    // V1.10.39：武器贴图 PBR（卡通模式下同样生效，避免切到 Toon 后武器变回平色）
+    if (uMatParams2.x > 0.5) {
+        vec3 nrmTex = texture(uNormalMap, vUv).rgb * 2.0 - 1.0;
+        nrmTex.xy *= uMatParams2.w;
+        vec3 np = normalize(buildTbn(n, vWorldPos, vUv) * nrmTex);
+        vec4 sp = texture(uSpecMap, vUv);
+        float rough = clamp(sp.r * uMatParams2.y, 0.04, 1.0);
+        float metal = clamp(sp.g * uMatParams2.z, 0.0, 1.0);
+        vec3 lit = pbrAmbient(base, np, v, rough, metal);
+        lit += pbrDirect(base, np, v, l, rough, metal, shadow);
+        lit += texture(uEmissiveMap, vUv).rgb * max(uMatParams.x, 0.0) * 1.6;
+        lit = applyFog(lit, vViewDepth);
+        oColor = vec4(lit, 1.0);
+        oNormal = vec4(normalize(vNormalView), 1.0);
+        oDepth = vec4(vViewDepth, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    float lambert = halfLambert(n, l);
+    float band = toonStep3(lambert);                 // 0.45 / 0.75 / 1.0
+    vec3 ambient = hemisphereAmbient(n);
     vec3 lit = base * (ambient + band * uLightColor.rgb * uLightDir.w * mix(0.42, 1.0, shadow));
 
     // 高光单独阶化：只要越过阈值就给一整阶，不做平滑

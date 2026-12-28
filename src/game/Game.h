@@ -655,6 +655,7 @@ private:
     void damagePlayer(float amount);
     void onEnemyKilled(Enemy& enemy);
     void spawnDeathFx(const Enemy& enemy);
+    void spawnHitSpark(const glm::vec3& pos, const glm::vec3& normal, bool onEnemy);   // V1.10.39
     void emitEmergeStep(const Enemy& enemy);
     void resolveAttack(Enemy& enemy);
     void trimCorpses();

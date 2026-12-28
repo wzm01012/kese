@@ -17,6 +17,9 @@ namespace {
 constexpr GLuint kCameraBinding = 0;
 constexpr GLuint kMaterialBinding = 1;
 constexpr GLuint kAlbedoBinding = 3;   // 0=阴影图 / 1,2=描边输入，贴图放 3 号单元避免互相覆盖
+constexpr GLuint kNormalBinding = 4;   // V1.10.39：武器法线 / 高光 / 自发光
+constexpr GLuint kSpecBinding = 5;
+constexpr GLuint kEmissiveBinding = 6;
 } // namespace
 
 bool Pipeline::init(const std::string& shaderDir) {
@@ -29,6 +32,9 @@ bool Pipeline::init(const std::string& shaderDir) {
     if (!mFxaa.loadFromFiles(dir + "fullscreen.vert", dir + "fxaa.frag")) return false;
     if (!mGrade.loadFromFiles(dir + "fullscreen.vert", dir + "grade.frag")) return false;
     if (!mPresent.loadFromFiles(dir + "fullscreen.vert", dir + "present.frag")) return false;
+    if (!mBloomBright.loadFromFiles(dir + "fullscreen.vert", dir + "bloom_bright.frag")) return false;
+    if (!mBloomBlur.loadFromFiles(dir + "fullscreen.vert", dir + "bloom_blur.frag")) return false;
+    if (!mSky.loadFromFiles(dir + "fullscreen.vert", dir + "sky.frag")) return false;
 
     glGenBuffers(1, &mCameraUbo);
     glBindBuffer(GL_UNIFORM_BUFFER, mCameraUbo);
@@ -48,13 +54,31 @@ bool Pipeline::init(const std::string& shaderDir) {
         logError("默认白贴图创建失败");
         return false;
     }
+    // V1.10.39：PBR 缺省贴图（平法线 / 中性高光 / 黑自发光），保证旧物件结果不变
+    {
+        ImageData img;
+        img.width = img.height = 1;
+        img.channels = 4;
+        img.pixels = {128, 128, 255, 255};
+        if (!mFlatNormal.createFromImage(img)) return false;
+        img.pixels = {255, 0, 255, 255};
+        if (!mNeutralSpec.createFromImage(img)) return false;
+        img.pixels = {0, 0, 0, 255};
+        if (!mBlack.createFromImage(img)) return false;
+    }
 
     mToon.use();
     mToon.setInt("uShadowMap", 0);
     mToon.setInt("uAlbedo", kAlbedoBinding);
+    mToon.setInt("uNormalMap", kNormalBinding);
+    mToon.setInt("uSpecMap", kSpecBinding);
+    mToon.setInt("uEmissiveMap", kEmissiveBinding);
     mFlat.use();
     mFlat.setInt("uShadowMap", 0);
     mFlat.setInt("uAlbedo", kAlbedoBinding);
+    mFlat.setInt("uNormalMap", kNormalBinding);
+    mFlat.setInt("uSpecMap", kSpecBinding);
+    mFlat.setInt("uEmissiveMap", kEmissiveBinding);
     mTransparent.use();
     mTransparent.setInt("uAlbedo", kAlbedoBinding);
 
@@ -69,6 +93,14 @@ bool Pipeline::init(const std::string& shaderDir) {
 
     mGrade.use();
     mGrade.setInt("uSource", 0);
+    mGrade.setInt("uBloom", 1);
+
+    mBloomBright.use();
+    mBloomBright.setInt("uSource", 0);
+    mBloomBlur.use();
+    mBloomBlur.setInt("uSource", 0);
+    mSky.use();
+    mSky.setInt("uSource", 0);
 
     mPresent.use();
     mPresent.setInt("uSource", 0);
@@ -85,8 +117,14 @@ void Pipeline::shutdown() {
     mFxaa.destroy();
     mGrade.destroy();
     mPresent.destroy();
+    mBloomBright.destroy();
+    mBloomBlur.destroy();
+    mSky.destroy();
     mShadow.destroy();
     mWhite.destroy();
+    mFlatNormal.destroy();
+    mNeutralSpec.destroy();
+    mBlack.destroy();
     mTargets.destroy();
     if (mCameraUbo) glDeleteBuffers(1, &mCameraUbo);
     if (mMaterialUbo) glDeleteBuffers(1, &mMaterialUbo);
@@ -106,6 +144,7 @@ void Pipeline::uploadMaterial(const RenderObject& obj) {
     mb.normalMat = glm::inverseTranspose(obj.model);
     mb.baseColor = obj.color;
     mb.matParams = glm::vec4(obj.emissive, obj.alpha, 0.0f, obj.specular);
+    mb.matParams2 = glm::vec4(obj.pbr ? 1.0f : 0.0f, obj.roughness, obj.metallic, obj.normalStrength);
     glBindBuffer(GL_UNIFORM_BUFFER, mMaterialUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(MaterialBlock), &mb);
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
@@ -117,10 +156,22 @@ void Pipeline::drawObjects(const std::vector<RenderObject>& objects) {
         uploadMaterial(obj);
         glActiveTexture(GL_TEXTURE0 + kAlbedoBinding);
         glBindTexture(GL_TEXTURE_2D, (obj.albedo && obj.albedo->valid()) ? obj.albedo->id() : mWhite.id());
+        if (obj.pbr) {
+            glActiveTexture(GL_TEXTURE0 + kNormalBinding);
+            glBindTexture(GL_TEXTURE_2D, (obj.normalMap && obj.normalMap->valid()) ? obj.normalMap->id()
+                                                                                 : mFlatNormal.id());
+            glActiveTexture(GL_TEXTURE0 + kSpecBinding);
+            glBindTexture(GL_TEXTURE_2D, (obj.specMap && obj.specMap->valid()) ? obj.specMap->id()
+                                                                              : mNeutralSpec.id());
+            glActiveTexture(GL_TEXTURE0 + kEmissiveBinding);
+            glBindTexture(GL_TEXTURE_2D, (obj.emissiveMap && obj.emissiveMap->valid()) ? obj.emissiveMap->id()
+                                                                                      : mBlack.id());
+        }
         obj.mesh->draw();
         ++mDrawCalls;
         mTriangles += obj.mesh->indexCount() / 3;
     }
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void Pipeline::drawViewmodel(const SceneView& scene, Shader& surface, const GameParams& params) {
@@ -138,10 +189,13 @@ void Pipeline::drawViewmodel(const SceneView& scene, Shader& surface, const Game
     surface.setVec3("uAmbientGround", scene.ambientGround);
     surface.setVec3("uFogColor", scene.fogColor);
     surface.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
+    surface.setFloat("uShadowSoft", params.softShadows ? 1.0f : 0.0f);
+    surface.setFloat("uForceLit", 1.0f);   // V1.10.39：手持武器不采样阴影，避免贴墙时整枪发黑
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mShadow.texture());
     glActiveTexture(GL_TEXTURE0);
     drawObjects(scene.viewmodel);
+    surface.setFloat("uForceLit", 0.0f);
     checkGl("手持武器");
 }
 
@@ -262,12 +316,37 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     // 只有深度附件（无模板）：用 GL_DEPTH 清，避免严格驱动对 DEPTH_STENCIL 报错
     glClearBufferfv(GL_DEPTH, 0, clearDepthBuffer);
 
+    // —— 0.5 V1.10.39：程序化天空（只写颜色附件，不碰法线/深度）——
+    if (scene.skyGradient) {
+        glDrawBuffers(1, mrtBuffers);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        mSky.use();
+        mSky.setMat4("uInvViewProj", glm::inverse(cb.viewProj));
+        mSky.setVec3("uCameraPos", cam.position);
+        mSky.setVec3("uSkyTop", scene.skyTop);
+        mSky.setVec3("uSkyHorizon", scene.skyHorizon);
+        mSky.setVec3("uSunDir", glm::normalize(scene.lightDir));
+        mSky.setVec3("uSunColor", scene.sunColor);
+        drawFullscreen();
+        checkGl("天空");
+        glDrawBuffers(3, mrtBuffers);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+    }
+
     Shader& surface = params.toonShading ? mToon : mFlat;
     surface.use();
     surface.setVec3("uAmbientSky", scene.ambientSky);
     surface.setVec3("uAmbientGround", scene.ambientGround);
     surface.setVec3("uFogColor", scene.fogColor);
     surface.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
+    surface.setFloat("uShadowSoft", params.softShadows ? 1.0f : 0.0f);
+    surface.setFloat("uForceLit", 0.0f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mShadow.texture());
     drawObjects(scene.opaque);
@@ -342,17 +421,59 @@ void Pipeline::render(const SceneView& scene, int width, int height, const GameP
     mFxaa.setVec2("uTexelSize", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
     drawFullscreen();
     checkGl("FXAA");
+    tPass = FrameProfiler::Clock::now();
 
-    // —— 5. 色阶 + 暗角（flat 调试模式跳过，保持纯色对照）——
-    if (params.toonShading) {
+    // —— 4.5 V1.10.39：bloom（半分辨率亮部提取 + 可分离高斯）——
+    // 只对枪口火光 / 能量条 / 粒子等亮部生效；关掉即完全跳过，输出与 V1.10.38 一致
+    if (params.bloom) {
+        const int bw = mTargets.bloomWidth();
+        const int bh = mTargets.bloomHeight();
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glBindFramebuffer(GL_FRAMEBUFFER, mTargets.bloomFboA);
+        glViewport(0, 0, bw, bh);
+        mBloomBright.use();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, mTargets.fxaaTex);
+        mBloomBright.setVec2("uTexel", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
+        mBloomBright.setFloat("uThreshold", 0.84f);
+        drawFullscreen();
+
+        mBloomBlur.use();
+        glBindFramebuffer(GL_FRAMEBUFFER, mTargets.bloomFboB);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, mTargets.bloomTexA);
+        mBloomBlur.setVec2("uDir", glm::vec2(1.0f / static_cast<float>(bw), 0.0f));
+        drawFullscreen();
+
+        glBindFramebuffer(GL_FRAMEBUFFER, mTargets.bloomFboA);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, mTargets.bloomTexB);
+        mBloomBlur.setVec2("uDir", glm::vec2(0.0f, 1.0f / static_cast<float>(bh)));
+        drawFullscreen();
+        checkGl("bloom");
+    }
+    frameProfiler().add("pass:bloom", FrameProfiler::elapsedMs(tPass));
+    tPass = FrameProfiler::Clock::now();
+
+    // —— 5. 色阶 + 暗角（flat 调试模式跳过调色，仅在 bloom 开启时做一次叠加拷贝）——
+    if (params.toonShading || params.bloom) {
         glBindFramebuffer(GL_FRAMEBUFFER, mTargets.gradeFbo);
         glViewport(0, 0, width, height);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
         mGrade.use();
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, mTargets.fxaaTex);
-        mGrade.setFloat("uSaturation", params.saturation);
-        mGrade.setFloat("uContrast", params.contrast);
-        mGrade.setFloat("uVignette", params.vignette);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, params.bloom ? mTargets.bloomTexA : 0);
+        glActiveTexture(GL_TEXTURE0);
+        mGrade.setFloat("uSaturation", params.toonShading ? params.saturation : 1.0f);
+        mGrade.setFloat("uContrast", params.toonShading ? params.contrast : 1.0f);
+        mGrade.setFloat("uVignette", params.toonShading ? params.vignette : 0.0f);
+        mGrade.setFloat("uBloomStrength", params.bloom ? 0.42f : 0.0f);
         drawFullscreen();
         mFinalFbo = mTargets.gradeFbo;
         mFinalTex = mTargets.gradeTex;
@@ -403,6 +524,7 @@ void Pipeline::renderSafe(const SceneView& scene, int width, int height, const G
     mToon.setVec3("uAmbientGround", scene.ambientGround);
     mToon.setVec3("uFogColor", scene.fogColor);
     mToon.setVec4("uFogParams", glm::vec4(scene.fogDensity, scene.fogStart, 0.0f, 0.0f));
+    mToon.setFloat("uShadowSoft", 0.0f);   // 兼容渲染无阴影
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);   // uCamParams.w = 0 → 着色器不采样阴影图
     drawObjects(scene.opaque);

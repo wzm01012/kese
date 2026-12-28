@@ -4450,6 +4450,91 @@ void testWeaponAssets() {
           lib.gpuReady() ? "否" : "是");
 }
 
+// 71b. V1.10.39：8 把武器换成带 PBR 贴图的高模——图集四通道齐备、UV 落在图集格内、面数达标
+void testWeaponAtlas() {
+    AssetLibrary lib;
+    const bool loaded = lib.load(assetRootForTest());
+
+    bool sizeOk = true;
+    bool albedoVar = true;
+    bool specVar = true;
+    bool normalVar = true;
+    bool emissiveOk = false;
+    int emissivePixels = 0;
+    for (int i = 0; i < 4; ++i) {
+        const ImageData* img = lib.weaponAtlasImage(i);
+        if (!img || img->width != 1024 || img->height != 1024) {
+            sizeOk = false;
+            continue;
+        }
+        int mn[3] = {255, 255, 255};
+        int mx[3] = {0, 0, 0};
+        int nonzero = 0;
+        for (int y = 0; y < img->height; y += 8) {
+            for (int x = 0; x < img->width; x += 8) {
+                const size_t k = (static_cast<size_t>(y) * static_cast<size_t>(img->width) + static_cast<size_t>(x)) * 4u;
+                for (int c = 0; c < 3; ++c) {
+                    mn[c] = std::min(mn[c], static_cast<int>(img->pixels[k + c]));
+                    mx[c] = std::max(mx[c], static_cast<int>(img->pixels[k + c]));
+                }
+                if (img->pixels[k] + img->pixels[k + 1] + img->pixels[k + 2] > 24) ++nonzero;
+            }
+        }
+        const bool varied = (mx[0] - mn[0] > 20) || (mx[1] - mn[1] > 20) || (mx[2] - mn[2] > 20);
+        if (i == 0) albedoVar = varied;
+        if (i == 1) normalVar = varied;
+        if (i == 2) {
+            specVar = varied && mx[1] > 140;   // 金属度通道确实有高值
+        }
+        if (i == 3) {
+            emissivePixels = nonzero;
+            emissiveOk = nonzero > 100;        // 能量条/自发光区确实有像素
+        }
+    }
+
+    // 每把武器的 UV 必须落在图集格内，并覆盖多个材质格（纯色 = 没贴图）
+    bool uvOk = true;
+    int minTris = 1 << 30;
+    int totalTris = 0;
+    int minCells = 99;
+    for (int w = 0; w < weaponAssetCount(); ++w) {
+        const ModelData* m = lib.weaponModel(w);
+        if (!m) {
+            uvOk = false;
+            continue;
+        }
+        totalTris += m->triangleCount;
+        minTris = std::min(minTris, m->triangleCount);
+        bool cells[16] = {false};
+        int used = 0;
+        for (const ModelMeshData& mesh : m->meshes) {
+            for (const ModelVertex& v : mesh.vertices) {
+                if (v.uv.x < 0.0f || v.uv.x > 1.0f || v.uv.y < 0.0f || v.uv.y > 1.0f) {
+                    uvOk = false;
+                    continue;
+                }
+                int cx = std::min(3, static_cast<int>(v.uv.x * 4.0f));
+                int cy = std::min(3, static_cast<int>(v.uv.y * 4.0f));
+                const int cell = cy * 4 + cx;
+                if (!cells[cell]) {
+                    cells[cell] = true;
+                    ++used;
+                }
+            }
+        }
+        minCells = std::min(minCells, used);
+    }
+
+    const bool ok = loaded && lib.weaponAtlasReady() && sizeOk && albedoVar && normalVar && specVar && emissiveOk &&
+                    uvOk && minTris >= 300 && minCells >= 4 && !lib.gpuReady();
+    check("武器 PBR 图集：四通道 + UV 分格", ok,
+          "图集 %s（1024×1024=%s，albedo 有变化=%s，normal 有变化=%s，spec 金属通道=%s，emissive 像素 %d），"
+          "UV 全在图集内=%s，每把至少覆盖 %d 个材质格，最少 %d 三角形 / 合计 %d",
+          lib.weaponAtlasReady() ? "4/4" : "缺失", sizeOk ? "是" : "否", albedoVar ? "是" : "否",
+          normalVar ? "是" : "否", specVar ? "是" : "否", emissivePixels, uvOk ? "是" : "否", minCells,
+          minTris < (1 << 30) ? minTris : 0, totalTris);
+}
+
 // V1.10.23：第一关四个出怪点必须在开阔处——逐点核对净空 / 不被推开 / 刷怪不卡几何
 void testCitySpawnClearance() {
     Fixture f;
@@ -5951,6 +6036,7 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testEnemyModels();
     testEnemyModelRender();
     testWeaponAssets();
+    testWeaponAtlas();
     testEnemyAssets();
     testCityEnemyVariants();
     testCourtyardEnemyVariants();

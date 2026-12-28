@@ -12,7 +12,7 @@ void printUsage() {
     std::printf(
         "kese V1（默认无参数直接进入正式循环：启动先选关（街区十字路口 / 废弃实验区 / 阳光庭院 / 雾沼湿地），"
         "一关 10 波 / 波次倒计时与掉落，阵亡或通关结束）\n"
-        "  --verify              只跑逻辑层验收自检（不开窗口，107 项）\n"
+        "  --verify              只跑逻辑层验收自检（不开窗口，129 项）\n"
         "  --stability <秒>      自动交战稳定性测试（含内存采样）\n"
         "  --shot <目录>         导出 3/5/10m × flat/toon 的 1080p 固定机位对比图\n"
         "  --shot-map <目录>     导出第一关街区的俯瞰 / 街道实景 / 转角店铺跑图截图\n"
@@ -26,12 +26,14 @@ void printUsage() {
         "  --shot-volley <目录>  导出精英 / Boss 弹幕可见性截图，并做像素差分自检\n"
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
         "  --shot-fire <目录>    导出开火瞬间截图并断言准心区无白色方块（含 UI，窗口=截图分辨率）\n"
+        "  --shot-weapons <目录> 导出 8 把武器第一人称特写 + 6 槽满配悬浮陈列（含 UI）\n"
         "  --shot-poison <目录> 导出第四关毒沼中毒视角 + 浅溪安全对照（含 UI）\n"
         "  --shot-impact <目录> 导出六类怪死亡粒子 + 四关 Boss 中心出土（含 UI）\n"
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"
         "  --width/--height      窗口尺寸（默认 1280x720）\n"
         "  --panel               启动时打开参数面板\n"
         "  --safe                兼容渲染：跳过 MRT/描边/FXAA/色阶，直接画到窗口（黑屏时用）\n"
+        "  --lowfx               画质降级：关软阴影 / bloom / 环境浮尘（软渲染卡顿时用）\n"
         "  --gl-info             只导出显卡/OpenGL 信息到 kese_v0.log 后退出\n");
 }
 
@@ -44,6 +46,7 @@ int main(int argc, char** argv) {
     bool volleyShotMode = false;
     bool shopShotMode = false;
     bool fireShotMode = false;
+    bool weaponShotMode = false;
     bool poisonShotMode = false;
     bool impactShotMode = false;
     bool enemyShotMode = false;
@@ -56,6 +59,7 @@ int main(int argc, char** argv) {
     bool panelOpen = false;
     bool noShadows = false;
     bool safeRender = false;
+    bool lowFx = false;   // V1.10.39：关闭软阴影 / bloom / 环境浮尘，回到 V1.10.38 观感（软渲染卡顿时用）
     bool glInfo = false;
     std::string shotDir = "screenshots";
     float stabilitySeconds = 0.0f;
@@ -82,6 +86,9 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-fire" && i + 1 < argc) {
             fireShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-weapons" && i + 1 < argc) {
+            weaponShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-poison" && i + 1 < argc) {
             poisonShotMode = true;
@@ -133,6 +140,8 @@ int main(int argc, char** argv) {
             noShadows = true;
         } else if (arg == "--safe") {
             safeRender = true;
+        } else if (arg == "--lowfx") {
+            lowFx = true;
         } else if (arg == "--gl-info") {
             glInfo = true;
         } else if (arg == "--help" || arg == "-h") {
@@ -147,13 +156,18 @@ int main(int argc, char** argv) {
 
     kese::App app;
     app.params().safeRender = safeRender;
+    if (lowFx) {
+        app.params().softShadows = false;
+        app.params().bloom = false;
+        app.params().ambientFx = false;
+    }
     app.setGlInfoOnly(glInfo);
 
-    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || poisonShotMode || impactShotMode || enemyShotMode ||
+    if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || weaponShotMode || poisonShotMode || impactShotMode || enemyShotMode ||
         candShotMode || eliteShotMode || bossShotMode || corpseShotMode || atmosphereShotMode || floorShotMode) {
         // 商店 / 开火 / 街区跑图 / 精英交付截图要把 UI 合成进图，窗口必须等于截图分辨率
         const bool needsWindowMatch =
-            shopShotMode || fireShotMode || poisonShotMode || impactShotMode || mapShotMode || eliteShotMode || bossShotMode || corpseShotMode ||
+            shopShotMode || fireShotMode || weaponShotMode || poisonShotMode || impactShotMode || mapShotMode || eliteShotMode || bossShotMode || corpseShotMode ||
             atmosphereShotMode || floorShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
         const int capH = needsWindowMatch ? shotHeight : 360;
@@ -163,11 +177,14 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (noShadows) app.params().shadows = false;
+        if (lowFx) kese::logInfo("画质降级（--lowfx）：软阴影 / bloom / 环境浮尘已关闭");
         bool ok = true;
         if (shopShotMode) {
             ok = app.exportShopShots(shotDir, shotWidth, shotHeight);
         } else if (fireShotMode) {
             ok = app.exportFireShots(shotDir, shotWidth, shotHeight);
+        } else if (weaponShotMode) {
+            ok = app.exportWeaponShots(shotDir, shotWidth, shotHeight);
         } else if (poisonShotMode) {
             ok = app.exportPoisonShots(shotDir, shotWidth, shotHeight);
         } else if (impactShotMode) {
@@ -210,6 +227,7 @@ int main(int argc, char** argv) {
         kese::logInfo("已按命令行关闭阴影（调试）");
     }
     if (safeRender) kese::logInfo("兼容渲染（--safe）已启用：跳过 MRT/描边/FXAA/色阶");
+    if (lowFx) kese::logInfo("画质降级（--lowfx）：软阴影 / bloom / 环境浮尘已关闭（回到 V1.10.38 观感）");
 
     kese::logInfo("V1.10.22 循环启动完成：精英·守卫者按关卡分模型——第一/二关 Quaternius Mech（机械守卫，CC0，4,008 三角 / 32×32 图集）、第三/四关 Quaternius Giant（巨人，CC0，3,812 三角 / 32×32 图集），两只同走 OBJ + 图集管线、同 4.60 m 档位，本体只混 12% 关卡强调色、主题色由 8 件小装饰承担；命中胶囊按各自包围盒重算，碰撞半径仍 0.84 m（1.80 m 后巷可过）；首领 8.64 m 未动");
 

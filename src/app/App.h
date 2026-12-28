@@ -54,6 +54,8 @@ public:
     bool exportShopShots(const std::string& outDir, int width, int height);
     // V1.10.7：开火瞬间截图（枪口闪光回归验证；窗口必须等于截图分辨率）
     bool exportFireShots(const std::string& outDir, int width, int height);
+    // V1.10.39：8 把武器第一人称特写 + 满槽悬浮陈列（验证贴图/摆位/枪口挂点）
+    bool exportWeaponShots(const std::string& outDir, int width, int height);
     // 毒沼验收：含 UI 的中毒气液视角 + 浅溪安全对照
     bool exportPoisonShots(const std::string& outDir, int width, int height);
     // 六类怪配色死亡粒子 + 四关 Boss 中心出土画面

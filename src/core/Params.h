@@ -184,6 +184,10 @@ struct GameParams {
     glm::vec3 ceilingColor{0.33f, 0.34f, 0.37f};    // 天花板基色（r2/r3 前为 0.30,0.31,0.34）
     bool  shadows         = true;
     bool  outlines        = true;    // 同屏 >12 时自动关（GDD v0.9 §1.6 降级阶梯）
+    // V1.10.39 画质开关（命令行 --lowfx 全部关闭；关闭后回到 V1.10.38 的硬阴影 / 无 bloom / 无环境浮尘）
+    bool  softShadows     = true;    // 3x3 PCF 软阴影
+    bool  bloom           = true;    // 武器能量 / 枪口 / 粒子泛光
+    bool  ambientFx       = true;    // 四关环境浮尘 / 余烬（纯装饰）
     float vignette        = 0.32f;
     float saturation      = 1.06f;
     float contrast        = 1.04f;

@@ -11,20 +11,21 @@
 namespace kese {
 namespace {
 
-// V1.10.38：7 把武器换成 Quaternius「Ultimate Gun Pack」（CC0）的模型，比旧的 byzmod3d 低模
-// 多出枪托 / 提把 / 弹匣 / 导轨 / 瞄准镜等结构（7 个模型合计 4182 面，旧包 2682 面）。只换资产与朝向适配，
-// 握持 / 悬浮 / 枪口挂点逻辑未动：源模型枪口 +X，经 tools/prep_weapon_models.py 绕 Y +90° 转到 -Z，
-// 因此 yawDeg 仍是 180（与旧包同一约定）。无人机沿用仓库自制模型。
+// V1.10.39：8 把武器全部换成仓库自制的高模 + PBR 贴图（CC0 / 公共领域）。
+// 造型由 tools/gen_weapon_models.py 程序化生成（每把 840–2016 三角形，合计 11946 面），
+// 贴图是 tools/gen_weapon_textures.py 生成的 1024² 共享图集（albedo/normal/spec/emissive）。
+// 只换资产：握持 / 悬浮摆位、枪口挂点、弹道与命中逻辑一行未改——枪口仍朝本地 -Z（yawDeg = 180），
+// 无人机沿用 yaw 0、镜头朝 +Z。平色 tint 改为白色：贴图已承载颜色，乘法不再是“调色”。
 const WeaponAssetDef kWeaponAssets[kWeaponCount] = {
-    // id, 模型, 图标, 本地偏航, 手持长度, 平色
-    {"rifle", "rifle_ar1.obj", "rifle.png", 180.0f, 0.58f, {0.46f, 0.48f, 0.52f}},
-    {"pistol", "pistol_p4.obj", "pistol.png", 180.0f, 0.30f, {0.50f, 0.51f, 0.55f}},
-    {"shotgun", "shotgun_s3.obj", "shotgun.png", 180.0f, 0.56f, {0.55f, 0.40f, 0.28f}},
-    {"laser", "laser_sr2.obj", "laser.png", 180.0f, 0.70f, {0.34f, 0.58f, 0.72f}},
-    {"blade", "blade_bayonet.obj", "blade.png", 180.0f, 0.34f, {0.74f, 0.80f, 0.86f}},
-    {"tesla", "tesla_bp2.obj", "tesla.png", 180.0f, 0.54f, {0.44f, 0.44f, 0.68f}},
-    {"grenade", "grenade_so.obj", "grenade.png", 180.0f, 0.52f, {0.40f, 0.48f, 0.36f}},
-    {"drone", "drone.obj", "drone.png", 0.0f, 0.40f, {0.38f, 0.50f, 0.44f}},
+    // id, 模型, 图标, 本地偏航, 手持长度, 平色（贴图路径下作为乘法基色，保持白色）
+    {"rifle", "rifle_hd.obj", "rifle.png", 180.0f, 0.58f, {1.0f, 1.0f, 1.0f}},
+    {"pistol", "pistol_hd.obj", "pistol.png", 180.0f, 0.30f, {1.0f, 1.0f, 1.0f}},
+    {"shotgun", "shotgun_hd.obj", "shotgun.png", 180.0f, 0.56f, {1.0f, 1.0f, 1.0f}},
+    {"laser", "laser_hd.obj", "laser.png", 180.0f, 0.70f, {1.0f, 1.0f, 1.0f}},
+    {"blade", "blade_hd.obj", "blade.png", 180.0f, 0.34f, {1.0f, 1.0f, 1.0f}},
+    {"tesla", "tesla_hd.obj", "tesla.png", 180.0f, 0.54f, {1.0f, 1.0f, 1.0f}},
+    {"grenade", "grenade_hd.obj", "grenade.png", 180.0f, 0.52f, {1.0f, 1.0f, 1.0f}},
+    {"drone", "drone_hd.obj", "drone.png", 0.0f, 0.40f, {1.0f, 1.0f, 1.0f}},
 };
 
 bool inWeaponRange(int weaponId) { return weaponId >= 0 && weaponId < kWeaponCount; }
@@ -236,6 +237,30 @@ bool AssetLibrary::load(const std::string& assetRoot) {
 
     // —— 道具图标（顺序与 passiveItems() 一致）——
     const auto& items = passiveItems();
+    // —— V1.10.39：8 把武器共享的 PBR 图集（albedo / normal / spec / emissive）——
+    mWeaponAtlasImages.assign(4, ImageData{});
+    {
+        static const char* kAtlas[4] = {"weapons_atlas_albedo.png", "weapons_atlas_normal.png",
+                                        "weapons_atlas_spec.png", "weapons_atlas_emissive.png"};
+        int loadedAtlas = 0;
+        for (int i = 0; i < 4; ++i) {
+            std::string err;
+            ImageData img;
+            if (loadImageFile(assetRoot + "/assets/weapons/" + kAtlas[i], img, &err)) {
+                mWeaponAtlasImages[static_cast<size_t>(i)] = std::move(img);
+                ++loadedAtlas;
+            } else {
+                ++mMissing;
+                logWarn("武器图集缺失：%s（%s）", kAtlas[i], err.c_str());
+            }
+        }
+        mWeaponAtlasReady = loadedAtlas == 4;
+        if (mWeaponAtlasReady) {
+            logInfo("武器图集：4/4 张 %dx%d（albedo/normal/spec/emissive）",
+                    mWeaponAtlasImages[0].width, mWeaponAtlasImages[0].height);
+        }
+    }
+
     mItemIcons.assign(items.size(), ImageData{});
     for (size_t i = 0; i < items.size(); ++i) {
         const std::string path = assetRoot + "/assets/icons/items/" + items[i].id + ".png";
@@ -340,6 +365,16 @@ void AssetLibrary::uploadGpu() {
         if (tex->createFromImage(pal, nearest)) mEnemyTextures[static_cast<size_t>(i)] = std::move(tex);
     }
 
+    // V1.10.39：武器图集上传（1024²，带 mipmap；缩小采样不闪）
+    mWeaponAtlasTextures.clear();
+    mWeaponAtlasTextures.resize(4);
+    for (int i = 0; i < 4; ++i) {
+        const ImageData& img = mWeaponAtlasImages[static_cast<size_t>(i)];
+        if (!img.valid()) continue;
+        auto tex = std::make_unique<Texture>();
+        if (tex->createFromImage(img, false, true)) mWeaponAtlasTextures[static_cast<size_t>(i)] = std::move(tex);
+    }
+
     mItemTextures.clear();
     mItemTextures.resize(mItemIcons.size());
     for (size_t i = 0; i < mItemIcons.size(); ++i) {
@@ -356,6 +391,9 @@ void AssetLibrary::uploadGpu() {
         if (tex->createFromImage(mStatIcons[i])) mStatTextures[i] = std::move(tex);
     }
 
+    // 图集 CPU 副本上传后即可释放（运行时只需要 GL 贴图；--verify 走 load() 不经过这里）
+    mWeaponAtlasImages.clear();
+    mWeaponAtlasImages.shrink_to_fit();
     mGpuReady = true;
     logInfo("资产库：GPU 上传完成（模型 %d，敌人模型 %d，敌人贴图 %d，武器图标 %d，道具图标 %d，属性图标 %d）", weaponMeshCount(),
             mEnemyModelCount, static_cast<int>(mEnemyTextures.size()), static_cast<int>(mWeaponTextures.size()), static_cast<int>(mItemTextures.size()),
@@ -387,6 +425,11 @@ void AssetLibrary::shutdown() {
         if (tex) tex->destroy();
     }
     mEnemyTextures.clear();
+    for (auto& tex : mWeaponAtlasTextures) {
+        if (tex) tex->destroy();
+    }
+    mWeaponAtlasTextures.clear();
+    mWeaponAtlasReady = false;
     mGpuReady = false;
 }
 
@@ -468,6 +511,28 @@ const Texture* AssetLibrary::statIcon(int index) const {
     if (!mGpuReady) return nullptr;
     const auto& tex = mStatTextures[static_cast<size_t>(index)];
     return (tex && tex->valid()) ? tex.get() : nullptr;
+}
+
+const ImageData* AssetLibrary::weaponAtlasImage(int index) const {
+    if (index < 0 || index >= static_cast<int>(mWeaponAtlasImages.size())) return nullptr;
+    const ImageData& img = mWeaponAtlasImages[static_cast<size_t>(index)];
+    return img.valid() ? &img : nullptr;
+}
+
+const Texture* AssetLibrary::weaponAtlasAlbedo() const {
+    return mWeaponAtlasReady && mWeaponAtlasTextures.size() == 4 ? mWeaponAtlasTextures[0].get() : nullptr;
+}
+
+const Texture* AssetLibrary::weaponAtlasNormal() const {
+    return mWeaponAtlasReady && mWeaponAtlasTextures.size() == 4 ? mWeaponAtlasTextures[1].get() : nullptr;
+}
+
+const Texture* AssetLibrary::weaponAtlasSpec() const {
+    return mWeaponAtlasReady && mWeaponAtlasTextures.size() == 4 ? mWeaponAtlasTextures[2].get() : nullptr;
+}
+
+const Texture* AssetLibrary::weaponAtlasEmissive() const {
+    return mWeaponAtlasReady && mWeaponAtlasTextures.size() == 4 ? mWeaponAtlasTextures[3].get() : nullptr;
 }
 
 int AssetLibrary::totalTriangles() const {

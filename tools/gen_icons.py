@@ -19,16 +19,16 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEAPONS = [
     # (输出名, obj 文件, 基准色, 偏航角度（度，模型绕 Y 轴）)
-    # V1.10.38：7 把枪/刀换成 Quaternius「Ultimate Gun Pack」（CC0），
-    # 源模型枪口 +X，经 tools/prep_weapon_models.py 转到本地 -Z（yawDeg = 180 不变）。
-    ("rifle", "rifle_ar1.obj", (0.42, 0.44, 0.47), 180.0),
-    ("pistol", "pistol_p4.obj", (0.46, 0.47, 0.50), 180.0),
-    ("shotgun", "shotgun_s3.obj", (0.52, 0.38, 0.26), 180.0),
-    ("laser", "laser_sr2.obj", (0.30, 0.52, 0.66), 180.0),
-    ("blade", "blade_bayonet.obj", (0.70, 0.74, 0.80), 180.0),
-    ("tesla", "tesla_bp2.obj", (0.40, 0.40, 0.62), 180.0),
-    ("grenade", "grenade_so.obj", (0.36, 0.44, 0.32), 180.0),
-    ("drone", "drone.obj", (0.34, 0.46, 0.40), 180.0),
+    # V1.10.39：8 把武器换成仓库自制高模（tools/gen_weapon_models.py），
+    # 图标仍按“基准色 × 光照”软件渲染，尺寸 128×128 不变（自检硬性要求）。
+    ("rifle", "rifle_hd.obj", (0.44, 0.46, 0.49), 180.0),
+    ("pistol", "pistol_hd.obj", (0.48, 0.49, 0.52), 180.0),
+    ("shotgun", "shotgun_hd.obj", (0.55, 0.40, 0.27), 180.0),
+    ("laser", "laser_hd.obj", (0.32, 0.55, 0.68), 180.0),
+    ("blade", "blade_hd.obj", (0.72, 0.76, 0.82), 180.0),
+    ("tesla", "tesla_hd.obj", (0.42, 0.42, 0.64), 180.0),
+    ("grenade", "grenade_hd.obj", (0.38, 0.46, 0.34), 180.0),
+    ("drone", "drone_hd.obj", (0.36, 0.48, 0.42), 180.0),
 ]
 
 

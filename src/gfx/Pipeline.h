@@ -49,6 +49,7 @@ private:
         glm::mat4 normalMat{1.0f};
         glm::vec4 baseColor{1.0f};
         glm::vec4 matParams{0.0f};
+        glm::vec4 matParams2{0.0f};   // x = PBR 开关, yz = 粗糙度/金属度倍率, w = 法线强度
     };
 
     void uploadCameraBlock(const CameraBlock& block);
@@ -64,6 +65,9 @@ private:
     RenderTargets mTargets;
     ShadowMap mShadow;
     Texture mWhite;   // 无贴图物体的默认 1x1 白图（保证旧平色路径逐像素不变）
+    Texture mFlatNormal;   // 默认 1x1 平法线 (0.5,0.5,1)
+    Texture mNeutralSpec;  // 默认 1x1 高光 (R=粗糙 1, G=金属 0)
+    Texture mBlack;        // 默认 1x1 黑（自发光）
     Shader mToon;
     Shader mFlat;
     Shader mTransparent;
@@ -72,6 +76,9 @@ private:
     Shader mFxaa;
     Shader mGrade;
     Shader mPresent;
+    Shader mBloomBright;   // V1.10.39
+    Shader mBloomBlur;
+    Shader mSky;           // V1.10.39：程序化天空
 
     GLuint mCameraUbo = 0;
     GLuint mMaterialUbo = 0;

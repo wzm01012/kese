@@ -162,16 +162,16 @@
 ## 2. 仓库里已有的其它素材（沿用旧记录，本次未改动）
 
 武器 3D 模型 / 武器图标 / 道具图标 / 属性图标 / 第三方代码依赖的完整清单
-（含 OpenGameArt `Low Poly Weapon Pack` by **byzmod3d** 的 CC0 直链、自制无人机 OBJ、
+（含 V1.10.39 的 8 把自制高模与 4 张 1024² PBR 图集、敌人 CC0 模型、
 `stb_image` 的 Public Domain/MIT 双许可等）见 **[assets/LICENSES.md](../assets/LICENSES.md)**。
 
 要点：
 
 | 类别 | 来源 / 作者 | 许可 |
 | --- | --- | --- |
-| 7 个武器 OBJ | OpenGameArt「Low Poly Weapon Pack」/ byzmod3d | CC0 1.0（公共领域，免署名）<https://opengameart.org/content/low-poly-weapon-pack> |
-| 无人机 OBJ | 本仓库 `tools/gen_drone_model.py` 生成 | 本仓库自制，CC0 1.0 |
-| 武器 / 道具 / 属性图标（52 张） | `tools/gen_icons.py` 生成（部分由 CC0 OBJ 投影） | CC0 1.0 |
+| 8 把武器 OBJ | 本仓库 `tools/gen_weapon_models.py` 程序化生成（V1.10.39） | 本仓库自制，CC0 1.0 |
+| 4 张武器 PBR 图集（1024²） | 本仓库 `tools/gen_weapon_textures.py` 程序化生成（V1.10.39） | 本仓库自制，CC0 1.0 |
+| 武器 / 道具 / 属性图标（52 张） | `tools/gen_icons.py` 生成（武器图标由自制 OBJ 投影） | 本仓库自制，CC0 1.0 |
 | UI 中文字体 `assets/fonts/ui_cjk.otf` | 仓库既有字体（OFL） | SIL Open Font License |
 | `third_party/stb/*.h` | nothings/stb | Public Domain / MIT 双许可 |
 | 音效 | `src/core/Audio.cpp` 程序化合成 | 本仓库自制，无外部音频 |

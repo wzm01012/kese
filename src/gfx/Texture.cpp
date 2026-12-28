@@ -26,7 +26,7 @@ bool loadImageFile(const std::string& path, ImageData& out, std::string* error) 
     return out.valid();
 }
 
-bool Texture::createFromImage(const ImageData& image, bool nearest) {
+bool Texture::createFromImage(const ImageData& image, bool nearest, bool mipmap) {
     if (!image.valid()) return false;
     destroy();
     glGenTextures(1, &mId);
@@ -35,8 +35,13 @@ bool Texture::createFromImage(const ImageData& image, bool nearest) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width, image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                  image.pixels.data());
     // 调色板贴图（3–6 px 宽）必须最近邻采样，线性过滤会把相邻色块糊在一起
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                    nearest ? GL_NEAREST : (mipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR));
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+    if (mipmap && !nearest) {
+        // V1.10.39：武器图集缩小采样用 mipmap，否则细纹在远处会闪烁
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);

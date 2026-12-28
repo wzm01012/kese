@@ -823,6 +823,30 @@ void Game::spawnDeathFx(const Enemy& enemy) {
     if (mAudio && heavy) mAudio->play(Sfx::Cannon, enemy.type == EnemyType::Boss ? 0.72f : 0.48f);
 }
 
+// V1.10.39：命中火花——以前只有枪口火光和击杀特效，打中但没打死时几乎没反馈。
+// 纯视觉粒子，不参与伤害；每帧数量由 2400 上限兜底。
+void Game::spawnHitSpark(const glm::vec3& pos, const glm::vec3& normal, bool onEnemy) {
+    const glm::vec3 base = onEnemy ? glm::vec3(1.0f, 0.42f, 0.28f) : glm::vec3(1.0f, 0.84f, 0.46f);
+    const int count = onEnemy ? 5 : 3;
+    for (int i = 0; i < count; ++i) {
+        const float a = randomRange(0.0f, 6.2831853f);
+        const glm::vec3 tangent(std::cos(a), std::sin(a) * 0.7f, std::sin(a));
+        const glm::vec3 dir = glm::normalize(normal * randomRange(0.5f, 1.1f) + tangent * 0.6f);
+        BurstParticle p;
+        p.pos = pos + normal * 0.02f;
+        p.vel = dir * randomRange(1.6f, 4.6f);
+        p.color = glm::mix(base, glm::vec3(1.0f), randomRange(0.0f, 0.45f));
+        p.life = randomRange(0.12f, 0.30f);
+        p.size = randomRange(0.016f, 0.038f);
+        p.gravity = 6.5f;
+        p.drag = 2.6f;
+        p.emissive = 1.35f;
+        p.shape = 2;
+        if (mBurstParticles.size() >= 2400) mBurstParticles.erase(mBurstParticles.begin());
+        mBurstParticles.push_back(p);
+    }
+}
+
 void Game::emitEmergeStep(const Enemy& enemy) {
     const glm::vec3 dustColors[] = {
         {0.48f, 0.50f, 0.52f}, {0.48f, 0.34f, 0.24f},
@@ -1133,6 +1157,25 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
     }
     const bool explosive = (def.kind == WeaponKind::Explosive);
     const int pellets = std::max(def.pellets, 1);
+    // V1.10.39：枪口硝烟（世界空间粒子，只做观感；不参与任何伤害结算）
+    {
+        const glm::vec3 fwd = manual ? mCamera.forward() : tracerDir;
+        for (int i = 0; i < 2; ++i) {
+            BurstParticle p;
+            p.pos = muzzle + fwd * randomRange(0.02f, 0.10f);
+            p.vel = fwd * randomRange(0.55f, 1.30f) +
+                    glm::vec3(randomRange(-0.22f, 0.22f), randomRange(0.25f, 0.75f), randomRange(-0.22f, 0.22f));
+            p.color = glm::vec3(0.58f, 0.56f, 0.54f);
+            p.life = randomRange(0.22f, 0.42f);
+            p.size = randomRange(0.045f, 0.085f);
+            p.gravity = -0.35f;
+            p.drag = 3.6f;
+            p.emissive = 0.04f;
+            p.shape = 1;
+            if (mBurstParticles.size() >= 2400) mBurstParticles.erase(mBurstParticles.begin());
+            mBurstParticles.push_back(p);
+        }
+    }
     // V1.7 散布：基础散布 ÷ 命中率加成 + 连射扩散（bloom），移动中再乘惩罚倍率
     slot.bloom = glm::min(mParams.bloomMaxDeg, slot.bloom + mParams.bloomPerShotDeg);
     const float spread =
@@ -1178,6 +1221,7 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
                 fx.normal = hit.normal;
                 fx.onEnemy = true;
                 mImpacts.push_back(fx);
+                spawnHitSpark(hit.point, hit.normal, true);
 
                 if (pierced >= def.pierce || !hitEnemy.alive) break;
                 const glm::vec3 from = origin + dir * (travel + 0.05f);
@@ -1226,6 +1270,7 @@ void Game::fireHitscanSlot(int slotIndex, WeaponSlot& slot, const WeaponDef& def
             fx.pos = hit.point;
             fx.normal = hit.normal;
             mImpacts.push_back(fx);
+            spawnHitSpark(hit.point, hit.normal, false);
         }
     }
 
@@ -3865,6 +3910,31 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     out.lightColor = mRoom.lightColor();
     out.lightIntensity = mRoom.lightIntensity();
     out.clearColor = mRoom.clearColor();
+    // V1.10.39：室外三关加程序化天空（顶部→地平线渐变 + 主光光晕）；实验室是室内，保持纯色背景。
+    if (mParams.ambientFx) {
+        switch (mRoom.theme()) {
+            case RoomTheme::CityStreet:
+                out.skyGradient = true;
+                out.skyTop = glm::vec3(0.20f, 0.18f, 0.30f);
+                out.skyHorizon = glm::vec3(0.76f, 0.52f, 0.44f);
+                out.sunColor = glm::vec3(1.00f, 0.66f, 0.36f);
+                break;
+            case RoomTheme::CourtyardSun:
+                out.skyGradient = true;
+                out.skyTop = glm::vec3(0.22f, 0.42f, 0.74f);
+                out.skyHorizon = glm::vec3(0.82f, 0.76f, 0.60f);
+                out.sunColor = glm::vec3(1.00f, 0.88f, 0.62f);
+                break;
+            case RoomTheme::MarshWild:
+                out.skyGradient = true;
+                out.skyTop = glm::vec3(0.08f, 0.14f, 0.15f);
+                out.skyHorizon = glm::vec3(0.30f, 0.40f, 0.31f);
+                out.sunColor = glm::vec3(0.72f, 0.86f, 0.62f);
+                break;
+            default:
+                break;
+        }
+    }
 
     // V1.10.29：第一关（街区）黄昏氛围——压暗并偏暖的半球环境光 + 距离薄雾（远处淡、近处轻）。
     // 只动颜色与少量透明件，不加雨 / bloom / 战斗粒子；其它关卡雾密度保持 0，参数回到 GameParams。
@@ -3878,33 +3948,104 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
     } else {
         out.ambientSky = mParams.ambientSky;
         out.ambientGround = mParams.ambientGround;
+        // V1.10.39：其余三关补一层轻雾，拉开纵深（密度远低于城市黄昏；--lowfx 时完全关闭）
+        if (mParams.ambientFx) {
+            switch (mRoom.theme()) {
+                case RoomTheme::LabDark:
+                    out.fogColor = glm::vec3(0.30f, 0.34f, 0.44f);
+                    out.fogDensity = 0.011f;
+                    out.fogStart = 6.0f;
+                    break;
+                case RoomTheme::CourtyardSun:
+                    out.fogColor = glm::vec3(0.76f, 0.68f, 0.52f);
+                    out.fogDensity = 0.0075f;
+                    out.fogStart = 9.0f;
+                    break;
+                case RoomTheme::MarshWild:
+                    out.fogColor = glm::vec3(0.26f, 0.40f, 0.32f);
+                    out.fogDensity = 0.022f;
+                    out.fogStart = 4.0f;
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 
     mRoom.buildRenderObjects(out.opaque, out.transparent, mElapsed, mCamera.position);
 
     // V1.10.29：空气里缓慢飘动的灰尘 / 纸屑（28 颗尘 + 4 片纸屑，围绕镜头轻轻漂浮）。
-    // 量克制：32 个透明小方块，不进阴影、不吃光照，只有轻微位移。
-    if (cityDusk) {
+    // V1.10.39：同样给另外三关补环境浮尘（实验室余烬 / 庭院花粉 / 雾沼萤火），
+    // 全部是“围绕镜头轻轻漂浮”的透明小方块，不进阴影、不参与碰撞，--lowfx 时整段关闭。
+    if (mParams.ambientFx) {
         auto hash01 = [](int i, int salt) {
             const float v = std::sin(static_cast<float>(i) * 12.9898f + static_cast<float>(salt) * 78.233f) * 43758.5453f;
             return v - std::floor(v);
         };
+        int count = cityDustCount();
+        glm::vec4 moteColor(0.88f, 0.81f, 0.68f, 0.38f);
+        glm::vec4 accentColor(0.90f, 0.84f, 0.70f, 0.50f);
+        float size = 0.055f;
+        float accentSize = 0.17f;
+        float emissive = 0.35f;
+        float accentEmissive = 0.55f;
+        float spread = 21.0f;
+        float yBase = 0.35f;
+        float yRange = 3.1f;
+        float riseSpeed = 0.0f;
+        switch (mRoom.theme()) {
+            case RoomTheme::LabDark:
+                count = 28;
+                moteColor = glm::vec4(0.98f, 0.60f, 0.30f, 0.32f);
+                accentColor = glm::vec4(1.0f, 0.72f, 0.38f, 0.42f);
+                size = 0.040f;
+                accentSize = 0.075f;
+                emissive = 0.85f;
+                accentEmissive = 0.75f;
+                riseSpeed = 0.20f;
+                break;
+            case RoomTheme::CourtyardSun:
+                count = 30;
+                moteColor = glm::vec4(1.0f, 0.94f, 0.72f, 0.30f);
+                accentColor = glm::vec4(1.0f, 0.98f, 0.84f, 0.40f);
+                size = 0.045f;
+                accentSize = 0.080f;
+                emissive = 0.45f;
+                accentEmissive = 0.55f;
+                riseSpeed = 0.05f;
+                break;
+            case RoomTheme::MarshWild:
+                count = 34;
+                moteColor = glm::vec4(0.56f, 1.0f, 0.62f, 0.40f);
+                accentColor = glm::vec4(0.72f, 1.0f, 0.78f, 0.52f);
+                size = 0.040f;
+                accentSize = 0.065f;
+                emissive = 1.05f;
+                accentEmissive = 0.9f;
+                riseSpeed = 0.10f;
+                break;
+            default:
+                break;
+        }
+        const int accentCount = (mRoom.theme() == RoomTheme::CityStreet) ? 4 : 5;
         RenderObject mote;
         mote.castShadow = false;
         mote.specular = 0.0f;
-        for (int i = 0; i < cityDustCount(); ++i) {
-            const bool paper = i >= cityDustCount() - 4;   // 最后 4 片是纸屑（更大、更亮）
+        for (int i = 0; i < count; ++i) {
+            const bool accent = i >= count - accentCount;   // 末尾几颗更大更亮（纸屑 / 火种 / 萤火）
             const float phase = hash01(i, 11) * 6.2831853f;
             const float driftX = std::sin(mElapsed * 0.23f + phase) * 0.85f;
             const float driftZ = std::cos(mElapsed * 0.19f + phase * 1.3f) * 0.75f;
-            const float driftY = std::sin(mElapsed * 0.31f + phase * 0.7f) * 0.28f;
-            const glm::vec3 pos{mCamera.position.x + (hash01(i, 3) - 0.5f) * 21.0f + driftX,
-                                0.35f + hash01(i, 5) * 3.1f + driftY,
-                                mCamera.position.z + (hash01(i, 7) - 0.5f) * 21.0f + driftZ};
-            mote.model = boxMatrix(pos, paper ? glm::vec3(0.17f, 0.014f, 0.11f) : glm::vec3(0.055f));
-            mote.color = paper ? glm::vec4(0.90f, 0.84f, 0.70f, 0.50f) : glm::vec4(0.88f, 0.81f, 0.68f, 0.38f);
+            const float driftY = std::sin(mElapsed * 0.31f + phase * 0.7f) * 0.28f +
+                                 std::fmod(mElapsed * riseSpeed + hash01(i, 13), 1.0f) * 0.5f;
+            const glm::vec3 pos{mCamera.position.x + (hash01(i, 3) - 0.5f) * spread + driftX,
+                                yBase + hash01(i, 5) * yRange + driftY,
+                                mCamera.position.z + (hash01(i, 7) - 0.5f) * spread + driftZ};
+            mote.model = boxMatrix(pos, accent ? glm::vec3(accentSize, 0.014f, accentSize * 0.65f)
+                                               : glm::vec3(size));
+            mote.color = accent ? accentColor : moteColor;
             mote.alpha = mote.color.a;
-            mote.emissive = paper ? 0.55f : 0.35f;
+            mote.emissive = accent ? accentEmissive : emissive;
             out.transparent.push_back(mote);
         }
     }
@@ -4324,6 +4465,18 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                            : (def.kind == WeaponKind::Melee ? 0.12f
                                                             : (wid == WeaponId::Tesla ? 0.15f : 0.0f));
             gun.model = pose.transform;
+            // V1.10.39：8 把武器共用一张 1024² PBR 图集（albedo/normal/spec/emissive）。
+            // 只改材质，不动摆位 / 枪口 / 弹道：model 仍来自 viewmodelPoseAt()。
+            if (mAssets && mAssets->weaponAtlasReady()) {
+                gun.albedo = mAssets->weaponAtlasAlbedo();
+                gun.normalMap = mAssets->weaponAtlasNormal();
+                gun.specMap = mAssets->weaponAtlasSpec();
+                gun.emissiveMap = mAssets->weaponAtlasEmissive();
+                gun.pbr = true;
+                gun.roughness = 1.0f;
+                gun.metallic = def.kind == WeaponKind::Melee ? 1.0f : 0.62f;
+                gun.normalStrength = def.kind == WeaponKind::Melee ? 0.55f : 0.85f;
+            }
             out.viewmodel.push_back(gun);
 
             // V1.10.2：近战恢复 V1.9.0 前灰盒的手部块 + 3 道挥砍残影，
@@ -4467,8 +4620,30 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
         }
 
         // 用加载模型时：统一在模型枪口位置补一层火光（回退分支各自有火光）
+        // V1.10.39：枪口火光改为三层——内核小球 + 外圈柔光 + 三向星芒，开火瞬间更“有火气”。
+        // 颜色保持暖色、自发光 ≤0.75（--shot-fire 断言：不得出现会被压成纯白的高自发光暖色块）。
         if (pose.useModel && slot.muzzleTimer > 0.0f) {
-            pushGlow(pose.muzzle, 0.09f, glm::vec4(1.0f, 0.78f, 0.38f, 1.0f), 0.6f);
+            const float flick = 0.85f + 0.15f * std::sin(mElapsed * 55.0f);
+            pushGlow(pose.muzzle, 0.10f, glm::vec4(1.0f, 0.80f, 0.42f, 1.0f), 0.60f);
+            pushGlow(pose.muzzle + fwd * 0.015f, 0.215f * flick, glm::vec4(1.0f, 0.60f, 0.26f, 1.0f), 0.30f);
+            auto pushSpike = [&](float rollDeg, float len) {
+                RenderObject spike;
+                spike.mesh = &prims::cube();
+                spike.color = glm::vec4(1.0f, 0.74f, 0.36f, 1.0f);
+                spike.alpha = 1.0f;
+                spike.emissive = 0.66f;
+                spike.specular = 0.0f;
+                spike.castShadow = false;
+                glm::mat4 m = glm::translate(glm::mat4(1.0f), pose.muzzle + fwd * 0.02f);
+                m = m * basis;
+                m = glm::rotate(m, glm::radians(rollDeg), glm::vec3(0.0f, 0.0f, 1.0f));
+                m = glm::scale(m, glm::vec3(0.009f, len * flick, 0.009f));
+                spike.model = m;
+                out.viewmodel.push_back(spike);
+            };
+            pushSpike(90.0f, 0.20f);
+            pushSpike(210.0f, 0.15f);
+            pushSpike(330.0f, 0.15f);
         }
 
         // —— 三阶视觉分层（GDD v0.9 §3）——
@@ -4542,6 +4717,17 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
             show.emissive = (swid == WeaponId::Laser) ? 0.30f : (swid == WeaponId::Tesla ? 0.15f : 0.0f);
             show.castShadow = false;
             show.model = sp.transform;
+            // V1.10.39：悬浮陈列与手持共用同一套 PBR 图集
+            if (mAssets && mAssets->weaponAtlasReady()) {
+                show.albedo = mAssets->weaponAtlasAlbedo();
+                show.normalMap = mAssets->weaponAtlasNormal();
+                show.specMap = mAssets->weaponAtlasSpec();
+                show.emissiveMap = mAssets->weaponAtlasEmissive();
+                show.pbr = true;
+                show.roughness = 1.0f;
+                show.metallic = 0.62f;
+                show.normalStrength = 0.85f;
+            }
             out.viewmodel.push_back(show);
         }
     }

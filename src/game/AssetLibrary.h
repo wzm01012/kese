@@ -78,6 +78,14 @@ public:
     const ImageData* statIconImage(int index) const;
     const Texture* statIcon(int index) const;
 
+    // V1.10.39：8 把武器共用的 PBR 图集（albedo/normal/spec/emissive）
+    bool weaponAtlasReady() const { return mWeaponAtlasReady; }
+    const Texture* weaponAtlasAlbedo() const;
+    const Texture* weaponAtlasNormal() const;
+    const Texture* weaponAtlasSpec() const;
+    const Texture* weaponAtlasEmissive() const;
+    const ImageData* weaponAtlasImage(int index) const;   // 0–3，自检读取尺寸/像素用
+
     int totalTriangles() const;
     int missingCount() const { return mMissing; }
 
@@ -105,6 +113,10 @@ private:
     std::vector<std::unique_ptr<Texture>> mItemTextures;
     std::vector<ImageData> mStatIcons;
     std::vector<std::unique_ptr<Texture>> mStatTextures;
+    // V1.10.39：武器共享图集（4 张 1024²，索引 0=albedo 1=normal 2=spec 3=emissive）
+    bool mWeaponAtlasReady = false;
+    std::vector<ImageData> mWeaponAtlasImages;
+    std::vector<std::unique_ptr<Texture>> mWeaponAtlasTextures;
 };
 
 } // namespace kese

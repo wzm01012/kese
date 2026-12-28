@@ -1240,6 +1240,50 @@ bool App::exportFireShots(const std::string& outDir, int width, int height) {
     return ok;
 }
 
+// V1.10.39：逐把武器的第一人称特写 + 6 槽满配悬浮陈列。
+// 目的：肉眼核对 8 把武器（含无人机）的贴图、握持摆位与枪口朝向，全部用既有摆位逻辑，不做任何特判。
+bool App::exportWeaponShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    if (fbW < width || fbH < height) {
+        logWarn("武器截图需要窗口不小于截图分辨率（窗口 %dx%d，要求 %dx%d）", fbW, fbH, width, height);
+        return false;
+    }
+
+    const int savedLevel = mGame->levelIndex();
+    mGame->chooseLevel(1);
+    mGame->debugEnableRooms(false);
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugClearBullets();
+    mGame->debugPlacePlayer(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f);
+
+    const WeaponId order[kWeaponCount] = {WeaponId::Rifle,  WeaponId::Pistol, WeaponId::Shotgun, WeaponId::Laser,
+                                           WeaponId::Blade,  WeaponId::Tesla,  WeaponId::Grenade, WeaponId::Drone};
+    bool ok = true;
+    for (int i = 0; i < kWeaponCount; ++i) {
+        mGame->debugClearSlots();
+        mGame->debugEquipWeapon(0, order[i], 0);
+        mGame->debugSwitchWeapon(0);
+        for (int f = 0; f < 24; ++f) mGame->update(1.0f / 60.0f, GameInput{});   // 待机摆动归位
+        const std::string file = std::string("weapon_") + weaponAssetDef(static_cast<int>(order[i])).key + ".png";
+        ok = captureUiFrame(outDir + "/" + file, width, height) && ok;
+    }
+
+    // 满槽陈列：6 个槽位全部装满，选中步枪，其余 5 把悬浮在屏幕四周
+    mGame->debugClearSlots();
+    for (int i = 0; i < kMaxSlots && i < kWeaponCount; ++i) mGame->debugEquipWeapon(i, order[i], i % 3);
+    mGame->debugSwitchWeapon(0);
+    for (int f = 0; f < 30; ++f) mGame->update(1.0f / 60.0f, GameInput{});
+    ok = captureUiFrame(outDir + "/weapons_showcase.png", width, height) && ok;
+
+    mGame->chooseLevel(savedLevel);
+    logInfo("武器特写截图完成：%s（8 把 + 满槽陈列，%dx%d）", outDir.c_str(), width, height);
+    return ok;
+}
+
 } // namespace kese
 
 // —— 临时调试：把 MRT 的颜色/法线/线性深度导出为 PNG，便于定位描边问题 ——
