@@ -5961,13 +5961,18 @@ void testMainMenuLayout() {
 }
 
 // V1.10.40 关卡选择：预览 / 信息 / 确认 / 四张缩略卡互不重叠且都在屏内
+// V1.10.41：加卡片内部「缩略图 / 名称行 / 信息行」的越界与压字断言（用户反馈的 720p 压字）
 void testLevelSelectLayout() {
-    const float sizes[3][2] = {{1024.0f, 600.0f}, {1280.0f, 720.0f}, {1920.0f, 1080.0f}};
+    const float sizes[5][2] = {
+        {1024.0f, 600.0f}, {1280.0f, 720.0f}, {1366.0f, 768.0f}, {1600.0f, 900.0f}, {1920.0f, 1080.0f}};
+    const int sizeCount = 5;
     const int n = levelDefCount();
     bool insideOk = true;
     bool noOverlap = true;
     bool orderOk = true;
-    for (int s = 0; s < 3; ++s) {
+    bool cardTextOk = true;
+    bool hintOk = true;
+    for (int s = 0; s < sizeCount; ++s) {
         const float sw = sizes[s][0];
         const float sh = sizes[s][1];
         const LevelSelectLayout l = computeLevelSelectLayout(sw, sh, n);
@@ -5999,11 +6004,41 @@ void testLevelSelectLayout() {
             if (l.cards[i].w < 120.0f || l.cards[i].h < 80.0f) orderOk = false;
         }
         if (l.cardCount != n) orderOk = false;
+
+        // —— V1.10.41 卡片内部：三个子矩形必须在卡片内、互不重叠、按上中下顺序排 ——
+        for (int i = 0; i < l.cardCount; ++i) {
+            const LayRect& card = l.cards[i];
+            const LayRect& thumb = l.cardThumb[i];
+            const LayRect& name = l.cardName[i];
+            const LayRect& meta = l.cardMeta[i];
+            const LayRect sub[3] = {thumb, name, meta};
+            for (int k = 0; k < 3; ++k) {
+                if (!layInside(sub[k], sw, sh)) cardTextOk = false;
+                if (sub[k].x < card.x - 0.01f || sub[k].right() > card.right() + 0.01f ||
+                    sub[k].y < card.y - 0.01f || sub[k].bottom() > card.bottom() + 0.01f) {
+                    cardTextOk = false;
+                }
+            }
+            if (layOverlap(thumb, name) || layOverlap(thumb, meta) || layOverlap(name, meta)) cardTextOk = false;
+            // 名称行必须整行排在信息行上方（用户截图里这两行压在一起）
+            if (name.bottom() > meta.y + 0.01f) cardTextOk = false;
+            if (name.h < 18.0f || meta.h < 22.0f) cardTextOk = false;
+            if (thumb.h < 38.0f) cardTextOk = false;                 // 缩略图不能被文字挤没
+            if (meta.bottom() > card.bottom() - 2.0f) cardTextOk = false;   // 信息行不能贴死/越出卡片底边
+            if (name.w < 80.0f) cardTextOk = false;
+        }
+        // —— 提示与致谢：必须在卡片下方、整块在屏内（不被裁切）——
+        if (l.hint.y < l.cards[0].bottom() + 2.0f) hintOk = false;
+        if (l.hint.bottom() > sh - 4.0f || l.credits.bottom() > sh - 2.0f) hintOk = false;
+        if (layOverlap(l.hint, l.cards[0]) || layOverlap(l.credits, l.hint)) hintOk = false;
     }
-    const bool ok = insideOk && noOverlap && orderOk;
-    check("关卡选择布局", ok, "3 种分辨率 %d 张关卡卡 + 预览 + 信息 + 确认全部在屏内=%s、两两不重叠=%s、"
-          "确认在信息面板内且缩略卡在其下方=%s",
-          n, insideOk ? "是" : "否", noOverlap ? "是" : "否", orderOk ? "是" : "否");
+    const bool ok = insideOk && noOverlap && orderOk && cardTextOk && hintOk;
+    check("关卡选择布局", ok,
+          "%d 种分辨率 %d 张关卡卡 + 预览 + 信息 + 确认全部在屏内=%s、两两不重叠=%s、确认在信息面板内且缩略卡在其下方=%s",
+          sizeCount, n, insideOk ? "是" : "否", noOverlap ? "是" : "否", orderOk ? "是" : "否");
+    check("关卡卡片文字行", cardTextOk && hintOk,
+          "缩略图/名称行/信息行都在卡片内且互不重叠（名称整行在难度上方）=%s；提示与致谢在卡片下方且不被裁切=%s",
+          cardTextOk ? "是" : "否", hintOk ? "是" : "否");
 }
 
 // V1.10.40 图鉴：标签 / 大面板 / 左网格 / 右详情互不重叠且在屏内

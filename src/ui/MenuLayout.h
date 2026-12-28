@@ -46,6 +46,11 @@ struct LevelSelectLayout {
     LayRect info;
     LayRect confirm;     // 信息面板底部的「进入关卡」按钮
     LayRect cards[4];
+    // V1.10.41：卡片内部拆成「缩略图 / 名称行 / 信息行」三个独立矩形。
+    // 缩略图高度由卡片高度减去文字块反推，名称与难度各占一行，任何分辨率都不会压到一起。
+    LayRect cardThumb[4];
+    LayRect cardName[4];
+    LayRect cardMeta[4];
     int cardCount = 0;
     LayRect hint;
     LayRect credits;
@@ -59,14 +64,30 @@ inline LevelSelectLayout computeLevelSelectLayout(float sw, float sh, int count)
     l.title = {sw * 0.5f - 260.0f, pad * 0.64f, 520.0f, 46.0f};
 
     const float gap = std::clamp(sw * 0.012f, 10.0f, 20.0f);
-    const float cardH = std::clamp(sh * 0.135f, 92.0f, 150.0f);
+    // 卡片内部尺寸：6px 内边距 + 缩略图 + 6px 间隔 + 名称行 20 + 5px 间隔 + 信息行 24
+    const float cardPad = 6.0f;
+    const float thumbGap = 6.0f;
+    const float nameH = 20.0f;
+    const float metaH = 24.0f;
+    const float lineGap = 5.0f;
+    const float textH = nameH + lineGap + metaH;
+    const float minThumbH = 40.0f;
+    // 卡片高度下限由内容反推（V1.10.41 起不再用 0.135h + 92 的死常量，
+    // 矮窗口下 92px 根本放不下「缩略图 + 两行文字」，这就是压字的根因）
+    const float minCardH = cardPad * 2.0f + thumbGap + minThumbH + textH;
+    const float cardH = std::clamp(sh * 0.145f, minCardH, 176.0f);
+    const float hintReserve = 60.0f;   // 卡片下方：10 + 提示 22 + 2 + 致谢 20 + 留白
+    const float cardsY = sh - pad - hintReserve - cardH;
     const float gridW = std::min(sw - pad * 2.0f, 4.0f * 330.0f + 3.0f * gap);
-    const float cardsY = sh - pad - 44.0f - cardH;
     const float cardW =
         (gridW - gap * static_cast<float>(std::max(l.cardCount - 1, 0))) / static_cast<float>(std::max(l.cardCount, 1));
     const float x0 = sw * 0.5f - gridW * 0.5f;
     for (int i = 0; i < l.cardCount; ++i) {
         l.cards[i] = {x0 + static_cast<float>(i) * (cardW + gap), cardsY, cardW, cardH};
+        const float thumbH = std::max(cardH - cardPad * 2.0f - thumbGap - textH, minThumbH);
+        l.cardThumb[i] = {l.cards[i].x + cardPad, l.cards[i].y + cardPad, cardW - cardPad * 2.0f, thumbH};
+        l.cardName[i] = {l.cards[i].x + 10.0f, l.cardThumb[i].bottom() + thumbGap, cardW - 20.0f, nameH};
+        l.cardMeta[i] = {l.cards[i].x + 10.0f, l.cardName[i].bottom() + lineGap, cardW - 20.0f, metaH};
     }
 
     const float top = l.title.bottom() + std::clamp(sh * 0.03f, 16.0f, 36.0f);

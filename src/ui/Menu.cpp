@@ -56,6 +56,28 @@ ImVec2 measure(ImFont* font, float size, const std::string& text) {
     return font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str());
 }
 
+// V1.10.41：按可用宽度截断（超出补「…」），避免窄窗口 / 长关卡名下文字越过卡片边缘
+std::string clipText(ImFont* font, float size, const std::string& text, float maxWidth) {
+    if (measure(font, size, text).x <= maxWidth) return text;
+    const std::string ellipsis = "…";
+    std::string out;
+    size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        int extra = 0;
+        if (c < 0x80) extra = 0;
+        else if ((c & 0xE0) == 0xC0) extra = 1;
+        else if ((c & 0xF0) == 0xE0) extra = 2;
+        else extra = 3;
+        const size_t len = std::min<size_t>(static_cast<size_t>(extra) + 1u, text.size() - i);
+        const std::string next = out + text.substr(i, len);
+        if (measure(font, size, next + ellipsis).x > maxWidth) break;
+        out = next;
+        i += len;
+    }
+    return out + ellipsis;
+}
+
 void textAt(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 color, const char* text) {
     dl->AddText(font, size, pos, color, text);
 }
@@ -85,10 +107,13 @@ void textMidShadow(ImDrawList* dl, ImFont* font, float size, const LayRect& rect
 }
 
 // UTF-8 逐字换行（中文没有空格，交给 ImGui 的 wrap 会整段溢出）
-std::vector<std::string> wrapLines(ImFont* font, float size, const std::string& text, float width) {
+// V1.10.41：maxLines 由调用方按可用高度算出，超出部分用「…」收尾，绝不越过下方元素
+std::vector<std::string> wrapLines(ImFont* font, float size, const std::string& text, float width, int maxLines = 8) {
     std::vector<std::string> lines;
     std::string line;
     size_t i = 0;
+    bool truncated = false;
+    maxLines = std::max(maxLines, 1);
     while (i < text.size()) {
         const unsigned char c = static_cast<unsigned char>(text[i]);
         int extra = 0;
@@ -100,20 +125,33 @@ std::vector<std::string> wrapLines(ImFont* font, float size, const std::string& 
         const std::string ch = text.substr(i, len);
         i += len;
         if (ch == "\n") {
+            if (static_cast<int>(lines.size()) >= maxLines) {
+                truncated = true;
+                break;
+            }
             lines.push_back(line);
             line.clear();
             continue;
         }
         const std::string candidate = line + ch;
         if (!line.empty() && measure(font, size, candidate).x > width) {
+            if (static_cast<int>(lines.size()) >= maxLines) {
+                truncated = true;
+                break;
+            }
             lines.push_back(line);
             line = ch;
         } else {
             line = candidate;
         }
-        if (lines.size() > 8) break;   // 详情区最多 8 行，超出截断
     }
-    if (!line.empty()) lines.push_back(line);
+    if (!line.empty()) {
+        if (static_cast<int>(lines.size()) >= maxLines) truncated = true;
+        else lines.push_back(line);
+    }
+    if (truncated && !lines.empty()) {
+        lines.back() = clipText(font, size, lines.back() + "…", width);
+    }
     return lines;
 }
 
@@ -562,15 +600,34 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
     const ThemeStyle st = themeStyle(cur.theme);
     const ImU32 diffCol = difficultyColor(cur.difficulty);
 
-    // —— 左侧大预览卡 ——
+    // —— 左侧大预览卡：缩略图高度由「名称 + 简介 + 胶囊 + 色带」的占位反推 ——
+    // V1.10.41：原来缩略图固定 preview.h*0.56、胶囊固定 bottom-92，720p 下简介折成两行，
+    // 第二行会钻进胶囊行里（和底部卡片同一类缺陷），这里改成自下而上预留、简介按剩余行数截断。
+    const float nameSize = tf->FontSize * 0.56f;
+    const float lineSize = sf->FontSize * 0.82f;
+    const float lineH = lineSize + 7.0f;
+    const float textX = l.preview.x + 22.0f;
+    const float textW = l.preview.w - 44.0f;
+    const float bandY = l.preview.bottom() - 40.0f;   // 双色带（14 高）
+    const float pillsY = bandY - 12.0f - 30.0f;       // 三枚胶囊（30 高）
+    float thumbH = std::clamp(l.preview.h * 0.50f, 110.0f, 320.0f);
+    int taglineLines = 1;
+    for (int guard = 0; guard < 16; ++guard) {
+        const float taglineY0 = l.preview.y + 10.0f + thumbH + 16.0f + nameSize + 12.0f;
+        taglineLines = static_cast<int>(std::floor((pillsY - 10.0f - taglineY0) / lineH));
+        if (taglineLines >= 2 || thumbH <= 112.0f) break;
+        thumbH = std::max(110.0f, thumbH - lineH);
+    }
+    taglineLines = std::max(taglineLines, 1);
+
     dl->AddRectFilled(ImVec2(l.preview.x, l.preview.y), ImVec2(l.preview.right(), l.preview.bottom()), kPanel, 8.0f);
     dl->AddRect(ImVec2(l.preview.x, l.preview.y), ImVec2(l.preview.right(), l.preview.bottom()), kPanelLine, 8.0f, 0,
                 2.0f);
-    const LayRect thumb{l.preview.x + 10.0f, l.preview.y + 10.0f, l.preview.w - 20.0f, l.preview.h * 0.56f};
+    const LayRect thumb{l.preview.x + 10.0f, l.preview.y + 10.0f, l.preview.w - 20.0f, thumbH};
     drawSceneThumb(dl, thumb, cur.theme, true);
     dl->AddRect(ImVec2(thumb.x, thumb.y), ImVec2(thumb.right(), thumb.bottom()), IM_COL32(0, 0, 0, 120), 6.0f, 0,
                 2.0f);
-    // 缩略图上的关卡名
+    // 缩略图上的序号与难度角标
     {
         char num[16];
         std::snprintf(num, sizeof(num), "%d", mLevelSel + 1);
@@ -579,7 +636,6 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
         const ImVec2 nsz = measure(tf, 24.0f, num);
         dl->AddText(tf, 24.0f, ImVec2(thumb.x + 29.0f - nsz.x * 0.5f, thumb.y + 17.0f), IM_COL32(20, 16, 24, 245),
                     num);
-        // 难度角标
         const std::string diff = std::string(cur.difficulty) + "难度";
         const ImVec2 dsz = measure(bodyFont(), 18.0f, diff);
         const ImVec2 da(thumb.right() - dsz.x - 32.0f, thumb.y + 14.0f);
@@ -587,17 +643,16 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
         dl->AddText(bodyFont(), 18.0f, ImVec2(da.x + 9.0f, da.y + 4.0f), IM_COL32(16, 20, 24, 245), diff.c_str());
     }
 
-    // 预览卡下半：关卡名 + 简介（自动换行）
+    // 预览卡下半：关卡名 → 简介（按剩余行数截断）→ 胶囊 → 色带，自上而下顺序排定
     {
-        const float textX = l.preview.x + 22.0f;
         float y = thumb.bottom() + 16.0f;
-        dl->AddText(tf, tf->FontSize * 0.56f, ImVec2(textX, y), kTextMain, cur.name);
-        y += tf->FontSize * 0.56f + 12.0f;
-        for (const std::string& line : wrapLines(sf, sf->FontSize * 0.82f, cur.tagline, l.preview.w - 44.0f)) {
-            dl->AddText(sf, sf->FontSize * 0.82f, ImVec2(textX, y), kTextDim, line.c_str());
-            y += sf->FontSize * 0.82f + 7.0f;
+        dl->AddText(tf, nameSize, ImVec2(textX, y), kTextMain, cur.name);
+        y += nameSize + 12.0f;
+        for (const std::string& line : wrapLines(sf, lineSize, cur.tagline, textW, taglineLines)) {
+            dl->AddText(sf, lineSize, ImVec2(textX, y), kTextDim, line.c_str());
+            y += lineH;
         }
-        // 三个信息胶囊：波数 / 精英节奏 / 本关首领（填满预览卡下半部分）
+        // 三个信息胶囊：波数 / 精英节奏 / 本关首领（固定在色带上方一行）
         {
             char b0[32];
             char b1[64];
@@ -607,14 +662,11 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
             std::snprintf(b2, sizeof(b2), "首领 · %s", cur.bossName);
             const char* pills[3] = {b0, b1, b2};
             float px = textX;
-            float py = l.preview.bottom() - 92.0f;
+            const float py = pillsY;
             for (int i = 0; i < 3; ++i) {
                 const ImVec2 sz = measure(sf, sf->FontSize * 0.76f, pills[i]);
                 const float pw = sz.x + 26.0f;
-                if (px + pw > l.preview.right() - 22.0f && px > textX) {
-                    px = textX;
-                    py += 36.0f;
-                }
+                if (px + pw > l.preview.right() - 22.0f && px > textX) break;   // 放不下就少画一枚，绝不越界
                 const ImVec2 a(px, py);
                 dl->AddRectFilled(a, ImVec2(a.x + pw, a.y + 30.0f), IM_COL32(30, 26, 38, 235), 15.0f);
                 dl->AddRect(a, ImVec2(a.x + pw, a.y + 30.0f), fade(st.accent, 170), 15.0f, 0, 1.5f);
@@ -625,10 +677,10 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
         }
 
         // 底部色带：一眼区分四关
-        dl->AddRectFilled(ImVec2(l.preview.x + 22.0f, l.preview.bottom() - 40.0f),
-                          ImVec2(l.preview.x + l.preview.w * 0.5f - 4.0f, l.preview.bottom() - 26.0f), st.accent, 3.0f);
-        dl->AddRectFilled(ImVec2(l.preview.x + l.preview.w * 0.5f + 4.0f, l.preview.bottom() - 40.0f),
-                          ImVec2(l.preview.right() - 22.0f, l.preview.bottom() - 26.0f), st.far, 3.0f);
+        dl->AddRectFilled(ImVec2(l.preview.x + 22.0f, bandY), ImVec2(l.preview.x + l.preview.w * 0.5f - 4.0f,
+                                                                     bandY + 14.0f), st.accent, 3.0f);
+        dl->AddRectFilled(ImVec2(l.preview.x + l.preview.w * 0.5f + 4.0f, bandY),
+                          ImVec2(l.preview.right() - 22.0f, bandY + 14.0f), st.far, 3.0f);
     }
 
     // —— 右侧信息 + 确认 ——
@@ -704,7 +756,9 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
             }
         }
         const ThemeStyle cardTheme = themeStyle(lv.theme);
-        const LayRect cardThumb{r.x + 6.0f, r.y + 6.0f, r.w - 12.0f, r.h * 0.55f};
+        const LayRect& cardThumb = l.cardThumb[i];
+        const LayRect& nameRow = l.cardName[i];
+        const LayRect& metaRow = l.cardMeta[i];
         dl->AddRectFilled(ImVec2(r.x, r.y), ImVec2(r.right(), r.bottom()),
                           hover ? IM_COL32(40, 35, 50, 245) : kSlot, 6.0f);
         drawSceneThumb(dl, cardThumb, lv.theme, false);
@@ -716,12 +770,21 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
         dl->AddRectFilled(ImVec2(cardThumb.x + 6.0f, cardThumb.y + 6.0f), ImVec2(cardThumb.x + 28.0f, cardThumb.y + 28.0f),
                           cardTheme.accent, 4.0f);
         dl->AddText(bodyFont(), 18.0f, ImVec2(cardThumb.x + 12.0f, cardThumb.y + 8.0f), IM_COL32(20, 16, 24, 245), num);
-        // 名称 + 难度
-        dl->AddText(bodyFont(), 18.0f, ImVec2(r.x + 10.0f, cardThumb.bottom() + 8.0f),
-                    selected ? IM_COL32(255, 244, 226, 250) : IM_COL32(226, 220, 236, 235), lv.name,
-                    nullptr, r.w - 20.0f);
-        dl->AddText(bodyFont(), 18.0f, ImVec2(r.x + 10.0f, r.bottom() - 26.0f), difficultyColor(lv.difficulty),
-                    std::string(lv.difficulty).append("难度").c_str());
+        // 名称行：独占一行，按行宽截断
+        const std::string cardName = clipText(bodyFont(), 18.0f, lv.name, nameRow.w);
+        dl->AddText(bodyFont(), 18.0f, ImVec2(nameRow.x, nameRow.y),
+                    selected ? IM_COL32(255, 244, 226, 250) : IM_COL32(226, 220, 236, 235), cardName.c_str());
+        // 信息行：难度胶囊（左）+ 波数（右），与名称行分开，不再压字
+        {
+            const std::string diffLabel = std::string(lv.difficulty) + "难度";
+            const ImVec2 dsz = measure(bodyFont(), 18.0f, diffLabel);
+            const ImVec2 chipA(metaRow.x, metaRow.y + 2.0f);
+            const ImVec2 chipB(std::min(chipA.x + dsz.x + 16.0f, metaRow.right()), chipA.y + 22.0f);
+            dl->AddRectFilled(chipA, chipB, difficultyColor(lv.difficulty), 4.0f);
+            dl->AddText(bodyFont(), 18.0f, ImVec2(chipA.x + 8.0f, chipA.y + 3.0f), IM_COL32(16, 20, 24, 245),
+                        diffLabel.c_str());
+            textRight(dl, bodyFont(), 18.0f, metaRow.right(), metaRow.y + 5.0f, kTextFaint, "10 波");
+        }
         // 边框 / 选中态
         if (selected) {
             dl->AddRect(ImVec2(r.x, r.y), ImVec2(r.right(), r.bottom()), IM_COL32(255, 238, 208, 255), 6.0f, 0, 3.0f);
