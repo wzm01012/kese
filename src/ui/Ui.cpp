@@ -181,14 +181,22 @@ bool Ui::init(GLFWwindow* window, const std::string& fontPath) {
     cfg.OversampleH = 2;
     cfg.OversampleV = 2;
     cfg.GlyphRanges = uiGlyphRanges();
+    // 大字号不做 2× 过采样：ImGui 会按 size×oversample 光栅化，64px×2 = 128px 会把图集撑到上百 MB
+    ImFontConfig cfgBig;
+    cfgBig.OversampleH = 1;
+    cfgBig.OversampleV = 1;
+    cfgBig.GlyphRanges = cfg.GlyphRanges;
     if (!fontPath.empty()) {
         ImFont* font = io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 18.0f, &cfg, cfg.GlyphRanges);
         if (!font) {
             logWarn("中文字体加载失败：%s，回退到默认字体", fontPath.c_str());
             io.Fonts->AddFontDefault();
         } else {
+            mFontSub = io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 26.0f, &cfgBig, cfgBig.GlyphRanges);
+            mFontTitle = io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 64.0f, &cfgBig, cfgBig.GlyphRanges);
             io.Fonts->Build();
-            logInfo("UI 字体已加载：%s", fontPath.c_str());
+            logInfo("UI 字体已加载：%s（%d 档字号：18 / 26 / 64，图集 %dx%d）", fontPath.c_str(),
+                    static_cast<int>(io.Fonts->Fonts.Size), io.Fonts->TexWidth, io.Fonts->TexHeight);
         }
     } else {
         io.Fonts->AddFontDefault();
@@ -208,6 +216,9 @@ bool Ui::init(GLFWwindow* window, const std::string& fontPath) {
         ScopedStage stage("texture-upload");
         if (!ImGui_ImplOpenGL3_CreateFontsTexture()) {
             logWarn("ImGui 字体图集预上传失败，将在首帧重试");
+        } else {
+            // 上传完成后释放 CPU 侧像素（三档字号的图集不小，释放后省几十 MB 常驻内存）
+            io.Fonts->ClearTexData();
         }
     }
     return true;
@@ -901,6 +912,20 @@ void Ui::drawRunOverPanel(Game& game, const UiContext& ctx) {
     dl->AddText(ImVec2(l.button.x + (l.button.w - lsz.x) * 0.5f, l.button.y + 13.0f),
                 IM_COL32(232, 244, 238, 245), label);
 
+    // V1.10.40：返回主界面（放弃本局，回主菜单重新选关）
+    const bool altHover = ImGui::IsMouseHoveringRect(ImVec2(l.buttonAlt.x, l.buttonAlt.y),
+                                                     ImVec2(l.buttonAlt.right(), l.buttonAlt.bottom()), false);
+    if (altHover && ImGui::IsMouseClicked(0)) mRunOverMenu = true;
+    dl->AddRectFilled(ImVec2(l.buttonAlt.x, l.buttonAlt.y), ImVec2(l.buttonAlt.right(), l.buttonAlt.bottom()),
+                      altHover ? IM_COL32(46, 40, 54, 250) : IM_COL32(26, 23, 33, 240), 5.0f);
+    dl->AddRect(ImVec2(l.buttonAlt.x, l.buttonAlt.y), ImVec2(l.buttonAlt.right(), l.buttonAlt.bottom()),
+                altHover ? IM_COL32(240, 226, 250, 240) : IM_COL32(96, 88, 112, 225), 5.0f, 0,
+                altHover ? 2.5f : 1.5f);
+    const char* altLabel = "返回主界面";
+    const ImVec2 asz = ImGui::CalcTextSize(altLabel);
+    dl->AddText(ImVec2(l.buttonAlt.x + (l.buttonAlt.w - asz.x) * 0.5f, l.buttonAlt.y + 13.0f),
+                IM_COL32(226, 218, 238, 245), altLabel);
+
     textCentered(dl, ImVec2(l.footer.x + l.footer.w * 0.5f, l.footer.y + l.footer.h * 0.5f),
                  IM_COL32(160, 172, 186, 215), "Enter / 空格 重开 · M 选择关卡");
 }
@@ -914,6 +939,7 @@ void Ui::clearOverlayRequests() {
     mShopContinue = false;
     mSettleContinue = false;
     mRunOverRestart = false;
+    mRunOverMenu = false;
     mLevelChoice = -1;
     mReplaceSlot = -1;
     mReplaceCancel = false;
@@ -1083,7 +1109,7 @@ void Ui::drawPausePanel(Game& game, const UiContext& ctx) {
     dl->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(6, 8, 12, 196));
 
     const float w = 480.0f;
-    const float h = 344.0f;
+    const float h = 404.0f;
     const ImVec2 a(screen.x * 0.5f - w * 0.5f, screen.y * 0.5f - h * 0.5f);
     const ImVec2 b(a.x + w, a.y + h);
     dl->AddRectFilled(a, b, IM_COL32(18, 21, 26, 248), 8.0f);
@@ -1103,10 +1129,11 @@ void Ui::drawPausePanel(Game& game, const UiContext& ctx) {
         ImU32 fill;
         ImU32 text;
     };
-    const Button buttons[3] = {
+    const Button buttons[4] = {
         {"继续游戏（Esc）", 0, IM_COL32(58, 74, 92, 245), IM_COL32(240, 246, 252, 250)},
         {"结束本批次（清空本波剩余怪）", 1, IM_COL32(96, 62, 40, 245), IM_COL32(255, 222, 178, 250)},
         {"关卡选择（M）", 2, IM_COL32(34, 44, 56, 245), IM_COL32(206, 220, 236, 245)},
+        {"返回主界面（放弃本局）", 3, IM_COL32(40, 34, 44, 245), IM_COL32(226, 214, 236, 245)},
     };
     float y = a.y + 92.0f;
     for (const Button& btn : buttons) {

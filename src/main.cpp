@@ -27,6 +27,7 @@ void printUsage() {
         "  --shot-shop <目录>    导出商店锁定前 / 后与战斗 HUD 截图（含 UI，窗口=截图分辨率）\n"
         "  --shot-fire <目录>    导出开火瞬间截图并断言准心区无白色方块（含 UI，窗口=截图分辨率）\n"
         "  --shot-weapons <目录> 导出 8 把武器第一人称特写 + 6 槽满配悬浮陈列（含 UI）\n"
+        "  --shot-menu <目录>    导出主界面 / 关卡选择 / 图鉴（武器·道具·敌人）三屏截图（含 UI）\n"
         "  --shot-poison <目录> 导出第四关毒沼中毒视角 + 浅溪安全对照（含 UI）\n"
         "  --shot-impact <目录> 导出六类怪死亡粒子 + 四关 Boss 中心出土（含 UI）\n"
         "  --shot-res <WxH>      截图分辨率（默认 1920x1080，用于跨分辨率回归）\n"
@@ -47,6 +48,7 @@ int main(int argc, char** argv) {
     bool shopShotMode = false;
     bool fireShotMode = false;
     bool weaponShotMode = false;
+    bool menuShotMode = false;   // V1.10.40：主界面 / 选关 / 图鉴三屏截图
     bool poisonShotMode = false;
     bool impactShotMode = false;
     bool enemyShotMode = false;
@@ -89,6 +91,9 @@ int main(int argc, char** argv) {
             shotDir = argv[++i];
         } else if (arg == "--shot-weapons" && i + 1 < argc) {
             weaponShotMode = true;
+            shotDir = argv[++i];
+        } else if (arg == "--shot-menu" && i + 1 < argc) {
+            menuShotMode = true;
             shotDir = argv[++i];
         } else if (arg == "--shot-poison" && i + 1 < argc) {
             poisonShotMode = true;
@@ -164,11 +169,11 @@ int main(int argc, char** argv) {
     app.setGlInfoOnly(glInfo);
 
     if (screenshotMode || mapShotMode || volleyShotMode || shopShotMode || fireShotMode || weaponShotMode || poisonShotMode || impactShotMode || enemyShotMode ||
-        candShotMode || eliteShotMode || bossShotMode || corpseShotMode || atmosphereShotMode || floorShotMode) {
+        candShotMode || eliteShotMode || bossShotMode || corpseShotMode || atmosphereShotMode || floorShotMode || menuShotMode) {
         // 商店 / 开火 / 街区跑图 / 精英交付截图要把 UI 合成进图，窗口必须等于截图分辨率
         const bool needsWindowMatch =
             shopShotMode || fireShotMode || weaponShotMode || poisonShotMode || impactShotMode || mapShotMode || eliteShotMode || bossShotMode || corpseShotMode ||
-            atmosphereShotMode || floorShotMode;
+            atmosphereShotMode || floorShotMode || menuShotMode;
         const int capW = needsWindowMatch ? shotWidth : 640;
         const int capH = needsWindowMatch ? shotHeight : 360;
         if (!app.init(capW, capH, "kese v0 capture", true)) return 2;
@@ -181,6 +186,8 @@ int main(int argc, char** argv) {
         bool ok = true;
         if (shopShotMode) {
             ok = app.exportShopShots(shotDir, shotWidth, shotHeight);
+        } else if (menuShotMode) {
+            ok = app.exportMenuShots(shotDir, shotWidth, shotHeight);
         } else if (fireShotMode) {
             ok = app.exportFireShots(shotDir, shotWidth, shotHeight);
         } else if (weaponShotMode) {

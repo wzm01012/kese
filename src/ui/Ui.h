@@ -50,6 +50,10 @@ public:
 
     bool wantsMouse() const;
 
+    // V1.10.40：整屏菜单用的两档字号（26 副标题 / 56 标题），与正文 18 同图集烘焙
+    ImFont* fontTitle() const { return mFontTitle; }
+    ImFont* fontSub() const { return mFontSub; }
+
     // V1.9.0：资产图标（GL 纹理 id，0 = 无图标 → 回退文字标记）
     void setWeaponIcons(const std::vector<unsigned int>& ids) { mWeaponIcons = ids; }
     void setItemIcons(const std::vector<unsigned int>& ids) { mItemIcons = ids; }
@@ -65,6 +69,8 @@ public:
     bool shopContinue() const { return mShopContinue; }
     bool settleContinue() const { return mSettleContinue; }
     bool runOverRestart() const { return mRunOverRestart; }
+    // V1.10.40：阵亡 / 通关面板的「返回主界面」
+    bool runOverMenu() const { return mRunOverMenu; }
     int levelChoice() const { return mLevelChoice; }
     // V1.10.24：ESC 暂停菜单按钮 —— -1 无 / 0 继续 / 1 结束本批次 / 2 打开关卡选择
     int pauseAction() const { return mPauseAction; }
@@ -87,6 +93,8 @@ private:
     void drawBossBar(Game& game, const ImVec2& screen);
 
     float mScale = 1.0f;
+    ImFont* mFontTitle = nullptr;
+    ImFont* mFontSub = nullptr;
     std::vector<unsigned int> mWeaponIcons;   // 按 WeaponId 索引
     std::vector<unsigned int> mItemIcons;     // 按 passiveItems() 索引
     std::vector<unsigned int> mStatIcons;     // 按 StatIconId 索引（V1.10.0）
@@ -98,6 +106,7 @@ private:
     bool mShopContinue = false;
     bool mSettleContinue = false;
     bool mRunOverRestart = false;
+    bool mRunOverMenu = false;
     int mLevelChoice = -1;
     int mPauseAction = -1;
     int mReplaceSlot = -1;

@@ -326,6 +326,10 @@ bool App::init(int width, int height, const char* title, bool hidden) {
             statIcons[static_cast<size_t>(i)] = tex ? tex->id() : 0u;
         }
         mUi.setStatIcons(statIcons);
+
+        // V1.10.40：主界面 / 选关 / 图鉴共用同一套资产图标与三档字号
+        mMenu.setFonts(mUi.fontTitle(), mUi.fontSub());
+        mMenu.setIcons(weaponIcons, itemIcons);
     }
     mAudio.init();                      // 没有音频设备就自动静音，不影响游戏
     mGame->setAudio(&mAudio);
@@ -420,6 +424,16 @@ void App::setCompareMode(bool on, int distance) {
     }
 }
 
+void App::gotoMainMenu() {
+    if (mScreen == UiScreen::MainMenu) return;
+    mGame->setPaused(false);
+    mGame->closeLevelSelect();
+    mScreen = UiScreen::MainMenu;
+    mMenu.reset();
+    if (!mParams.vncMouseMode) mInput.setMouseCaptured(false);
+    logInfo("已返回主界面");
+}
+
 void App::renderFrame(int width, int height) {
     SceneView scene;
     {
@@ -504,13 +518,15 @@ bool App::saveScreenshot(const std::string& path) {
 int App::runDemo() {
     logInfo("操作：WASD 移动 · 左键（手动槽）射击 · 1-6/滚轮 切槽 · Shift 冲刺 · R 换弹 · F1 参数面板 · F2 渲染模式 · F3 对比场景 · F5 截图 · F9 兼容渲染 · Enter 重开 · Esc 暂停 / 释放鼠标 · F10 退出");
     logInfo("鼠标：默认锁定指针 + raw motion，移动直接转视角；Esc 释放，点击画面重新锁定；远程桌面请按 F1 打开「VNC 鼠标模式」");
+    logInfo("V1.10.40 界面：启动进主界面（开始 / 图鉴 / 退出）→ 开始进关卡选择（四张卡 + 确认）→ 进入原有对局；图鉴覆盖武器 / 道具 / 敌人");
 
     // 默认锁定指针（用户要求：启动即锁定，不再需要右键拖拽）
     if (!mParams.vncMouseMode) mInput.setMouseCaptured(true);
 
-    // V1.8.1：启动先进选关界面，选完（1 / 2 或点击）才真正开打
-    mGame->beginStartupSelect();
-
+    // V1.10.40：启动进主界面，选关由主界面 →「开始」承担（Game 内 M 键覆盖层仍然保留）
+    mScreen = UiScreen::MainMenu;
+    mMenu.reset();
+    mInput.setMouseCaptured(false);
 
     // 启动预热：把首帧的字体图集/管线变体/渲染目标创建成本提前吃掉
     warmup();
@@ -532,9 +548,10 @@ int App::runDemo() {
         dt = std::clamp(dt, 0.0f, 0.1f);
         updateFps(dt);
 
-        const bool overlayOpen = mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen() ||
-                                 mGame->waveSettling() || mGame->levelSelectOpen();
-        const bool uiMode = mPanelOpen || mCompareMode || overlayOpen;
+        const bool inGame = (mScreen == UiScreen::InGame);
+        const bool overlayOpen = inGame && (mGame->shopOpen() || mGame->replaceOpen() || mGame->cardOpen() ||
+                                            mGame->waveSettling() || mGame->levelSelectOpen());
+        const bool uiMode = !inGame || mPanelOpen || mCompareMode || overlayOpen;
         mInput.setVncMouseMode(mParams.vncMouseMode);
         mInput.setRawMouseAllowed(mParams.rawMouseMotion);
         mInput.newFrame(uiMode);
@@ -550,7 +567,7 @@ int App::runDemo() {
             mParams.safeRender = !mParams.safeRender;
             logInfo("兼容渲染（--safe）：%s", mParams.safeRender ? "开" : "关");
         }
-        if (mInput.pressed(Action::CompareCycle)) {
+        if (mInput.pressed(Action::CompareCycle) && inGame) {
             if (!mCompareMode) {
                 setCompareMode(true, 3);
             } else {
@@ -558,7 +575,7 @@ int App::runDemo() {
                 setCompareMode(true, next);
             }
         }
-        if (mInput.pressed(Action::Cancel)) {
+        if (mInput.pressed(Action::Cancel) && inGame) {
             if (mCompareMode) {
                 setCompareMode(false, mCompareDistance);
             } else {
@@ -576,7 +593,7 @@ int App::runDemo() {
         if (mInput.pressed(Action::Quit)) mQuitRequested = true;
         // V1.8：M 打开/关闭关卡选择面板（随时可用，不需要先通关）
         // V1.8.1：启动选关时 M 不能把它关掉（必须先选一关）
-        if (!mCompareMode && mInput.pressed(Action::LevelSelect)) {
+        if (inGame && !mCompareMode && mInput.pressed(Action::LevelSelect)) {
             if (mGame->levelSelectOpen()) {
                 if (!mGame->startupSelect()) mGame->closeLevelSelect();
             } else {
@@ -607,7 +624,7 @@ int App::runDemo() {
         rebuildRoomIfNeeded();
 
         GameInput gi;
-        if (!mCompareMode) {
+        if (inGame && !mCompareMode) {
             // 视角两通道：指针锁定后鼠标移动直接转 / 方向键与 IJKL
             const float sens = mParams.mouseSensitivity;
             float lookX = 0.0f;
@@ -682,7 +699,7 @@ int App::runDemo() {
             }
         }
         mAudio.setMuted(!mParams.audio);
-        if (!mCompareMode) {
+        if (inGame && !mCompareMode) {
             ScopedStage stage("update");
             mGame->update(dt, gi);   // 对比场景下暂停战斗，保证固定机位画面稳定
         }
@@ -713,7 +730,19 @@ int App::runDemo() {
             ctx.safeRender = mParams.safeRender;
 
             actions = mUi.drawPanel(&mPanelOpen, mParams, *mGame, ctx);
-            mUi.drawHud(*mGame, mParams, ctx, !mCompareMode);
+            if (inGame) {
+                mUi.drawHud(*mGame, mParams, ctx, !mCompareMode);
+            } else {
+                // V1.10.40：主界面 / 选关 / 图鉴（整屏，不画战斗 HUD）
+                const MenuResult menuResult = mMenu.draw(ctx, mParams);
+                if (menuResult.quit) mQuitRequested = true;
+                if (menuResult.startLevel >= 0) {
+                    mGame->chooseLevel(menuResult.startLevel);
+                    mScreen = UiScreen::InGame;
+                    if (!mParams.vncMouseMode) mInput.setMouseCaptured(true);
+                    logInfo("主界面选关进入：%s", mGame->levelName());
+                }
+            }
             if (actions.requestRestart) mGame->restart();
             if (actions.requestQuit) mQuitRequested = true;
             if (actions.requestTierApply) applyTier(mParams, actions.requestTier);
@@ -731,6 +760,7 @@ int App::runDemo() {
             if (mUi.shopContinue()) mGame->continueAfterShop();
             if (mUi.settleContinue()) mGame->continueAfterSettle();
             if (mUi.runOverRestart()) mGame->restart();
+            if (mUi.runOverMenu()) gotoMainMenu();
             if (mUi.replaceSlot() >= 0) mGame->chooseReplacement(mUi.replaceSlot());
             if (mUi.replaceCancel()) mGame->cancelReplacement();
             if (mUi.pauseAction() >= 0) {
@@ -740,15 +770,27 @@ int App::runDemo() {
                 } else if (action == 2) {
                     mGame->setPaused(false);
                     mGame->openLevelSelect();
+                } else if (action == 3) {
+                    gotoMainMenu();   // V1.10.40：放弃本局回主界面
                 } else {
                     mGame->setPaused(false);
                 }
-                if (!mParams.vncMouseMode && !mGame->levelSelectOpen()) mInput.setMouseCaptured(true);
+                if (!mParams.vncMouseMode && !mGame->levelSelectOpen() && mScreen == UiScreen::InGame) {
+                    mInput.setMouseCaptured(true);
+                }
             }
             mUi.clearOverlayRequests();
         }
 
-        renderFrame(fbW, fbH);
+        if (mScreen == UiScreen::InGame) {
+            renderFrame(fbW, fbH);
+        } else {
+            // 菜单整屏：不渲染 3D 场景（菜单背景本身是不透明渐变），直接清屏由 ImGui 绘制
+            glViewport(0, 0, fbW, fbH);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glClearColor(0.039f, 0.035f, 0.047f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        }
 
         // V1.4.3：把真实 CPU 成本（不含 vsync 等待）喂给游戏侧做动态降级/伤害数字上限
         const double cpuMs = FrameProfiler::elapsedMs(frameStart);
@@ -762,7 +804,7 @@ int App::runDemo() {
 
         // 上屏自检：启动后 1–2 秒内取 3 次中心像素，判断是场景没画出来还是上屏失败
         ++frameNo;
-        if (!mParams.safeRender && !mCompareMode && probeCount < 3 && frameNo >= nextProbeFrame) {
+        if (inGame && !mParams.safeRender && !mCompareMode && probeCount < 3 && frameNo >= nextProbeFrame) {
             unsigned char screenPx[3] = {0, 0, 0};
             unsigned char offscreenPx[3] = {0, 0, 0};
             readDefaultCenter(fbW, fbH, screenPx);
@@ -780,7 +822,7 @@ int App::runDemo() {
             }
         }
 
-        if (hotkeyScreenshot || actions.requestScreenshot) {
+        if (inGame && (hotkeyScreenshot || actions.requestScreenshot)) {
             saveScreenshot(timestampedShotPath());
         }
         if (actions.requestExportSequence) {

@@ -89,6 +89,8 @@ struct EndPanelLayout {
     int statCount = 4;
     LayRect hint;
     LayRect button;
+    // V1.10.40：主按钮右侧的「返回主界面」
+    LayRect buttonAlt;
     LayRect footer;
 };
 
@@ -114,11 +116,16 @@ inline EndPanelLayout computeEndPanelLayout(float sw, float sh) {
     }
     l.hint = { l.panel.x + pad, gridTop + cardH * 2.0f + gap + 10.0f, panelW - pad * 2.0f, 20.0f };
 
-    const float btnW = 240.0f;
     const float btnH = 46.0f;
     const float btnY = std::max(l.hint.y + 26.0f, l.panel.bottom() - 86.0f);
-    l.button = { (sw - btnW) * 0.5f, btnY, btnW, btnH };
-    l.footer = { l.panel.x + pad, btnY + btnH + 8.0f, panelW - pad * 2.0f, 18.0f };
+    const float mainW = 220.0f;
+    const float altW = 176.0f;
+    const float btnGap = 12.0f;
+    const float totalW = mainW + btnGap + altW;
+    const float bx = (sw - totalW) * 0.5f;
+    l.button = {bx, btnY, mainW, btnH};
+    l.buttonAlt = {bx + mainW + btnGap, btnY, altW, btnH};
+    l.footer = {l.panel.x + pad, btnY + btnH + 8.0f, panelW - pad * 2.0f, 18.0f};
     return l;
 }
 

@@ -11,6 +11,7 @@
 #include "game/Room.h"
 #include "gfx/GLCommon.h"
 #include "gfx/Pipeline.h"
+#include "ui/Menu.h"
 #include "ui/Ui.h"
 
 namespace kese {
@@ -56,6 +57,8 @@ public:
     bool exportFireShots(const std::string& outDir, int width, int height);
     // V1.10.39：8 把武器第一人称特写 + 满槽悬浮陈列（验证贴图/摆位/枪口挂点）
     bool exportWeaponShots(const std::string& outDir, int width, int height);
+    // V1.10.40：主界面 / 关卡选择 / 图鉴三屏交付截图（含 UI）
+    bool exportMenuShots(const std::string& outDir, int width, int height);
     // 毒沼验收：含 UI 的中毒气液视角 + 浅溪安全对照
     bool exportPoisonShots(const std::string& outDir, int width, int height);
     // 六类怪配色死亡粒子 + 四关 Boss 中心出土画面
@@ -88,6 +91,11 @@ private:
     // V1.10.6：把场景 + ImGui（HUD / 面板）合成后写成 PNG（截图模式共用）；
     // rgbaOut 非空时顺带返回 RGBA 像素（y 轴翻转后的最终图，便于做像素断言）
     bool captureUiFrame(const std::string& path, int width, int height, std::vector<unsigned char>* rgbaOut = nullptr);
+    // V1.10.40：主菜单类整屏（无 3D 场景）的截图：清屏 → 画菜单 → 读回
+    bool captureMenuFrame(const std::string& path, int width, int height);
+    bool readBackAndSave(const std::string& path, int width, int height, std::vector<unsigned char>* rgbaOut);
+    // V1.10.40：回主界面（暂停菜单 / 阵亡面板 / 截图流程共用）
+    void gotoMainMenu();
     // V1.4.3：启动预热（字体图集/驱动管线变体/渲染目标创建）与卡顿日志
     void warmup();
     void logHitchIfNeeded(double totalMs, double cpuMs, const UiContext& ctx);
@@ -103,6 +111,8 @@ private:
     AssetLibrary mAssets;   // V1.9.0：武器/道具模型与图标
     Pipeline mPipeline;
     Ui mUi;
+    Menu mMenu;              // V1.10.40：主界面 / 选关 / 图鉴
+    UiScreen mScreen = UiScreen::MainMenu;
     Input mInput;
     AudioSystem mAudio;
 

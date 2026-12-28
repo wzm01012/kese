@@ -66,6 +66,8 @@ set(KESE_SOURCES
     src/game/Viewmodel.cpp
     src/game/AssetLibrary.cpp
     src/ui/Ui.cpp
+    src/ui/Menu.cpp
+    src/ui/Codex.cpp
     src/app/App.cpp
     src/verify/Verify.cpp
     src/verify/Capture.cpp

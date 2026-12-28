@@ -15,6 +15,8 @@
 #include "gfx/Texture.h"
 #include "gfx/Scene.h"
 #include "ui/UiLayout.h"
+#include "ui/MenuLayout.h"
+#include "ui/Codex.h"
 
 #include <algorithm>
 #include <chrono>
@@ -5930,6 +5932,152 @@ void testBossCenterEmergence() {
           passedMask, centersClear ? "是" : "否");
 }
 
+// V1.10.40 主界面：三个按钮在屏内 / 互不重叠 / 标题在按钮之上
+void testMainMenuLayout() {
+    const float sizes[3][2] = {{1024.0f, 600.0f}, {1280.0f, 720.0f}, {1920.0f, 1080.0f}};
+    bool insideOk = true;
+    bool noOverlap = true;
+    bool orderOk = true;
+    for (int s = 0; s < 3; ++s) {
+        const float sw = sizes[s][0];
+        const float sh = sizes[s][1];
+        const MainMenuLayout l = computeMainMenuLayout(sw, sh);
+        for (int i = 0; i < l.buttonCount; ++i) {
+            if (!layInside(l.buttons[i], sw, sh)) insideOk = false;
+            for (int j = i + 1; j < l.buttonCount; ++j) {
+                if (layOverlap(l.buttons[i], l.buttons[j])) noOverlap = false;
+            }
+            if (l.buttons[i].w < 140.0f || l.buttons[i].h < 40.0f) orderOk = false;   // 最小可点面积
+        }
+        if (!layInside(l.title, sw, sh) || !layInside(l.hint, sw, sh) || !layInside(l.version, sw, sh)) {
+            insideOk = false;
+        }
+        if (l.buttons[0].y <= l.subtitle.bottom() - 0.01f) orderOk = false;
+        if (layOverlap(l.hint, l.buttons[2])) orderOk = false;
+    }
+    const bool ok = insideOk && noOverlap && orderOk;
+    check("主界面布局", ok, "3 种分辨率三按钮在屏内=%s、两两不重叠=%s、标题在按钮之上且按钮 ≥140×40=%s",
+          insideOk ? "是" : "否", noOverlap ? "是" : "否", orderOk ? "是" : "否");
+}
+
+// V1.10.40 关卡选择：预览 / 信息 / 确认 / 四张缩略卡互不重叠且都在屏内
+void testLevelSelectLayout() {
+    const float sizes[3][2] = {{1024.0f, 600.0f}, {1280.0f, 720.0f}, {1920.0f, 1080.0f}};
+    const int n = levelDefCount();
+    bool insideOk = true;
+    bool noOverlap = true;
+    bool orderOk = true;
+    for (int s = 0; s < 3; ++s) {
+        const float sw = sizes[s][0];
+        const float sh = sizes[s][1];
+        const LevelSelectLayout l = computeLevelSelectLayout(sw, sh, n);
+        // 确认按钮刻意放在信息面板内部，所以只让「预览 / 信息 / 提示 / 缩略卡」参与两两不重叠判定
+        LayRect parts[1 + 4 + 4];
+        int count = 0;
+        parts[count++] = l.preview;
+        parts[count++] = l.info;
+        parts[count++] = l.hint;
+        for (int i = 0; i < l.cardCount; ++i) parts[count++] = l.cards[i];
+        for (int i = 0; i < count; ++i) {
+            if (!layInside(parts[i], sw, sh)) insideOk = false;
+            for (int j = i + 1; j < count; ++j) {
+                if (layOverlap(parts[i], parts[j])) noOverlap = false;
+            }
+        }
+        if (!layInside(l.confirm, sw, sh)) insideOk = false;
+        if (layOverlap(l.confirm, l.hint)) noOverlap = false;
+        for (int i = 0; i < l.cardCount; ++i) {
+            if (layOverlap(l.confirm, l.cards[i])) noOverlap = false;
+        }
+        if (!layInside(l.back, sw, sh) || !layInside(l.title, sw, sh) || !layInside(l.credits, sw, sh)) {
+            insideOk = false;
+        }
+        // 确认按钮必须在信息面板内、且在底部缩略卡之上
+        if (l.confirm.y < l.info.y || l.confirm.bottom() > l.info.bottom() + 0.01f) orderOk = false;
+        for (int i = 0; i < l.cardCount; ++i) {
+            if (l.cards[i].y <= l.info.bottom() - 0.01f) orderOk = false;
+            if (l.cards[i].w < 120.0f || l.cards[i].h < 80.0f) orderOk = false;
+        }
+        if (l.cardCount != n) orderOk = false;
+    }
+    const bool ok = insideOk && noOverlap && orderOk;
+    check("关卡选择布局", ok, "3 种分辨率 %d 张关卡卡 + 预览 + 信息 + 确认全部在屏内=%s、两两不重叠=%s、"
+          "确认在信息面板内且缩略卡在其下方=%s",
+          n, insideOk ? "是" : "否", noOverlap ? "是" : "否", orderOk ? "是" : "否");
+}
+
+// V1.10.40 图鉴：标签 / 大面板 / 左网格 / 右详情互不重叠且在屏内
+void testCodexLayout() {
+    const float sizes[3][2] = {{1024.0f, 600.0f}, {1280.0f, 720.0f}, {1920.0f, 1080.0f}};
+    bool insideOk = true;
+    bool noOverlap = true;
+    bool orderOk = true;
+    for (int s = 0; s < 3; ++s) {
+        const float sw = sizes[s][0];
+        const float sh = sizes[s][1];
+        const CodexLayout l = computeCodexLayout(sw, sh);
+        if (!layInside(l.panel, sw, sh) || !layInside(l.hint, sw, sh) || !layInside(l.back, sw, sh) ||
+            !layInside(l.title, sw, sh)) {
+            insideOk = false;
+        }
+        for (int i = 0; i < l.tabCount; ++i) {
+            if (!layInside(l.tabs[i], sw, sh)) insideOk = false;
+            for (int j = i + 1; j < l.tabCount; ++j) {
+                if (layOverlap(l.tabs[i], l.tabs[j])) noOverlap = false;
+            }
+            if (layOverlap(l.tabs[i], l.panel)) noOverlap = false;
+        }
+        if (layOverlap(l.grid, l.detail)) noOverlap = false;
+        if (!layInside(l.grid, sw, sh) || !layInside(l.detail, sw, sh)) insideOk = false;
+        if (l.grid.x < l.panel.x || l.detail.right() > l.panel.right() + 0.01f ||
+            l.detail.bottom() > l.panel.bottom() + 0.01f) {
+            orderOk = false;
+        }
+        if (l.grid.right() > l.detail.x + 0.01f) orderOk = false;   // 左网格 / 右详情
+        if (l.grid.h < 200.0f) orderOk = false;                     // 网格至少要放得下 2 行
+    }
+    const bool ok = insideOk && noOverlap && orderOk;
+    check("图鉴布局", ok, "3 种分辨率面板/标签/网格/详情在屏内=%s、标签与面板/网格与详情不重叠=%s、"
+          "左网格右详情且网格高度 ≥200px=%s",
+          insideOk ? "是" : "否", noOverlap ? "是" : "否", orderOk ? "是" : "否");
+}
+
+// V1.10.40 图鉴内容：三类覆盖（武器 / 道具含机制卡 / 敌人含精英与首领），字段完整、品质档合法
+void testCodexContent() {
+    GameParams params;
+    const std::vector<CodexEntry> weapons = buildCodex(0, params);
+    const std::vector<CodexEntry> items = buildCodex(1, params);
+    const std::vector<CodexEntry> enemies = buildCodex(2, params);
+
+    bool fieldsOk = true;
+    for (int tab = 0; tab < kCodexTabCount; ++tab) {
+        for (const CodexEntry& e : buildCodex(tab, params)) {
+            if (e.name.empty() || e.kind.empty() || e.desc.empty()) fieldsOk = false;
+            if (e.quality < 1 || e.quality > kQualityCount) fieldsOk = false;
+            if (e.statCount <= 0 || e.statCount > 4) fieldsOk = false;
+            for (int i = 0; i < e.statCount; ++i) {
+                if (e.stats[i].empty()) fieldsOk = false;
+            }
+            if (e.iconKind < 0 || e.iconKind > 3) fieldsOk = false;
+        }
+    }
+
+    int eliteCount = 0;
+    int bossCount = 0;
+    for (const CodexEntry& e : enemies) {
+        if (e.kind.find("精英") != std::string::npos) ++eliteCount;
+        if (e.kind.find("首领") != std::string::npos) ++bossCount;
+    }
+
+    const bool countsOk = static_cast<int>(weapons.size()) == kWeaponCount && items.size() >= 30 &&
+                          static_cast<int>(enemies.size()) == 9 && eliteCount >= 1 &&
+                          bossCount == levelDefCount();
+    const bool ok = countsOk && fieldsOk;
+    check("图鉴条目覆盖", ok, "武器 %zu 把 / 道具 %zu 件（含机制卡）/ 敌人 %zu 条（精英 %d、首领 %d）；"
+          "名称/类型/描述/数值/品质档字段完整=%s",
+          weapons.size(), items.size(), enemies.size(), eliteCount, bossCount, fieldsOk ? "是" : "否");
+}
+
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
@@ -6062,6 +6210,10 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testMeleeSwingCurve();
     testColoredDeathBursts();
     testBossCenterEmergence();
+    testMainMenuLayout();
+    testLevelSelectLayout();
+    testCodexLayout();
+    testCodexContent();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

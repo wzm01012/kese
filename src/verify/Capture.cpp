@@ -951,7 +951,11 @@ bool App::captureUiFrame(const std::string& path, int width, int height, std::ve
     mUi.endFrame();
     mUi.clearOverlayRequests();
     glFinish();
+    return readBackAndSave(path, width, height, rgbaOut);
+}
 
+// V1.10.40：读后缓冲 → 上下翻转 → 写 PNG（场景截图与菜单截图共用）
+bool App::readBackAndSave(const std::string& path, int width, int height, std::vector<unsigned char>* rgbaOut) {
     std::vector<unsigned char> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0u);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glReadBuffer(GL_BACK);
@@ -969,6 +973,66 @@ bool App::captureUiFrame(const std::string& path, int width, int height, std::ve
     logInfo("截图已保存：%s (%dx%d)%s", path.c_str(), width, height, wrote ? "" : "【写入失败】");
     if (rgbaOut) *rgbaOut = std::move(flipped);
     return wrote;
+}
+
+// V1.10.40：主菜单类整屏截图（没有 3D 场景：清屏后只画 ImGui）
+bool App::captureMenuFrame(const std::string& path, int width, int height) {
+    glViewport(0, 0, width, height);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glClearColor(0.039f, 0.035f, 0.047f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    UiContext ctx;
+    ctx.width = width;
+    ctx.height = height;
+    ctx.fps = 60.0f;
+    ctx.frameMs = 16.0f;
+    mUi.beginFrame();
+    mMenu.draw(ctx, mParams);   // 截图模式只取画面，不处理返回的 quit / startLevel
+    mUi.endFrame();
+    glFinish();
+    return readBackAndSave(path, width, height, nullptr);
+}
+
+// V1.10.40：三屏交付截图——主界面 / 关卡选择 / 图鉴（武器·道具·敌人三个分类）
+bool App::exportMenuShots(const std::string& outDir, int width, int height) {
+    std::filesystem::create_directories(outDir);
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    if (fbW < width || fbH < height) {
+        logWarn("菜单截图需要窗口不小于截图分辨率（窗口 %dx%d，要求 %dx%d），请用 --width/--height 指定", fbW, fbH,
+                width, height);
+        return false;
+    }
+
+    const UiScreen saved = mScreen;
+    bool ok = true;
+
+    mScreen = UiScreen::MainMenu;
+    mMenu.reset();
+    mMenu.setScreen(UiScreen::MainMenu);
+    ok = captureMenuFrame(outDir + "/menu_main.png", width, height) && ok;
+
+    mMenu.setScreen(UiScreen::LevelSelect);
+    mMenu.setLevelSelected(2);   // 第三关（阳光庭院）：难度与配色都和第一关不同，便于核对选中态
+    ok = captureMenuFrame(outDir + "/menu_level_select.png", width, height) && ok;
+
+    mMenu.setScreen(UiScreen::Codex);
+    mMenu.setCodexTab(0);
+    mMenu.setCodexSelected(0);
+    ok = captureMenuFrame(outDir + "/menu_codex_weapons.png", width, height) && ok;
+    mMenu.setCodexTab(1);
+    mMenu.setCodexSelected(0);
+    ok = captureMenuFrame(outDir + "/menu_codex_items.png", width, height) && ok;
+    mMenu.setCodexTab(2);
+    mMenu.setCodexSelected(5);
+    ok = captureMenuFrame(outDir + "/menu_codex_enemies.png", width, height) && ok;
+
+    mScreen = saved;
+    mMenu.reset();
+    logInfo("菜单截图完成：%s（主界面 / 选关 / 图鉴 3 分类，%dx%d）", outDir.c_str(), width, height);
+    return ok;
 }
 
 // V1.10.6：交付截图——商店锁定前后 + 战斗 HUD。

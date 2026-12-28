@@ -128,3 +128,5 @@ python3 tools/gen_icons.py     # 由新 OBJ 重渲染 8 张 128×128 武器图�
 - 没有引入第三方贴图 / 法线贴图 / HDRI：本批模型无 UV，贴图管线已实现（`src/gfx/Texture.*` + `uAlbedo` 采样），当前只用于图标纹理与未来的带 UV 模型。
 - 没有引入任何第三方音频：音效仍为 `src/core/Audio.cpp` 程序化合成。
 - 字体沿用仓库既有 `assets/fonts/ui_cjk.otf`（OFL，V1.4.6 起）。
+- V1.10.40 的**主界面 / 关卡选择 / 图鉴**没有引入任何新素材：三屏背景、按钮、场景缩略图与敌人剪影全部是 `src/ui/Menu.cpp` 里的 ImDrawList 矢量绘制，武器 / 道具图标复用 `assets/icons/` 既有文件；新增部分仍按本仓库自制（CC0 1.0）随仓库发布。
+- V1.10.40 把 V1.10.39 自制的 4 张武器图集（`assets/weapons/weapons_atlas_*.png`，见 1.1 节表格）**补进了版本库**——它们此前被 `.gitignore` 的 `*.png` 规则挡住，从仓库直接构建会缺贴图；许可保持「本仓库自制，CC0 1.0」不变。
