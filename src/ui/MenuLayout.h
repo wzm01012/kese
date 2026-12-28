@@ -13,7 +13,7 @@ namespace kese {
 // —— 主界面：居中大标题 + 左侧竖排三按钮（开始 / 图鉴 / 退出）——
 struct MainMenuLayout {
     LayRect title;       // 主标题（KESE）
-    LayRect subtitle;    // 副标题（炼金实验室 · 玩法一行）
+    LayRect subtitle;    // 副标题（枪火回廊 / Gunfire Corridor）
     LayRect buttons[3];
     int buttonCount = 3;
     LayRect hint;        // 按钮下方操作提示

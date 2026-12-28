@@ -17,6 +17,8 @@
 #include "ui/UiLayout.h"
 #include "ui/MenuLayout.h"
 #include "ui/Codex.h"
+#include "ui/UiGlyphs.h"
+#include "gfx/Texture.h"
 
 #include <algorithm>
 #include <chrono>
@@ -6113,6 +6115,86 @@ void testCodexContent() {
           weapons.size(), items.size(), enemies.size(), eliteCount, bossCount, fieldsOk ? "是" : "否");
 }
 
+// V1.10.42：游戏名（中英文常量 + 字库子集必须包含中文名，否则主界面会缺字）
+void testGameName() {
+    const std::string cn = KESE_GAME_NAME_CN;
+    const std::string en = KESE_GAME_NAME_EN;
+    const bool nameOk = (cn == "枪火回廊") && (en == "Gunfire Corridor");
+    // 字库子集是「去重后的字符集合」，逐字检查（不能按整词 strstr）
+    const std::string glyphs = kUiGlyphUtf8;
+    bool glyphOk = true;
+    for (const char* ch : {"枪", "火", "回", "廊"}) {
+        if (glyphs.find(ch) == std::string::npos) glyphOk = false;
+    }
+    check("游戏名与字库", nameOk && glyphOk, "中文名「%s」、英文名「%s」、字库子集含中文名=%s", cn.c_str(), en.c_str(),
+          glyphOk ? "是" : "否");
+}
+
+// V1.10.42：四关真实截图（选关卡片 / 大预览）必须存在且已入包（assets/levels/level_1..4.png）
+void testLevelShotAssets() {
+    int found = 0;
+    int small = 0;
+    long totalKb = 0;
+    for (int i = 0; i < levelDefCount(); ++i) {
+        ImageData img;
+        bool ok = false;
+        for (const char* root : {"assets/levels", "../assets/levels", "../../assets/levels"}) {
+            char path[256];
+            std::snprintf(path, sizeof(path), "%s/level_%d.png", root, i + 1);
+            if (loadImageFile(path, img)) {
+                ok = true;
+                break;
+            }
+        }
+        if (!ok) continue;
+        ++found;
+        totalKb += static_cast<long>(img.pixels.size() / 1024);
+        if (img.width < 960 || img.height < 540) ++small;
+    }
+    check("关卡缩略图", found == levelDefCount() && small == 0,
+          "四关真实截图存在 %d/%d、分辨率 ≥960×540 全部合格=%s、解码后合计 %ld KB", found, levelDefCount(),
+          small == 0 ? "是" : "否", totalKb);
+}
+
+// V1.10.42：敌人动作参数是纯函数（同输入同输出）、取值有界，且按状态/体型正确响应
+void testEnemyAnimDeterminism() {
+    Enemy e;
+    e.type = EnemyType::Grunt;
+    e.state = Enemy::State::Chase;
+    e.stateTime = 0.0f;
+    e.hitFlash = 0.0f;
+    e.animPhase = 1.25f;
+    e.speed = 2.9f;
+    const glm::vec4 a = enemyAnimParams(e);
+    const glm::vec4 b = enemyAnimParams(e);
+    const bool deterministic = (a == b) && (a.x == 1.25f);
+
+    e.state = Enemy::State::Windup;
+    e.stateTime = 0.30f;
+    const glm::vec4 windup = enemyAnimParams(e);
+    e.state = Enemy::State::Recover;
+    e.stateTime = 0.0f;
+    const glm::vec4 recover = enemyAnimParams(e);
+    e.state = Enemy::State::Chase;
+    e.hitFlash = 0.20f;
+    const glm::vec4 hurt = enemyAnimParams(e);
+
+    Enemy elite = e;
+    elite.type = EnemyType::Elite;
+    elite.hitFlash = 0.0f;
+    Enemy boss = e;
+    boss.type = EnemyType::Boss;
+    boss.hitFlash = 0.0f;
+
+    const bool ranged = a.y >= 0.0f && a.y <= 1.0f && a.z == 0.0f && windup.y >= 0.99f && recover.y >= 0.99f &&
+                        hurt.z >= 0.99f;
+    const bool kinds = a.w == 1.0f && enemyAnimParams(elite).w == 2.0f && enemyAnimParams(boss).w == 3.0f;
+    check("敌人动作确定性", deterministic && ranged && kinds,
+          "同输入同输出=%s、攻击/受击权重∈[0,1] 且状态切换生效=%s、体型档 小怪/精英/首领=%.0f/%.0f/%.0f",
+          deterministic ? "是" : "否", ranged ? "是" : "否", static_cast<double>(a.w),
+          static_cast<double>(enemyAnimParams(elite).w), static_cast<double>(enemyAnimParams(boss).w));
+}
+
 int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GDD v1.0） ===========\n", KESE_VERSION_TAG);
     std::printf("环境：Linux 沙箱 / 无 GPU（本自检不涉及渲染，纯逻辑）\n\n");
 
@@ -6249,6 +6331,9 @@ int runVerify() {    std::printf("\n=========== %s · 逻辑层验收自检（GD
     testLevelSelectLayout();
     testCodexLayout();
     testCodexContent();
+    testGameName();
+    testLevelShotAssets();
+    testEnemyAnimDeterminism();
 
     std::printf("\n合计 %d 项，通过 %d 项，失败 %d 项\n", gTotal, gTotal - gFailed, gFailed);
     std::printf("说明：帧率 / 主观手感 / Windows 卡通渲染性能 不在此自检范围，见 docs/验收报告.md\n\n");

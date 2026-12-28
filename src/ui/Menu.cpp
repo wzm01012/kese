@@ -19,8 +19,6 @@ namespace kese {
 namespace {
 
 // —— 统一配色（暗色氛围 + 暖琥珀强调 + 冷蓝辅助，与战斗 HUD 同一套灰阶）——
-constexpr int kBgTop[3] = {45, 40, 54};
-constexpr int kBgBottom[3] = {10, 9, 12};
 const ImU32 kTextMain = IM_COL32(238, 234, 244, 255);
 const ImU32 kTextDim = IM_COL32(168, 160, 182, 235);
 const ImU32 kTextFaint = IM_COL32(132, 126, 146, 220);
@@ -41,8 +39,14 @@ ImU32 fromVec(const glm::vec3& c, int alpha = 255) {
                     static_cast<int>(std::clamp(c.b, 0.0f, 1.0f) * 255.0f), alpha);
 }
 
-float hash01(int i) {
-    unsigned int x = static_cast<unsigned int>(i) * 2654435761u + 0x9E3779B9u;
+// V1.10.42：入场动效的缓动函数（0→1，先快后慢）
+float easeOutCubic(float x) {
+    x = std::clamp(x, 0.0f, 1.0f);
+    const float inv = 1.0f - x;
+    return 1.0f - inv * inv * inv;
+}
+
+float hash01(int i) {    unsigned int x = static_cast<unsigned int>(i) * 2654435761u + 0x9E3779B9u;
     x ^= x >> 15;
     x *= 2246822519u;
     x ^= x >> 13;
@@ -104,6 +108,55 @@ void textMidShadow(ImDrawList* dl, ImFont* font, float size, const LayRect& rect
     const ImVec2 pos(rect.x + (rect.w - sz.x) * 0.5f, rect.y + (rect.h - sz.y) * 0.5f);
     dl->AddText(font, size, ImVec2(pos.x + 2.0f, pos.y + 3.0f), IM_COL32(0, 0, 0, 140), text.c_str());
     dl->AddText(font, size, pos, color, text.c_str());
+}
+
+// V1.10.42：主界面中文游戏名的字效——逐字排布（加字间距）+ 外发光 + 深色描边 + 上亮下暖双色渐变
+void drawCjkTitle(ImDrawList* dl, ImFont* font, float size, const LayRect& rect, const char* text, int alpha,
+                  float trackingScale = 0.14f) {
+    if (alpha <= 0 || font == nullptr) return;
+    std::vector<std::string> glyphs;
+    for (size_t i = 0; i < std::strlen(text);) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        size_t len = 1;
+        if ((c & 0xE0) == 0xC0) len = 2;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xF8) == 0xF0) len = 4;
+        glyphs.emplace_back(text + i, std::min(len, std::strlen(text) - i));
+        i += len;
+    }
+    if (glyphs.empty()) return;
+
+    const float tracking = size * trackingScale;
+    float total = tracking * static_cast<float>(glyphs.size() - 1);
+    for (const std::string& g : glyphs) total += measure(font, size, g).x;
+    float penX = rect.x + (rect.w - total) * 0.5f;
+    const float baseY = rect.y + (rect.h - size) * 0.5f;
+
+    for (const std::string& g : glyphs) {
+        const float w = measure(font, size, g).x;
+        // 外发光（四向轻微散开，暗底上把字"托"起来）
+        const float halo = std::max(1.6f, size * 0.055f);
+        dl->AddText(font, size, ImVec2(penX - halo, baseY), IM_COL32(255, 172, 92, (alpha * 12) / 255), g.c_str());
+        dl->AddText(font, size, ImVec2(penX + halo, baseY), IM_COL32(255, 172, 92, (alpha * 12) / 255), g.c_str());
+        dl->AddText(font, size, ImVec2(penX, baseY - halo), IM_COL32(255, 186, 104, (alpha * 16) / 255), g.c_str());
+        dl->AddText(font, size, ImVec2(penX, baseY + halo), IM_COL32(120, 62, 24, (alpha * 18) / 255), g.c_str());
+        // 描边（深色一圈，保证亮背景 / 光柱上也读得清）
+        const float ol = std::max(1.0f, size * 0.028f);
+        const ImU32 outline = IM_COL32(28, 18, 14, (alpha * 150) / 255);
+        dl->AddText(font, size, ImVec2(penX - ol, baseY), outline, g.c_str());
+        dl->AddText(font, size, ImVec2(penX + ol, baseY), outline, g.c_str());
+        dl->AddText(font, size, ImVec2(penX, baseY - ol), outline, g.c_str());
+        dl->AddText(font, size, ImVec2(penX, baseY + ol), outline, g.c_str());
+        // 双色渐变：上半偏冷白、下半偏暖琥珀（靠裁剪矩形切分，逐字对齐）
+        const float half = baseY + size * 0.44f;
+        dl->PushClipRect(ImVec2(penX - ol, baseY - ol), ImVec2(penX + w + ol, half), true);
+        dl->AddText(font, size, ImVec2(penX, baseY), IM_COL32(255, 250, 240, alpha), g.c_str());
+        dl->PopClipRect();
+        dl->PushClipRect(ImVec2(penX - ol, half), ImVec2(penX + w + ol, baseY + size + ol), true);
+        dl->AddText(font, size, ImVec2(penX, baseY), IM_COL32(255, 198, 130, alpha), g.c_str());
+        dl->PopClipRect();
+        penX += w + tracking;
+    }
 }
 
 // UTF-8 逐字换行（中文没有空格，交给 ImGui 的 wrap 会整段溢出）
@@ -324,32 +377,55 @@ void qualityChip(ImDrawList* dl, ImFont* font, float fs, ImVec2 pos, int quality
 }
 
 // 通用按钮（返回 / 确认 / 主菜单竖排）
+// V1.10.42：加渐变填充 + 顶部高光 + 按下位移 + 入场淡入（reveal 0→1）
 bool drawButton(ImDrawList* dl, ImFont* font, float fs, const LayRect& r, const std::string& label, bool primary,
-                bool rightHint, const char* hint) {
-    const ImVec2 a(r.x, r.y);
-    const ImVec2 b(r.right(), r.bottom());
-    const bool hover = ImGui::IsMouseHoveringRect(a, b, false);
+                bool rightHint, const char* hint, float reveal = 1.0f) {
+    if (reveal <= 0.001f) return false;
+    const float slide = (1.0f - reveal) * 18.0f;
+    const ImVec2 a(r.x - slide, r.y);
+    const ImVec2 b(r.right() - slide, r.bottom());
+    const bool hover = reveal > 0.85f && ImGui::IsMouseHoveringRect(a, b, false);
+    const bool pressed = hover && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    const float pressY = pressed ? 2.0f : 0.0f;
+    const ImVec2 a2(a.x, a.y + pressY);
+    const ImVec2 b2(b.x, b.y + pressY);
+    const int alpha = static_cast<int>(255.0f * std::clamp(reveal, 0.0f, 1.0f));
     if (primary) {
-        dl->AddRectFilled(a, b, hover ? IM_COL32(255, 250, 240, 255) : IM_COL32(236, 230, 242, 250), 4.0f);
-        dl->AddRect(a, b, hover ? IM_COL32(255, 214, 150, 255) : IM_COL32(150, 140, 158, 220), 4.0f, 0,
+        const ImU32 top = hover ? IM_COL32(255, 252, 245, alpha) : IM_COL32(240, 235, 246, alpha);
+        const ImU32 bottom = hover ? IM_COL32(226, 214, 200, alpha) : IM_COL32(206, 198, 212, alpha);
+        dl->AddRectFilledMultiColor(a2, b2, top, top, bottom, bottom);
+        dl->AddRect(a2, b2, hover ? IM_COL32(255, 214, 150, alpha) : IM_COL32(150, 140, 158, alpha), 4.0f, 0,
                     hover ? 3.0f : 1.5f);
-        dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(a.x + 5.0f, b.y), kAmber, 3.0f);
-        dl->AddText(font, fs, ImVec2(a.x + 22.0f, a.y + (r.h - fs) * 0.5f), IM_COL32(26, 22, 30, 255), label.c_str());
+        dl->AddRectFilled(ImVec2(a2.x, a2.y), ImVec2(a2.x + 5.0f, b2.y), fade(kAmber, alpha), 3.0f);
+        // 顶部高光线
+        dl->AddRectFilled(ImVec2(a2.x + 6.0f, a2.y + 1.5f), ImVec2(b2.x - 2.0f, a2.y + 3.0f),
+                          IM_COL32(255, 255, 255, static_cast<int>(alpha * 0.55f)), 1.0f);
+        dl->AddText(font, fs, ImVec2(a2.x + 22.0f, a2.y + (r.h - fs) * 0.5f),
+                    IM_COL32(26, 22, 30, alpha), label.c_str());
     } else {
-        dl->AddRectFilled(a, b, hover ? IM_COL32(48, 42, 60, 250) : IM_COL32(26, 23, 33, 240), 4.0f);
-        dl->AddRect(a, b, hover ? IM_COL32(226, 214, 240, 240) : IM_COL32(84, 76, 100, 230), 4.0f, 0,
+        const ImU32 top = hover ? IM_COL32(56, 49, 70, alpha) : IM_COL32(32, 28, 41, alpha);
+        const ImU32 bottom = hover ? IM_COL32(34, 29, 43, alpha) : IM_COL32(18, 16, 24, alpha);
+        dl->AddRectFilledMultiColor(a2, b2, top, top, bottom, bottom);
+        dl->AddRect(a2, b2, hover ? IM_COL32(226, 214, 240, alpha) : IM_COL32(84, 76, 100, alpha), 4.0f, 0,
                     hover ? 2.5f : 1.5f);
-        dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(a.x + 5.0f, b.y), hover ? kAmber : IM_COL32(96, 86, 116, 255), 3.0f);
-        dl->AddText(font, fs, ImVec2(a.x + 22.0f, a.y + (r.h - fs) * 0.5f),
-                    hover ? IM_COL32(246, 240, 250, 255) : kTextMain, label.c_str());
+        dl->AddRectFilled(ImVec2(a2.x, a2.y), ImVec2(a2.x + 5.0f, b2.y),
+                          hover ? fade(kAmber, alpha) : IM_COL32(96, 86, 116, alpha), 3.0f);
+        dl->AddRectFilled(ImVec2(a2.x + 6.0f, a2.y + 1.5f), ImVec2(b2.x - 2.0f, a2.y + 2.5f),
+                          IM_COL32(255, 255, 255, static_cast<int>(alpha * 0.10f)), 1.0f);
+        dl->AddText(font, fs, ImVec2(a2.x + 22.0f, a2.y + (r.h - fs) * 0.5f),
+                    hover ? IM_COL32(246, 240, 250, alpha) : fade(kTextMain, alpha), label.c_str());
     }
     if (rightHint && hint != nullptr) {
         const ImVec2 hsz = measure(font, fs * 0.72f, hint);
-        const ImVec2 ha(b.x - hsz.x - 20.0f, b.y - hsz.y - 10.0f);
+        const ImVec2 ha(b2.x - hsz.x - 20.0f, b2.y - hsz.y - 10.0f);
         dl->AddRectFilled(ha, ImVec2(ha.x + hsz.x + 12.0f, ha.y + hsz.y + 6.0f),
-                          primary ? IM_COL32(40, 34, 44, 40) : IM_COL32(210, 200, 224, 28), 3.0f);
+                          primary ? IM_COL32(40, 34, 44, static_cast<int>(alpha * 0.16f))
+                                  : IM_COL32(210, 200, 224, static_cast<int>(alpha * 0.11f)),
+                          3.0f);
         dl->AddText(font, fs * 0.72f, ImVec2(ha.x + 6.0f, ha.y + 3.0f),
-                    primary ? IM_COL32(60, 52, 66, 220) : IM_COL32(196, 186, 210, 210), hint);
+                    primary ? IM_COL32(60, 52, 66, static_cast<int>(alpha * 0.86f))
+                            : IM_COL32(196, 186, 210, static_cast<int>(alpha * 0.82f)),
+                    hint);
     }
     return hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
 }
@@ -428,27 +504,147 @@ void drawEnemyShape(ImDrawList* dl, int shape, const ImVec2& c, float s, ImU32 b
 } // namespace
 
 void Menu::drawBackdrop(ImDrawList* dl, const ImVec2& s) const {
-    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(s.x, s.y * 0.55f), rgba(kBgTop[0], kBgTop[1], kBgTop[2]),
-                                rgba(kBgTop[0] + 5, kBgTop[1] + 4, kBgTop[2] + 4), rgba(kBgBottom[0] + 14, kBgBottom[1] + 12,
-                                                                                        kBgBottom[2] + 18),
-                                rgba(kBgBottom[0] + 12, kBgBottom[1] + 10, kBgBottom[2] + 15));
-    dl->AddRectFilledMultiColor(ImVec2(0, s.y * 0.55f), s, rgba(kBgBottom[0] + 14, kBgBottom[1] + 12, kBgBottom[2] + 18),
-                                rgba(kBgBottom[0] + 12, kBgBottom[1] + 10, kBgBottom[2] + 15),
-                                rgba(kBgBottom[0], kBgBottom[1], kBgBottom[2]),
-                                rgba(kBgBottom[0], kBgBottom[1], kBgBottom[2]));
+    const float t = static_cast<float>(ImGui::GetTime());
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    // V1.10.42：鼠标视差（±11px / ±6px），让静态插画有一点点空间感
+    // 没有鼠标输入时（截图 / VNC 未移动鼠标）MousePos 是 -FLT_MAX，这里必须回落成 0，
+    // 否则整层背景会被平移到屏幕外（背景只剩光柱）
+    const bool mouseValid = mouse.x > -1.0e6f && mouse.y > -1.0e6f && s.x > 1.0f && s.y > 1.0f;
+    const float parX = mouseValid ? (mouse.x / s.x - 0.5f) * 22.0f : 0.0f;
+    const float parY = mouseValid ? (mouse.y / s.y - 0.5f) * 12.0f : 0.0f;
 
-    // 标题区后方的暖光（参考图一：标题后面那团灯）
-    glow(dl, ImVec2(s.x * 0.5f, s.y * 0.20f), s.y * 0.46f, rgba(186, 132, 84, 26), 24);
+    // 天幕 / 地面渐变
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(s.x, s.y * 0.58f), rgba(52, 46, 64),
+                                rgba(58, 50, 68), rgba(27, 23, 33), rgba(25, 21, 30));
+    dl->AddRectFilledMultiColor(ImVec2(0, s.y * 0.58f), s, rgba(27, 23, 33), rgba(25, 21, 30),
+                                rgba(9, 8, 11), rgba(9, 8, 11));
 
-    // 暗处怪物剪影：两行铺满，低透明度
-    for (int i = 0; i < 26; ++i) {
+    // 标题后方暖光
+    glow(dl, ImVec2(s.x * 0.5f + parX * 0.35f, s.y * 0.21f + parY * 0.35f), s.y * 0.50f, rgba(198, 140, 88, 30), 26);
+
+    // V1.10.42：走廊尽头（消失点）——远端拱门 + 地面反光 + 地板透视，把"回廊"的纵深立起来
+    const ImVec2 vp(s.x * 0.5f + parX * 0.30f, s.y * 0.55f + parY * 0.30f);
+    {
+        glow(dl, ImVec2(vp.x, vp.y), s.y * 0.22f, rgba(255, 186, 120, 26), 22);
+        const float aw = s.x * 0.030f;
+        const float ah = s.y * 0.075f;
+        // 拱门：上圆下方（圆角半径 = 宽度一半），像走廊尽头的一扇门洞
+        dl->AddRectFilled(ImVec2(vp.x - aw, vp.y - ah * 0.6f), ImVec2(vp.x + aw, vp.y + ah * 0.9f),
+                          rgba(255, 206, 150, 34), aw);
+        // 门洞地面接缝：一条亮线，把拱门"钉"在地上
+        dl->AddLine(ImVec2(vp.x - aw * 1.15f, vp.y + ah * 0.9f), ImVec2(vp.x + aw * 1.15f, vp.y + ah * 0.9f),
+                    rgba(255, 216, 168, 70), 1.5f);
+        // 地面中央的暖色反光（从拱门一直铺到画面底部）
+        dl->AddTriangleFilled(ImVec2(vp.x - aw, vp.y + ah * 0.9f), ImVec2(vp.x + aw, vp.y + ah * 0.9f),
+                              ImVec2(s.x * 0.5f, s.y), rgba(255, 196, 140, 13));
+        // 地板缝：从消失点放射
+        for (int i = -9; i <= 9; ++i) {
+            const float bx = s.x * 0.5f + static_cast<float>(i) * s.x * 0.085f;
+            dl->AddLine(ImVec2(vp.x, vp.y), ImVec2(bx, s.y), rgba(120, 108, 140, 18), 1.0f);
+        }
+        // 地台横缝：越近越疏（平方分布）
+        for (int i = 1; i <= 9; ++i) {
+            const float k = static_cast<float>(i) / 9.0f;
+            const float y = vp.y + (s.y - vp.y) * (k * k);
+            dl->AddLine(ImVec2(0.0f, y), ImVec2(s.x, y), rgba(140, 124, 160, 10 + i * 2), 1.0f);
+        }
+        // 天花板灯带：沿中线由远及近，越近越大越亮
+        for (int i = 0; i < 4; ++i) {
+            const float k = 0.20f + 0.20f * static_cast<float>(i);
+            const float ly = vp.y - (vp.y - s.y * 0.06f) * (1.0f - k) * 0.72f;
+            const float lw = s.x * (0.006f + 0.006f * k) * 4.0f;
+            const int a = 26 + i * 12;
+            glow(dl, ImVec2(vp.x, ly), lw * 3.2f, rgba(255, 210, 156, a / 2), 12);
+            dl->AddRectFilled(ImVec2(vp.x - lw * 0.5f, ly - 2.0f), ImVec2(vp.x + lw * 0.5f, ly + 2.0f),
+                              rgba(255, 222, 176, a + 60), 2.0f);
+        }
+    }
+
+    // 三层「无限回廊」剪影：越远越亮（空气透视），并按层做视差
+    for (int layer = 0; layer < 3; ++layer) {
+        const float ox = parX * (0.25f + static_cast<float>(layer) * 0.45f);
+        const ImU32 col = rgba(40 + layer * 11, 35 + layer * 9, 48 + layer * 11, 255);
+        const ImU32 trim = rgba(70 + layer * 12, 60 + layer * 10, 82 + layer * 12, 220);
+        for (int i = 0; i < 5; ++i) {
+            const float f = static_cast<float>(i) / 4.0f;                  // 0 近 → 1 远
+            const float shrink = 1.0f - f * 0.62f;
+            const float halfW = s.x * (0.50f - f * 0.34f);
+            const float w = s.x * (0.085f - f * 0.055f) * (1.0f - layer * 0.18f);
+            const float h = s.y * (0.92f - f * 0.56f) * (1.0f - layer * 0.14f);
+            const float baseY = s.y * (0.97f - f * 0.16f);
+            for (int side = -1; side <= 1; side += 2) {
+                const float cx = s.x * 0.5f + static_cast<float>(side) * halfW + ox * (0.7f - f * 0.5f);
+                const ImVec2 a(cx - w * 0.5f, baseY - h);
+                const ImVec2 b(cx + w * 0.5f, baseY);
+                dl->AddRectFilled(a, b, col, 2.0f);
+                // 柱头横梁 + 内侧受光边
+                dl->AddRectFilled(ImVec2(a.x - w * 0.35f, a.y - s.y * 0.018f),
+                                  ImVec2(b.x + w * 0.35f, a.y + s.y * 0.006f), trim, 2.0f);
+                dl->AddRectFilled(ImVec2(static_cast<float>(side) < 0 ? b.x - 2.0f : a.x, a.y),
+                                  ImVec2(static_cast<float>(side) < 0 ? b.x : a.x + 2.0f, b.y),
+                                  rgba(150, 132, 168, 26), 0.0f);
+            }
+            (void)shrink;
+        }
+    }
+
+    // 三道光柱（缓慢摆动）
+    for (int i = 0; i < 3; ++i) {
+        const float x0 = s.x * (0.28f + 0.15f * static_cast<float>(i)) + std::sin(t * 0.22f + i) * s.x * 0.008f;
+        dl->AddQuadFilled(ImVec2(x0, 0.0f), ImVec2(x0 + s.x * 0.075f, 0.0f),
+                          ImVec2(x0 + s.x * 0.165f, s.y * 0.78f), ImVec2(x0 + s.x * 0.055f, s.y * 0.78f),
+                          rgba(255, 228, 184, 9 + i * 3));
+    }
+
+    // 暗处怪物剪影（视差最弱的一层）
+    for (int i = 0; i < 22; ++i) {
         const float fx = hash01(i * 3 + 1);
         const float fy = hash01(i * 5 + 7);
-        const float r = s.y * (0.035f + 0.045f * hash01(i * 11 + 3));
-        const ImVec2 c(s.x * (0.04f + 0.92f * fx), s.y * (0.10f + 0.78f * fy));
-        monsterBlob(dl, c, r, rgba(96, 86, 112, 13));
+        const float r = s.y * (0.032f + 0.040f * hash01(i * 11 + 3));
+        const ImVec2 c(s.x * (0.04f + 0.92f * fx) + parX * 0.15f, s.y * (0.16f + 0.70f * fy) + parY * 0.1f);
+        monsterBlob(dl, c, r, rgba(104, 92, 120, 17));
     }
+
+    // 上升火星 / 浮尘：确定性由 hash01 + 时间给出
+    for (int i = 0; i < 46; ++i) {
+        const float seed = hash01(i * 13 + 5);
+        const float speed = 0.018f + 0.030f * hash01(i * 7 + 2);
+        float y = 1.0f - std::fmod(seed + t * speed, 1.0f);
+        const float x = (0.06f + 0.88f * hash01(i * 3 + 9)) * s.x + std::sin(t * 0.7f + static_cast<float>(i)) * 16.0f;
+        const float r = 0.9f + 2.0f * hash01(i * 11 + 1);
+        const float fadeIn = std::min(1.0f, (1.0f - y) * 6.0f);   // 底部渐入
+        const float fadeOut = std::min(1.0f, y * 2.2f);           // 顶部渐出
+        const int a = static_cast<int>(96.0f * fadeIn * fadeOut * (0.4f + 0.6f * hash01(i * 17 + 4)) + 10.0f);
+        dl->AddCircleFilled(ImVec2(x, y * s.y), r, rgba(255, 208, 150, a), 6);
+    }
+
     vignette(dl, s);
+}
+
+void Menu::drawLevelThumb(ImDrawList* dl, const LayRect& r, LevelTheme theme, int levelIndex, bool detailed) const {
+    const bool hasShot = levelIndex >= 0 && levelIndex < static_cast<int>(mLevelShots.size()) &&
+                         mLevelShots[static_cast<size_t>(levelIndex)] != 0;
+    if (!hasShot) {
+        drawSceneThumb(dl, r, theme, detailed);
+        return;
+    }
+    // 16:9 截图按卡片比例居中裁切，避免压扁
+    const float imgAspect = 16.0f / 9.0f;
+    const float boxAspect = r.w / std::max(r.h, 1.0f);
+    ImVec2 uv0(0.0f, 0.0f);
+    ImVec2 uv1(1.0f, 1.0f);
+    if (boxAspect > imgAspect) {
+        const float k = imgAspect / boxAspect;
+        uv0.y = (1.0f - k) * 0.5f;
+        uv1.y = 1.0f - uv0.y;
+    } else {
+        const float k = boxAspect / imgAspect;
+        uv0.x = (1.0f - k) * 0.5f;
+        uv1.x = 1.0f - uv0.x;
+    }
+    dl->AddImageRounded(
+        reinterpret_cast<ImTextureID>(static_cast<intptr_t>(mLevelShots[static_cast<size_t>(levelIndex)])),
+        ImVec2(r.x, r.y), ImVec2(r.right(), r.bottom()), uv0, uv1, IM_COL32(255, 255, 255, 255), 6.0f);
 }
 
 void Menu::drawBackButton(ImDrawList* dl, const LayRect& rect, bool& clicked) const {
@@ -514,12 +710,18 @@ MenuResult Menu::draw(const UiContext& ctx, const GameParams& params) {
 
 void Menu::drawMainMenu(ImDrawList* dl, const ImVec2& screen, MenuResult& out) {
     drawBackdrop(dl, screen);
+    if (mEnterTime == 0.0) mEnterTime = ImGui::GetTime();
+    const float age = static_cast<float>(ImGui::GetTime() - mEnterTime);
+    const float revTitle = easeOutCubic(age / 0.55f);
+    const float revBody = easeOutCubic((age - 0.12f) / 0.50f);
+    const int aTitle = static_cast<int>(255.0f * revTitle);
+    const int aBody = static_cast<int>(255.0f * revBody);
     const MainMenuLayout l = computeMainMenuLayout(screen.x, screen.y);
     ImFont* tf = mTitleFont ? mTitleFont : bodyFont();
     ImFont* sf = mSubFont ? mSubFont : bodyFont();
     const float logoSize = tf->FontSize;
 
-    // 标题“KESE”：字间距拉开 + 两侧武器装饰条（参考图一的 logo 构图）
+    // 标题“KESE”：字间距拉开 + 两侧装饰条（参考图一的 logo 构图）
     const std::string logo = "KESE";
     const float tracking = logoSize * 0.16f;
     float logoW = 0.0f;
@@ -528,56 +730,80 @@ void Menu::drawMainMenu(ImDrawList* dl, const ImVec2& screen, MenuResult& out) {
         logoW += measure(tf, logoSize, s).x + tracking;
     }
     logoW -= tracking;
+    const float rise = (1.0f - revTitle) * 26.0f;
     const float logoX = screen.x * 0.5f - logoW * 0.5f;
-    const float logoY = l.title.y + (l.title.h - logoSize) * 0.5f - 6.0f;
+    const float logoY = l.title.y + (l.title.h - logoSize) * 0.5f - 6.0f + rise;
     float penX = logoX;
     for (char ch : logo) {
         const std::string s(1, ch);
-        dl->AddText(tf, logoSize, ImVec2(penX + 3.0f, logoY + 4.0f), IM_COL32(0, 0, 0, 160), s.c_str());
-        dl->AddText(tf, logoSize, ImVec2(penX, logoY), kAmber, s.c_str());
-        penX += measure(tf, logoSize, s).x + tracking;
+        const float w = measure(tf, logoSize, s).x;
+        // 三层描边光晕（远→近）模拟外发光，再叠主字
+        dl->AddText(tf, logoSize, ImVec2(penX - 2.0f, logoY + 2.0f), IM_COL32(255, 186, 96, (aTitle * 14) / 255), s.c_str());
+        dl->AddText(tf, logoSize, ImVec2(penX + 2.0f, logoY + 2.0f), IM_COL32(120, 70, 30, (aTitle * 22) / 255), s.c_str());
+        dl->AddText(tf, logoSize, ImVec2(penX + 3.0f, logoY + 4.0f), IM_COL32(0, 0, 0, (aTitle * 62) / 255), s.c_str());
+        // 主字：上冷白、下琥珀的双色渐变（V1.10.42 标题字效）
+        const float mid = logoY + logoSize * 0.5f;
+        dl->PushClipRect(ImVec2(penX - 2.0f, logoY - 2.0f), ImVec2(penX + w + 2.0f, mid), true);
+        dl->AddText(tf, logoSize, ImVec2(penX, logoY), fade(IM_COL32(255, 238, 206, 255), aTitle), s.c_str());
+        dl->PopClipRect();
+        dl->PushClipRect(ImVec2(penX - 2.0f, mid), ImVec2(penX + w + 2.0f, logoY + logoSize + 2.0f), true);
+        dl->AddText(tf, logoSize, ImVec2(penX, logoY), fade(kAmber, aTitle), s.c_str());
+        dl->PopClipRect();
+        penX += w + tracking;
     }
-    // 两侧装饰条
+    // 两侧装饰条 + 标题下方渐变分隔线
     const float barY = logoY + logoSize * 0.52f;
     dl->AddRectFilled(ImVec2(logoX - 120.0f, barY - 4.0f), ImVec2(logoX - 22.0f, barY + 4.0f),
-                      IM_COL32(214, 200, 226, 130), 4.0f);
+                      IM_COL32(214, 200, 226, (aTitle * 130) / 255), 4.0f);
     dl->AddRectFilled(ImVec2(logoX + logoW + 22.0f, barY - 4.0f), ImVec2(logoX + logoW + 120.0f, barY + 4.0f),
-                      IM_COL32(214, 200, 226, 130), 4.0f);
+                      IM_COL32(214, 200, 226, (aTitle * 130) / 255), 4.0f);
+    {
+        const float dy = l.subtitle.bottom() - 2.0f;
+        const ImU32 mid = IM_COL32(255, 198, 128, (aTitle * 120) / 255);
+        const ImU32 edge = IM_COL32(255, 198, 128, 0);
+        dl->AddRectFilledMultiColor(ImVec2(screen.x * 0.5f - logoW * 0.9f, dy),
+                                    ImVec2(screen.x * 0.5f, dy + 2.0f), edge, mid, mid, edge);
+        dl->AddRectFilledMultiColor(ImVec2(screen.x * 0.5f, dy),
+                                    ImVec2(screen.x * 0.5f + logoW * 0.9f, dy + 2.0f), mid, edge, edge, mid);
+    }
 
-    // 副标题：中文游戏名（用标题字体缩小画，保证字形清晰）
-    textMidShadow(dl, tf, tf->FontSize * 0.62f, l.subtitle, IM_COL32(244, 238, 250, 250), "炼 金 实 验 室");
-    // 一行玩法说明
+    // 副标题：中文游戏名（标题字体缩小 + 字间距 + 描边 + 渐变，比纯平色更醒目）
+    drawCjkTitle(dl, tf, tf->FontSize * 0.62f, l.subtitle, KESE_GAME_NAME_CN, aBody);
     textMid(dl, sf, sf->FontSize * 0.82f,
-            LayRect{l.subtitle.x, l.subtitle.bottom() + 20.0f, l.subtitle.w, 26.0f}, IM_COL32(190, 180, 206, 232),
-            "四关 · 十波 · 六槽 · 随机成长");
+            LayRect{l.subtitle.x, l.subtitle.bottom() + 20.0f, l.subtitle.w, 26.0f},
+            IM_COL32(190, 180, 206, (aBody * 232) / 255),
+            "GUNFIRE CORRIDOR · 四关 · 十波 · 六槽 · 随机成长");
 
     // 中央瞄准环（填补右侧空白，不挡按钮）
     {
         const ImVec2 c(screen.x * 0.60f, screen.y * 0.52f);
         const float r = std::min(screen.x, screen.y) * 0.17f;
-        dl->AddCircle(c, r, IM_COL32(232, 220, 244, 34), 72, 2.0f);
-        dl->AddCircle(c, r * 0.62f, IM_COL32(232, 220, 244, 22), 56, 1.5f);
-        dl->AddLine(ImVec2(c.x - r * 1.18f, c.y), ImVec2(c.x - r * 0.72f, c.y), IM_COL32(232, 220, 244, 40), 2.0f);
-        dl->AddLine(ImVec2(c.x + r * 0.72f, c.y), ImVec2(c.x + r * 1.18f, c.y), IM_COL32(232, 220, 244, 40), 2.0f);
-        dl->AddLine(ImVec2(c.x, c.y - r * 0.30f), ImVec2(c.x, c.y + r * 0.30f), IM_COL32(232, 220, 244, 40), 2.0f);
-        dl->AddCircleFilled(c, 3.0f, IM_COL32(240, 200, 150, 90), 10);
-        glow(dl, c, r * 1.25f, IM_COL32(150, 120, 200, 10), 18);
+        const int a = (aBody * 34) / 255;
+        dl->AddCircle(c, r, IM_COL32(232, 220, 244, a), 72, 2.0f);
+        dl->AddCircle(c, r * 0.62f, IM_COL32(232, 220, 244, (aBody * 22) / 255), 56, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 1.18f, c.y), ImVec2(c.x - r * 0.72f, c.y), IM_COL32(232, 220, 244, (aBody * 40) / 255), 2.0f);
+        dl->AddLine(ImVec2(c.x + r * 0.72f, c.y), ImVec2(c.x + r * 1.18f, c.y), IM_COL32(232, 220, 244, (aBody * 40) / 255), 2.0f);
+        dl->AddLine(ImVec2(c.x, c.y - r * 0.30f), ImVec2(c.x, c.y + r * 0.30f), IM_COL32(232, 220, 244, (aBody * 40) / 255), 2.0f);
+        dl->AddCircleFilled(c, 3.0f, IM_COL32(240, 200, 150, (aBody * 90) / 255), 10);
+        glow(dl, c, r * 1.25f, IM_COL32(150, 120, 200, (aBody * 10) / 255), 18);
     }
 
     const char* labels[3] = {"开始", "图鉴", "退出"};
     const char* keys[3] = {"1", "2", "3"};
     bool clicked[3] = {false, false, false};
     for (int i = 0; i < 3; ++i) {
-        clicked[i] = drawButton(dl, sf, sf->FontSize, l.buttons[i], labels[i], i == 0, true, keys[i]);
+        // 按钮依次入场（间隔 90ms），入场未完成时不响应点击，避免误触
+        const float rev = easeOutCubic((age - 0.20f - static_cast<float>(i) * 0.09f) / 0.38f);
+        clicked[i] = drawButton(dl, sf, sf->FontSize, l.buttons[i], labels[i], i == 0, true, keys[i], rev);
     }
 
     if (clicked[0] || ImGui::IsKeyPressed(ImGuiKey_1)) mScreen = UiScreen::LevelSelect;
     if (clicked[1] || ImGui::IsKeyPressed(ImGuiKey_2)) mScreen = UiScreen::Codex;
     if (clicked[2] || ImGui::IsKeyPressed(ImGuiKey_3)) out.quit = true;
 
-    textLeft(dl, bodyFont(), 18.0f, ImVec2(l.hint.x, l.hint.y), kTextFaint,
+    textLeft(dl, bodyFont(), 18.0f, ImVec2(l.hint.x, l.hint.y), IM_COL32(132, 126, 146, (aBody * 220) / 255),
              "鼠标点击或按 1 / 2 / 3 · 退出会直接结束进程");
-    textRight(dl, bodyFont(), 18.0f, l.version.right(), l.version.y, kTextFaint,
+    textRight(dl, bodyFont(), 18.0f, l.version.right(), l.version.y, IM_COL32(132, 126, 146, (aBody * 220) / 255),
               std::string("version ") + KESE_VERSION);
 }
 
@@ -624,7 +850,7 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
     dl->AddRect(ImVec2(l.preview.x, l.preview.y), ImVec2(l.preview.right(), l.preview.bottom()), kPanelLine, 8.0f, 0,
                 2.0f);
     const LayRect thumb{l.preview.x + 10.0f, l.preview.y + 10.0f, l.preview.w - 20.0f, thumbH};
-    drawSceneThumb(dl, thumb, cur.theme, true);
+    drawLevelThumb(dl, thumb, cur.theme, mLevelSel, true);
     dl->AddRect(ImVec2(thumb.x, thumb.y), ImVec2(thumb.right(), thumb.bottom()), IM_COL32(0, 0, 0, 120), 6.0f, 0,
                 2.0f);
     // 缩略图上的序号与难度角标
@@ -761,7 +987,7 @@ void Menu::drawLevelSelect(ImDrawList* dl, const ImVec2& screen, MenuResult& out
         const LayRect& metaRow = l.cardMeta[i];
         dl->AddRectFilled(ImVec2(r.x, r.y), ImVec2(r.right(), r.bottom()),
                           hover ? IM_COL32(40, 35, 50, 245) : kSlot, 6.0f);
-        drawSceneThumb(dl, cardThumb, lv.theme, false);
+        drawLevelThumb(dl, cardThumb, lv.theme, i, false);
         dl->AddRect(ImVec2(cardThumb.x, cardThumb.y), ImVec2(cardThumb.right(), cardThumb.bottom()),
                     IM_COL32(0, 0, 0, 110), 5.0f, 0, 1.5f);
         // 序号

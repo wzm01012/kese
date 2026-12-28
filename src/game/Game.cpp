@@ -1672,6 +1672,8 @@ void Game::updateEnemies(float dt) {
         if (!e.alive) continue;
 
         e.hitFlash = glm::max(0.0f, e.hitFlash - dt);
+        // V1.10.42：走路相位（纯视觉，按自身移速推进；不影响任何逻辑/碰撞/攻击时序）
+        e.animPhase += dt * (3.0f + e.speed * 1.5f);
         if (e.spawnRise > 0.0f) {
             e.spawnRise = glm::max(0.0f, e.spawnRise - dt);
             e.spawnAnim = 1.0f;
@@ -4193,6 +4195,11 @@ void Game::buildScene(SceneView& out, bool includeViewmodel) const {
                 m = glm::scale(m, glm::vec3(ms));
                 m = glm::translate(m, glm::vec3(-mc.x, -importedData->boundsMin.y, -mc.z));
                 body.model = m;
+                // V1.10.42：分段变形参数（走 / 攻击 / 受击）；--lowfx 关闭后回到纯静态模型
+                if (mParams.enemyAnim) {
+                    body.anim = enemyAnimParams(e);
+                    body.animSeg = glm::vec4(importedData->boundsMin.y, msize.y, 0.52f, 0.0f);
+                }
                 out.opaque.push_back(body);
 
                 // V1.10.36：精英 / 首领的引擎低模装饰件按要求整体删除——只渲染导入模型本体，

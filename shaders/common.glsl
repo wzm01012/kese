@@ -20,6 +20,9 @@ layout(std140, binding = 1) uniform MaterialBlock {
     // V1.10.39：PBR 开关（x=1 才走贴图 PBR 分支；旧物件为 0，逐像素不变）
     // y = 粗糙度倍率, z = 金属度倍率, w = 法线强度
     vec4 uMatParams2;
+    // V1.10.42：敌人分段变形（x=走路相位 y=攻击权重 z=受击权重 w=体型档，0=不启用）
+    vec4 uAnim;
+    vec4 uAnimSeg;    // x = 脚底局部 Y, y = 局部身高, z = 髋部比例
 };
 
 // 半球环境光：天空色 / 地面色，按法线朝上程度插值（直接进光照，不加 pass、不加 shadow map）

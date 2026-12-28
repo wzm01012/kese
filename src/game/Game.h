@@ -112,6 +112,7 @@ struct Enemy {
     float stateTime = 0.0f;
     float attackCd = 0.0f;
     float hitFlash = 0.0f;
+    float animPhase = 0.0f;          // V1.10.42：走路相位（仅视觉，按速度推进）
     float spawnAnim = 0.0f;
     float spawnRise = 0.0f;          // 最终 Boss：剩余出土时间；>0 时冻结 AI 且不可受伤
     float spawnRiseDuration = 4.0f;
@@ -211,6 +212,23 @@ struct BurstRing {
 };
 
 // V1.7：敌人弹幕（精英 / Boss 反击）。直线飞行，撞墙即消失，命中玩家按 damage 结算。
+// V1.10.42：敌人动作参数（纯函数、无随机、无时间依赖）
+// x = 走路相位, y = 攻击权重 0..1, z = 受击权重 0..1, w = 体型档（1 小怪 / 2 精英 / 3 首领）
+// 只影响顶点变形，不参与碰撞 / 伤害结算 / 攻击时序；--verify 用它断言确定性与取值范围。
+inline glm::vec4 enemyAnimParams(const Enemy& e) {
+    float kind = 1.0f;
+    if (e.type == EnemyType::Elite) kind = 2.0f;
+    else if (e.type == EnemyType::Boss) kind = 3.0f;
+    float attack = 0.0f;
+    if (e.state == Enemy::State::Windup) {
+        attack = std::min(1.0f, e.stateTime / 0.25f);
+    } else if (e.state == Enemy::State::Recover) {
+        attack = std::max(0.0f, 1.0f - e.stateTime / 0.25f);
+    }
+    const float hurt = std::clamp(e.hitFlash * 8.0f, 0.0f, 1.0f);
+    return glm::vec4(e.animPhase, attack, hurt, kind);
+}
+
 struct EnemyBullet {
     glm::vec3 pos{0.0f};
     glm::vec3 vel{0.0f};
@@ -532,6 +550,22 @@ public:
             const float dz = mPlayer.pos.z - e.pos.z;
             if (dx * dx + dz * dz > 1.0e-6f) e.yawDeg = glm::degrees(std::atan2(-dx, -dz));
         }
+    }
+    // V1.10.42：截图用——场上第 index 只敌人的动画参数（x 走路相位 / y 攻击 / z 受击 / w 体型档），
+    // 让「动作序列」截图能等到前倾拉满的那一帧，而不是靠固定步数猜时机
+    glm::vec4 debugEnemyAnim(int index) const {
+        if (index < 0 || index >= static_cast<int>(mEnemies.size())) return glm::vec4(0.0f);
+        return enemyAnimParams(mEnemies[static_cast<size_t>(index)]);
+    }
+    glm::vec3 debugEnemyPos(int index) const {
+        if (index < 0 || index >= static_cast<int>(mEnemies.size())) return glm::vec3(0.0f);
+        return mEnemies[static_cast<size_t>(index)].pos;
+    }
+    // V1.10.42：截图用——把某只敌人挪到指定位置（只动坐标，不动状态机 / 血量）
+    void debugPlaceEnemy(int index, const glm::vec3& pos) {
+        if (index < 0 || index >= static_cast<int>(mEnemies.size())) return;
+        Enemy& e = mEnemies[static_cast<size_t>(index)];
+        e.pos = glm::vec3(pos.x, 0.0f, pos.z);
     }
     void debugFinishSpawnAnims() {
         for (Enemy& e : mEnemies) {

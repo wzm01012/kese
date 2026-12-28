@@ -46,7 +46,20 @@ void main() {
     }
 
     float ndl = max(dot(n, l), 0.0) * mix(0.42, 1.0, shadow);
-    color = albedo * (hemisphereAmbient(n) + ndl * uLightColor.rgb * uLightDir.w);
+
+    // V1.10.42：材质层次（与 toon.frag 同一套，不加 pass、不改几何）——
+    // ① 接触阴影：贴地压暗；② 微观色差：打破大面积平色；③ 环境光按高度分层（假 AO）
+    float heightAo = mix(0.60, 1.0, smoothstep(0.0, 1.9, vWorldPos.y));
+    float grain = sin(vWorldPos.x * 7.7) * sin(vWorldPos.z * 6.3) * 0.5 +
+                  sin(vWorldPos.z * 5.1 + 1.7) * sin(vWorldPos.y * 8.3) * 0.5;
+    albedo *= (1.0 + grain * 0.115) * heightAo;
+    vec3 amb = hemisphereAmbient(n) * mix(0.76, 1.12, smoothstep(0.0, 4.2, vWorldPos.y));
+    color = albedo * (amb + ndl * uLightColor.rgb * uLightDir.w);
+
+    // 冷色边缘光 + 地面反弹（暗部不再死黑，轮廓更立体）
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 2.4);
+    color += mix(vec3(0.50, 0.66, 0.92), uLightColor.rgb, 0.25) * rim * (0.15 + 0.24 * shadow);
+    color += albedo * vec3(0.26, 0.19, 0.12) * smoothstep(0.2, 0.9, -n.y) * 0.6;
 
     // V1.10.39：轻量高光（按物件 specular 权重，敌人哑光 0.08 几乎不可见，金属地面/楼体更亮）
     if (uMatParams.w > 0.001) {

@@ -50,10 +50,23 @@ else
   bad "README 玩法循环小节不是 ${TAG}"
 fi
 
-# 4) 发行包名带版本
+# 4) 发行包名带版本，并核对关卡缩略图必须进包（V1.10.42）
 ZIP="dist/windows/kese_v0-${TAG}-win64.zip"
 if [ -f "${ZIP}" ]; then
   ok "发行包存在：${ZIP}"
+  if command -v python3 >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+    missing=""
+    for i in 1 2 3 4; do
+      unzip -l "${ZIP}" "*/assets/levels/level_${i}.png" >/dev/null 2>&1 || missing="${missing} level_${i}.png"
+    done
+    if [ -z "${missing}" ]; then
+      ok "包内含四张关卡缩略图（assets/levels/level_1..4.png）"
+    else
+      bad "包内缺关卡缩略图：${missing}"
+    fi
+  else
+    ok "跳过包内容校验（缺 unzip / python3）"
+  fi
 else
   bad "缺少发行包：${ZIP}"
 fi

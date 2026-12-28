@@ -50,6 +50,8 @@ private:
         glm::vec4 baseColor{1.0f};
         glm::vec4 matParams{0.0f};
         glm::vec4 matParams2{0.0f};   // x = PBR 开关, yz = 粗糙度/金属度倍率, w = 法线强度
+        glm::vec4 anim{0.0f};         // V1.10.42：x=走路相位 y=攻击权重 z=受击权重 w=体型档
+        glm::vec4 animSeg{0.0f, 1.0f, 0.52f, 0.0f};   // 脚底 Y / 局部身高 / 髋部比例
     };
 
     void uploadCameraBlock(const CameraBlock& block);

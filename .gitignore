@@ -12,4 +12,5 @@ out/
 !docs/img/*.png
 !assets/icons/**/*.png
 !assets/weapons/*.png
+!assets/levels/*.png
 imgui.ini

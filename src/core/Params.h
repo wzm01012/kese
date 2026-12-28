@@ -188,6 +188,8 @@ struct GameParams {
     bool  softShadows     = true;    // 3x3 PCF 软阴影
     bool  bloom           = true;    // 武器能量 / 枪口 / 粒子泛光
     bool  ambientFx       = true;    // 四关环境浮尘 / 余烬（纯装饰）
+    // V1.10.42：敌人分段变形动作（走路 / 攻击 / 受击）；--lowfx 时一并关闭，回到纯静态模型
+    bool  enemyAnim       = true;
     float vignette        = 0.32f;
     float saturation      = 1.06f;
     float contrast        = 1.04f;

@@ -330,6 +330,21 @@ bool App::init(int width, int height, const char* title, bool hidden) {
         // V1.10.40：主界面 / 选关 / 图鉴共用同一套资产图标与三档字号
         mMenu.setFonts(mUi.fontTitle(), mUi.fontSub());
         mMenu.setIcons(weaponIcons, itemIcons);
+
+        // V1.10.42：四关真实游戏内截图（缺失时选关界面回退为矢量场景缩略）
+        std::vector<unsigned int> levelShots;
+        for (int i = 0; i < 4; ++i) {
+            const std::string path = mAssetRoot + "/assets/levels/level_" + std::to_string(i + 1) + ".png";
+            ImageData img;
+            if (loadImageFile(path, img) && mLevelShots[i].createFromImage(img, false, true)) {
+                levelShots.push_back(mLevelShots[i].id());
+                logInfo("关卡截图已加载：%s (%dx%d)", path.c_str(), img.width, img.height);
+            } else {
+                levelShots.push_back(0);
+                logWarn("关卡截图缺失：%s（选关界面回退到矢量场景缩略）", path.c_str());
+            }
+        }
+        mMenu.setLevelShots(levelShots);
     }
     mAudio.init();                      // 没有音频设备就自动静音，不影响游戏
     mGame->setAudio(&mAudio);

@@ -11,6 +11,7 @@
 #include "game/Room.h"
 #include "gfx/GLCommon.h"
 #include "gfx/Pipeline.h"
+#include "gfx/Texture.h"
 #include "ui/Menu.h"
 #include "ui/Ui.h"
 
@@ -57,6 +58,10 @@ public:
     bool exportFireShots(const std::string& outDir, int width, int height);
     // V1.10.39：8 把武器第一人称特写 + 满槽悬浮陈列（验证贴图/摆位/枪口挂点）
     bool exportWeaponShots(const std::string& outDir, int width, int height);
+    // V1.10.42：四关固定机位真实游戏内截图（关卡选择卡片 / 大预览用）
+    bool exportLevelShots(const std::string& outDir, int width, int height);
+    // V1.10.42：同一只怪的动作序列（4 帧，固定机位、固定步长）
+    bool exportEnemyAnimShots(const std::string& outDir, int width, int height);
     // V1.10.40：主界面 / 关卡选择 / 图鉴三屏交付截图（含 UI）
     bool exportMenuShots(const std::string& outDir, int width, int height);
     // 毒沼验收：含 UI 的中毒气液视角 + 浅溪安全对照
@@ -112,6 +117,7 @@ private:
     Pipeline mPipeline;
     Ui mUi;
     Menu mMenu;              // V1.10.40：主界面 / 选关 / 图鉴
+    Texture mLevelShots[4];  // V1.10.42：四关真实截图（选关卡片 / 大预览）
     UiScreen mScreen = UiScreen::MainMenu;
     Input mInput;
     AudioSystem mAudio;

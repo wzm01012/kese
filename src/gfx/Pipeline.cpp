@@ -145,6 +145,8 @@ void Pipeline::uploadMaterial(const RenderObject& obj) {
     mb.baseColor = obj.color;
     mb.matParams = glm::vec4(obj.emissive, obj.alpha, 0.0f, obj.specular);
     mb.matParams2 = glm::vec4(obj.pbr ? 1.0f : 0.0f, obj.roughness, obj.metallic, obj.normalStrength);
+    mb.anim = obj.anim;
+    mb.animSeg = obj.animSeg;
     glBindBuffer(GL_UNIFORM_BUFFER, mMaterialUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(MaterialBlock), &mb);
     glBindBuffer(GL_UNIFORM_BUFFER, 0);

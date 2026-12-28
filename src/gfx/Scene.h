@@ -25,6 +25,10 @@ struct RenderObject {
     float alpha = 1.0f;
     float specular = 0.35f;
     bool castShadow = true;
+    // V1.10.42：敌人分段变形参数（x=走路相位 y=攻击权重 z=受击权重 w=体型档 0=不启用）
+    glm::vec4 anim{0.0f};
+    // V1.10.42：局部坐标分段——x=脚底 y, y=模型局部身高, z=髋部比例
+    glm::vec4 animSeg{0.0f, 1.0f, 0.52f, 0.0f};
 };
 
 struct SceneView {

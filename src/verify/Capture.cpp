@@ -975,6 +975,127 @@ bool App::readBackAndSave(const std::string& path, int width, int height, std::v
     return wrote;
 }
 
+// V1.10.42：四关固定机位真实游戏内截图（关卡选择卡片 / 大预览用）
+// 每关：以该关起点开局 → 固定 1/60 步长推进 2.5 秒（同一套逻辑、同一颗种子）→ 同一机位渲染一帧。
+bool App::exportLevelShots(const std::string& outDir, int width, int height) {
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    if (fbW < width || fbH < height) {
+        logWarn("关卡截图需要窗口不小于截图分辨率（窗口 %dx%d，要求 %dx%d）", fbW, fbH, width, height);
+        return false;
+    }
+    std::filesystem::create_directories(outDir);
+    const UiScreen saved = mScreen;
+    mScreen = UiScreen::InGame;
+
+    bool ok = true;
+    const int levels = levelDefCount();
+    for (int i = 0; i < levels; ++i) {
+        mGame->chooseLevel(i);
+        mGame->setPaused(false);
+        // 缩略图要的是场景本身：清空武器槽，避免自动槽索敌开火打出粒子 / 尸体 / 伤害数字
+        mGame->debugClearSlots();
+        GameInput idle;   // 空输入：玩家站桩，只有敌人与场景动画在走
+        for (int f = 0; f < 150; ++f) mGame->update(1.0f / 60.0f, idle);
+
+        SceneView scene;
+        mGame->buildScene(scene, false);   // 不带手持武器：关卡卡要的是场景本身
+        mPipeline.render(scene, width, height, mParams);
+        mPipeline.present(width, height);
+        glFinish();
+        char name[64];
+        std::snprintf(name, sizeof(name), "/level_%d.png", i + 1);
+        ok = readBackAndSave(outDir + name, width, height, nullptr) && ok;
+    }
+    mGame->chooseLevel(0);
+    mScreen = saved;
+    logInfo("关卡截图完成：%s（%d 关，%dx%d）", outDir.c_str(), levels, width, height);
+    return ok;
+}
+
+// V1.10.42：同一只怪的动作序列（4 帧，固定机位、固定 1/60 步长）
+// 机位受控：清场 → 只在玩家正前方 3.4 m 放一只普通怪 → 站桩不动，让它自己走过来。
+// 帧 1/2 = 走路（两次不同相位，看腿部摆动），帧 3 = 起手（前倾），帧 4 = 受击（后仰 + 闪白）。
+// 不改变任何玩法逻辑，只是多按几次截图；出图用于交付核对。
+bool App::exportEnemyAnimShots(const std::string& outDir, int width, int height) {
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(mWindow, &fbW, &fbH);
+    if (fbW < width || fbH < height) {
+        logWarn("动作序列截图需要窗口不小于截图分辨率（窗口 %dx%d，要求 %dx%d）", fbW, fbH, width, height);
+        return false;
+    }
+    std::filesystem::create_directories(outDir);
+    const UiScreen saved = mScreen;
+    mScreen = UiScreen::InGame;
+    mGame->chooseLevel(0);
+    mGame->setPaused(false);
+
+    // 受控舞台：停刷怪、清场，只留一只正前方 3.4 m 的普通怪（朝向玩家）
+    // 同时只留手动槽的步枪——自动槽会自动索敌开火，把受拍的那只怪打死
+    mGame->debugSetSpawning(false);
+    mGame->debugClearEnemies();
+    mGame->debugClearSlots();
+    mGame->debugEquipWeapon(0, WeaponId::Rifle, 0);
+    const glm::vec3 playerPos = mGame->player().pos;
+    const glm::vec3 enemyPos = playerPos + glm::vec3(0.0f, 0.0f, -3.4f);
+    mGame->debugPlacePlayer(playerPos, 0.0f);
+    mGame->debugSpawnEnemyOfType(EnemyType::Grunt, enemyPos);
+    mGame->debugFinishSpawnAnims();
+    mGame->debugFaceEnemiesToPlayer();
+
+    GameInput idle;   // 玩家站桩，镜头不动
+    bool ok = true;
+
+    auto shootFrame = [&](int index) {
+        const glm::vec4 ap = mGame->debugEnemyAnim(0);
+        const glm::vec3 ep = mGame->debugEnemyPos(0);
+        logInfo("[anim] frame %d：敌人存活 %d，敌人 (%.2f, %.2f)，anim(%.2f, %.2f, %.2f, %.0f)", index,
+                mGame->debugEnemiesAlive(), ep.x, ep.z, ap.x, ap.y, ap.z, ap.w);
+        SceneView scene;
+        mGame->buildScene(scene, true);
+        mPipeline.render(scene, width, height, mParams);
+        mPipeline.present(width, height);
+        glFinish();
+        char name[64];
+        std::snprintf(name, sizeof(name), "/anim_%d.png", index);
+        ok = readBackAndSave(outDir + name, width, height, nullptr) && ok;
+    };
+
+    // 四帧同机位：每次拍摄前把这只怪放回玩家正前方 3.0 m（玩家 / 镜头完全不动，只有姿势在变）
+    auto faceOff = [&](float dist) {
+        mGame->debugPlaceEnemy(0, playerPos + glm::vec3(0.0f, 0.0f, -dist));
+    };
+
+    // 帧 1 / 帧 2：走路（相隔 26 帧 ≈ 0.43 s，相位差约 π，左右腿正好一前一后）
+    for (int f = 0; f < 8; ++f) mGame->update(1.0f / 60.0f, idle);
+    faceOff(3.0f);
+    shootFrame(1);
+    for (int f = 0; f < 26; ++f) mGame->update(1.0f / 60.0f, idle);
+    faceOff(3.0f);
+    shootFrame(2);
+
+    // 继续让它走近，进入攻击距离后起手：轮询动画参数，等到前倾拉满（y >= 0.99）再拍
+    for (int f = 0; f < 240 && mGame->debugEnemyAnim(0).y < 0.99f; ++f) {
+        mGame->update(1.0f / 60.0f, idle);
+    }
+    faceOff(3.0f);
+    shootFrame(3);
+
+    // 帧 4：受击（闪白 + 后仰）——只给受击闪白，不改血量 / 不改状态机
+    mGame->debugFlashEnemies(0.12f);
+    mGame->update(1.0f / 60.0f, idle);
+    faceOff(3.0f);
+    shootFrame(4);
+
+    mGame->debugSetSpawning(true);
+    mGame->chooseLevel(0);
+    mScreen = saved;
+    logInfo("敌人动作序列截图完成：%s（4 帧，%dx%d）", outDir.c_str(), width, height);
+    return ok;
+}
+
 // V1.10.40：主菜单类整屏截图（没有 3D 场景：清屏后只画 ImGui）
 bool App::captureMenuFrame(const std::string& path, int width, int height) {
     glViewport(0, 0, width, height);
@@ -1012,13 +1133,16 @@ bool App::exportMenuShots(const std::string& outDir, int width, int height) {
     mScreen = UiScreen::MainMenu;
     mMenu.reset();
     mMenu.setScreen(UiScreen::MainMenu);
+    mMenu.skipIntro();
     ok = captureMenuFrame(outDir + "/menu_main.png", width, height) && ok;
 
     mMenu.setScreen(UiScreen::LevelSelect);
+    mMenu.skipIntro();
     mMenu.setLevelSelected(2);   // 第三关（阳光庭院）：难度与配色都和第一关不同，便于核对选中态
     ok = captureMenuFrame(outDir + "/menu_level_select.png", width, height) && ok;
 
     mMenu.setScreen(UiScreen::Codex);
+    mMenu.skipIntro();
     mMenu.setCodexTab(0);
     mMenu.setCodexSelected(0);
     ok = captureMenuFrame(outDir + "/menu_codex_weapons.png", width, height) && ok;
